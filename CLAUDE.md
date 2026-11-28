@@ -15,12 +15,17 @@ visualization has a stable id so the agent can later focus, update, replace or r
 - `server/` — Go module. Entrypoint `server/cmd/server`. Packages under `server/internal/`:
   - `agent` — `Loop` per session: `Listen(ctx, speech.Stream)` / `OnSegment(seg)` → debounced
     (2.5 s quiet or ≥ 25 words), single-flight turns, ≤ 8 model steps, 60 s timeout, `agent.status`
-    events. Models: `Gemini` (genai, function calling), `Scripted` for tests.
+    events. A step's tool calls run in parallel (≤ `MaxParallelTools`), except `set_topic`s,
+    calls on the same `viz_id`, and new viz with the same topic + title, which keep model order.
+    Each turn logs `agent turn` (trigger, waited_ms, per-step model/tool ms; `Config.OnTurn` hook).
+    Models: `Gemini` (genai, function calling; `AGENT_THINKING` = low/medium/high), `Scripted` for tests.
   - `mcp` — tool registry (schemas + handlers; the only way the agent mutates state)
   - `canvas` — `Engine` per session (via `Manager`): state + persist + gapless `seq` events +
     `Subscribe(afterSeq)`; source of truth
   - `speech` — STT: `Transcriber` → `Stream` (`Write` audio, `Results()` partial/final `Segment`s, `Close`).
     `Gradium` (live) and `Script` (replays a transcript file). No speaker attribution.
+    Gradium finals carry `LatencyMs` (audio received → final emitted); each stream logs
+    `transcript latency` p50/p90/max when it ends.
     `go run ./cmd/stt -o talk.txt talk.wav` (from `server/`) turns audio into a transcript file.
   - `research` — Tavily client (`Searcher` = /search, `Extractor` = /extract; `Mock` + `FakeTavilyServer` for tests/offline). Spec: `docs/tavily-api.md`
   - `svggen` — F13 SVG generation (`Generator` interface; deterministic `Mock`; `CheckSafe` sanitizer check)

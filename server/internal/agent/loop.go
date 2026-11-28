@@ -29,6 +29,8 @@ const (
 	DefaultRecentContextTopics = 2
 	// DefaultRecentContextBytes caps each of those recent topics' context files.
 	DefaultRecentContextBytes = 2000
+	// DefaultMaxParallelTools is how many tool calls of one model step run concurrently.
+	DefaultMaxParallelTools = 4
 )
 
 // Config configures a session's agent Loop.
@@ -49,8 +51,13 @@ type Config struct {
 	RecentContextTopics int
 	// RecentContextBytes caps each recent topic's file (0 = DefaultRecentContextBytes).
 	RecentContextBytes int
-	Clock              Clock
-	Logger             *slog.Logger
+	// MaxParallelTools bounds how many of one step's tool calls run at once
+	// (0 = DefaultMaxParallelTools, 1 = sequential).
+	MaxParallelTools int
+	// OnTurn, if set, receives each finished turn's timings (benches, tests).
+	OnTurn func(TurnStats)
+	Clock  Clock
+	Logger *slog.Logger
 }
 
 func (c Config) withDefaults() Config {
@@ -68,6 +75,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.TranscriptChars <= 0 {
 		c.TranscriptChars = DefaultTranscriptChars
+	}
+	if c.MaxParallelTools <= 0 {
+		c.MaxParallelTools = DefaultMaxParallelTools
 	}
 	if c.RecentContextTopics == 0 {
 		c.RecentContextTopics = DefaultRecentContextTopics
@@ -103,6 +113,12 @@ type Loop struct {
 	turnReady     bool
 	inFlight      bool
 	seenSeq       int64
+
+	// For TurnStats: what is pending and since when.
+	trigger        string
+	firstPendingAt time.Time
+	lastSpeechAt   time.Time
+	inputs         map[string]int
 }
 
 // NewLoop starts a background single-flight worker for the given session Engine.
@@ -148,13 +164,15 @@ func (l *Loop) OnSegment(seg canvas.TranscriptSegment) {
 	if l.ctx.Err() != nil {
 		return
 	}
-	l.pendingEvents++
+	l.notePendingLocked("transcript")
+	l.lastSpeechAt = l.cfg.Clock.Now()
 	l.pendingWords += words
 	if l.pendingWords >= l.cfg.MinWords {
 		if l.timer != nil {
 			l.timer.Stop()
 			l.timer = nil
 		}
+		l.trigger = "words"
 		l.turnReady = true
 		l.cond.Broadcast()
 		return
@@ -169,7 +187,7 @@ func (l *Loop) OnContextAdded() {
 	if l.ctx.Err() != nil {
 		return
 	}
-	l.pendingEvents++
+	l.notePendingLocked("context")
 	l.resetTimerLocked()
 }
 
@@ -183,7 +201,7 @@ func (l *Loop) OnUserFocus(vizID *string) error {
 	if l.ctx.Err() != nil {
 		return nil
 	}
-	l.pendingEvents++
+	l.notePendingLocked("focus")
 	l.resetTimerLocked()
 	return nil
 }
@@ -199,7 +217,7 @@ func (l *Loop) OnLayoutUpdated(reason string) {
 	if l.ctx.Err() != nil {
 		return
 	}
-	l.pendingEvents++
+	l.notePendingLocked("layout")
 	l.resetTimerLocked()
 }
 
@@ -212,6 +230,7 @@ func (l *Loop) Flush(ctx context.Context) error {
 			l.timer.Stop()
 			l.timer = nil
 		}
+		l.trigger = "flush"
 		l.turnReady = true
 		l.cond.Broadcast()
 	}
@@ -245,6 +264,16 @@ func (l *Loop) WaitIdle(ctx context.Context) error {
 	return ctx.Err()
 }
 
+// notePendingLocked records one more input waiting for the next turn.
+func (l *Loop) notePendingLocked(kind string) {
+	if l.pendingEvents == 0 {
+		l.firstPendingAt = l.cfg.Clock.Now()
+		l.inputs = map[string]int{}
+	}
+	l.pendingEvents++
+	l.inputs[kind]++
+}
+
 func (l *Loop) resetTimerLocked() {
 	if l.timer != nil {
 		l.timer.Stop()
@@ -255,6 +284,7 @@ func (l *Loop) resetTimerLocked() {
 		if l.ctx.Err() != nil || l.pendingEvents == 0 {
 			return
 		}
+		l.trigger = "quiet"
 		l.turnReady = true
 		l.cond.Broadcast()
 	})
@@ -280,9 +310,19 @@ func (l *Loop) run() {
 		}
 		l.inFlight = true
 		seenSeq := l.seenSeq
+		// Waits are measured on cfg.Clock (the debounce clock, fake in tests);
+		// the turn itself on the wall clock.
+		now := l.cfg.Clock.Now()
+		stats := TurnStats{Trigger: l.trigger, Inputs: l.inputs, Start: time.Now()}
+		stats.WaitedMs = now.Sub(l.firstPendingAt).Milliseconds()
+		if !l.lastSpeechAt.IsZero() && l.inputs["transcript"] > 0 {
+			stats.SinceSpeechMs = now.Sub(l.lastSpeechAt).Milliseconds()
+		}
+		l.trigger, l.inputs = "", nil
 		l.mu.Unlock()
 
-		newSeenSeq := l.executeTurn(seenSeq)
+		newSeenSeq := l.executeTurn(seenSeq, &stats)
+		l.finishStats(&stats)
 
 		l.mu.Lock()
 		if newSeenSeq > l.seenSeq {
@@ -294,7 +334,7 @@ func (l *Loop) run() {
 	}
 }
 
-func (l *Loop) executeTurn(seenSeq int64) int64 {
+func (l *Loop) executeTurn(seenSeq int64, stats *TurnStats) int64 {
 	turnCtx, cancel := context.WithTimeout(l.ctx, l.cfg.TurnTimeout)
 	defer cancel()
 
@@ -314,6 +354,7 @@ func (l *Loop) executeTurn(seenSeq int64) int64 {
 	if err != nil {
 		l.cfg.Logger.Error("failed to render turn prompt", "error", err)
 		_ = l.engine.EmitError(l.ctx, "prompt_error", err.Error(), false)
+		stats.Outcome = "error"
 		return maxSegSeq
 	}
 
@@ -325,10 +366,19 @@ func (l *Loop) executeTurn(seenSeq int64) int64 {
 	sessionID := l.engine.Session().ID
 	toolDefs := l.tools.Tools()
 
+	stats.Outcome = "max_steps"
 	for step := 0; step < l.cfg.MaxSteps; step++ {
+		modelStart := time.Now()
 		resp, err := l.model.Generate(turnCtx, systemPrompt, history, toolDefs)
+		stats.Steps = append(stats.Steps, StepStats{ModelMs: time.Since(modelStart).Milliseconds()})
+		cur := &stats.Steps[len(stats.Steps)-1]
 		if err != nil {
+			stats.Outcome = "error"
+			if errors.Is(err, context.DeadlineExceeded) {
+				stats.Outcome = "timeout"
+			}
 			if l.ctx.Err() != nil {
+				stats.Outcome = "closed"
 				return seenSeq
 			}
 			l.cfg.Logger.Warn("agent model generate failed", "session_id", sessionID, "step", step, "error", err)
@@ -341,6 +391,7 @@ func (l *Loop) executeTurn(seenSeq int64) int64 {
 		}
 
 		if len(resp.ToolCalls) == 0 {
+			stats.Outcome = "done"
 			return maxSegSeq
 		}
 
@@ -351,23 +402,11 @@ func (l *Loop) executeTurn(seenSeq int64) int64 {
 			Raw:       resp.Raw,
 		})
 
-		results := make([]ToolResult, 0, len(resp.ToolCalls))
-		for _, tc := range resp.ToolCalls {
-			l.updateStatusForTool(turnCtx, tc.Name)
-			callStart := time.Now()
-			out, callErr := l.tools.Call(turnCtx, sessionID, tc.Name, tc.Args)
-			result := ToolResult{CallID: tc.ID, Name: tc.Name, DurationMs: time.Since(callStart).Milliseconds()}
-			if callErr != nil {
-				l.cfg.Logger.Info("tool call returned error to model", "session_id", sessionID, "tool", tc.Name, "error", callErr)
-				result.Error = callErr.Error()
-				var toolErr *mcp.ToolError
-				if errors.As(callErr, &toolErr) {
-					result.ErrorCode = toolErr.Code
-				}
-			} else {
-				result.Output = out
-			}
-			results = append(results, result)
+		toolsStart := time.Now()
+		results := l.runTools(turnCtx, sessionID, resp.ToolCalls)
+		cur.ToolsWallMs = time.Since(toolsStart).Milliseconds()
+		for _, r := range results {
+			cur.Tools = append(cur.Tools, ToolStats{Name: r.Name, Ms: r.DurationMs, Failed: r.Error != ""})
 		}
 
 		history = append(history, Message{
@@ -385,7 +424,7 @@ func (l *Loop) executeTurn(seenSeq int64) int64 {
 
 func (l *Loop) updateStatusForTool(ctx context.Context, toolName string) {
 	switch toolName {
-	case "research":
+	case "research", "read_url":
 		_ = l.engine.SetAgentStatus(ctx, canvas.AgentResearching, "")
 	case "create_viz", "update_viz", "replace_viz", "remove_viz", "focus_viz", "generate_svg", "start_page", "generate_html", "generate_infographic":
 		_ = l.engine.SetAgentStatus(ctx, canvas.AgentVisualizing, "")

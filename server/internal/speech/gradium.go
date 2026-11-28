@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"sort"
 	"sync"
 	"time"
 
@@ -115,13 +117,26 @@ type gradiumStream struct {
 	closing      bool
 	reconnects   int
 	err          error
+	marks        []audioMark // when audio arrived, for final-line latency
+	latencies    []int64     // LatencyMs of every final, for the summary log
 
 	once sync.Once
 }
 
+// audioMark records that stream audio up to ms had been written by at.
+type audioMark struct {
+	ms int64
+	at time.Time
+}
+
+// maxMarks bounds the arrival history (~4 min of 80 ms writes); a final whose
+// audio is older than that simply gets no latency.
+const maxMarks = 3000
+
 func (s *gradiumStream) run() {
 	defer close(s.finished)
 	defer close(s.out)
+	defer s.logLatency()
 	for {
 		s.mu.Lock()
 		conn, seg := s.conn, s.seg
@@ -228,6 +243,9 @@ func bytesToMs(b int64) int64 { return b * 1000 / (SampleRate * 2) }
 
 func (s *gradiumStream) emit(segs []Segment) bool {
 	for _, seg := range segs {
+		if seg.Final {
+			s.measure(&seg)
+		}
 		select {
 		case s.out <- seg:
 		case <-s.stop:
@@ -256,6 +274,10 @@ func (s *gradiumStream) Write(audio []byte) error {
 		return s.err
 	}
 	s.written += int64(len(audio))
+	s.marks = append(s.marks, audioMark{ms: s.opts.OffsetMs + bytesToMs(s.written), at: time.Now()})
+	if len(s.marks) > maxMarks {
+		s.marks = append(s.marks[:0], s.marks[len(s.marks)-maxMarks/2:]...)
+	}
 	if s.conn != nil {
 		if err := s.conn.SendAudio(audio); err == nil {
 			return nil
@@ -276,6 +298,34 @@ func (s *gradiumStream) buffer(audio []byte) {
 		s.dropped += int64(len(s.backlog[0]))
 		s.backlog = s.backlog[1:]
 	}
+}
+
+// measure sets seg.LatencyMs from when the audio at seg.EndMs arrived.
+func (s *gradiumStream) measure(seg *Segment) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := sort.Search(len(s.marks), func(i int) bool { return s.marks[i].ms >= seg.EndMs })
+	if i == len(s.marks) || (i == 0 && s.marks[0].ms-seg.EndMs > 200) {
+		return // not in the window (too old, or silence padding after Close)
+	}
+	seg.LatencyMs = time.Since(s.marks[i].at).Milliseconds()
+	s.latencies = append(s.latencies, seg.LatencyMs)
+	s.log.Debug("transcript final", "segment_id", seg.ID, "latency_ms", seg.LatencyMs, "end_ms", seg.EndMs)
+}
+
+// logLatency logs speech-to-final-line latency for the whole stream.
+func (s *gradiumStream) logLatency() {
+	s.mu.Lock()
+	l := slices.Clone(s.latencies)
+	reconnects := s.reconnects
+	s.mu.Unlock()
+	if len(l) == 0 {
+		return
+	}
+	slices.Sort(l)
+	pct := func(p float64) int64 { return l[int(p*float64(len(l)-1))] }
+	s.log.Info("transcript latency (end of speech audio → final line)",
+		"finals", len(l), "p50_ms", pct(0.5), "p90_ms", pct(0.9), "max_ms", l[len(l)-1], "reconnects", reconnects)
 }
 
 func (s *gradiumStream) Results() <-chan Segment { return s.out }

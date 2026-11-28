@@ -29,6 +29,10 @@ type Segment struct {
 	StartMs int64 // from the start of the stream
 	EndMs   int64
 	Final   bool
+	// LatencyMs (finals only, when the transcriber measures it) is the wall
+	// time from receiving the audio at EndMs to emitting this final: model
+	// delay + pause detection + finalize margin, as experienced live.
+	LatencyMs int64
 }
 
 // StreamOptions configure a transcription session. Zero values get defaults.

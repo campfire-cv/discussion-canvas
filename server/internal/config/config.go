@@ -14,6 +14,7 @@ import (
 type Config struct {
 	GeminiAPIKey  string
 	AgentModel    string
+	AgentThinking string // AGENT_THINKING: minimal | low | medium | high ("" = model default)
 	TavilyAPIKey  string
 	F13APIKey     string
 	F13BaseURL    string
@@ -50,6 +51,7 @@ func Load() (Config, error) {
 	cfg := Config{
 		GeminiAPIKey:      envOr("GEMINI_API_KEY", ""),
 		AgentModel:        envOr("AGENT_MODEL", "gemini-3.8-flash"),
+		AgentThinking:     envOr("AGENT_THINKING", ""),
 		TavilyAPIKey:      envOr("TAVILY_API_KEY", ""),
 		F13APIKey:         envOr("F13_API_KEY", ""),
 		F13BaseURL:        envOr("F13_BASE_URL", "https://ls-espresso-openai-yezmxbhcwq-ew.a.run.app/v1"),
@@ -133,6 +135,7 @@ func (c Config) Validate() []string {
 func (c Config) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("agent_model", c.AgentModel),
+		slog.String("agent_thinking", c.AgentThinking),
 		slog.Bool("has_gemini_key", c.GeminiAPIKey != ""),
 		slog.Bool("has_tavily_key", c.TavilyAPIKey != ""),
 		slog.Bool("has_f13_key", c.F13APIKey != ""),

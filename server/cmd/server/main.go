@@ -142,7 +142,7 @@ func newLive(ctx context.Context, cfg config.Config, st store.Store, blobs blob.
 
 	var model agent.Model
 	if cfg.GeminiAPIKey != "" {
-		gm, err := agent.NewGemini(ctx, agent.GeminiOptions{APIKey: cfg.GeminiAPIKey, Model: cfg.AgentModel})
+		gm, err := agent.NewGemini(ctx, agent.GeminiOptions{APIKey: cfg.GeminiAPIKey, Model: cfg.AgentModel, ThinkingLevel: cfg.AgentThinking})
 		if err != nil {
 			return nil, err
 		}

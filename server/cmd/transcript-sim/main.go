@@ -292,14 +292,15 @@ func newDeps(ctx context.Context, cfg config.Config, logger *slog.Logger) (*simD
 			modelName = agent.DefaultModelName
 		}
 		gm, err := agent.NewGemini(ctx, agent.GeminiOptions{
-			APIKey: geminiKey,
-			Model:  modelName,
+			APIKey:        geminiKey,
+			Model:         modelName,
+			ThinkingLevel: os.Getenv("AGENT_THINKING"),
 		})
 		if err != nil {
 			return fail(err)
 		}
 		d.model = gm
-		logger.Info("using Gemini model", "model", modelName)
+		logger.Info("using Gemini model", "model", modelName, "thinking", os.Getenv("AGENT_THINKING"))
 	} else {
 		d.model = newOfflineScriptedModel()
 		logger.Warn("GEMINI_API_KEY unset; using offline scripted model")

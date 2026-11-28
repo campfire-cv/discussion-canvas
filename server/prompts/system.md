@@ -56,6 +56,9 @@ edit fails and you retry it, pass the same `edit` again.
 
 ## How to act
 
+- Ask for independent tool calls together in one step: they run in parallel (e.g. `research` and
+  `start_page` once the topic exists, or several `research` queries). Only split calls across
+  steps when one needs another's result (an id it returns).
 - The canvas state is in the turn message; call `get_canvas_state` only if you need it refreshed.
   Prefer `update_viz` / `replace_viz` over creating near-duplicates.
 - As soon as you identify a new topic, call `set_topic` before researching. The canvas can show its

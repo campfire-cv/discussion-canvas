@@ -31,6 +31,10 @@ type GeminiOptions struct {
 	MaxRetries  int           // 0 uses default (2); negative disables retries
 	BaseBackoff time.Duration // 0 uses default (500ms)
 	Logger      *slog.Logger
+	// ThinkingLevel is "minimal", "low", "medium" or "high"; "" keeps the
+	// model's default. Lower = faster steps (each agent step waits on it).
+	// gemini-3.8-flash rejects "minimal" (400); "low" is its fastest.
+	ThinkingLevel string
 }
 
 // Gemini implements Model using google.golang.org/genai with function calling.
@@ -40,6 +44,7 @@ type Gemini struct {
 	maxRetries  int
 	baseBackoff time.Duration
 	logger      *slog.Logger
+	thinking    genai.ThinkingLevel // "" = model default
 }
 
 var _ Model = (*Gemini)(nil)
@@ -67,6 +72,10 @@ func NewGemini(ctx context.Context, opts GeminiOptions) (*Gemini, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	thinking, err := parseThinkingLevel(opts.ThinkingLevel)
+	if err != nil {
+		return nil, err
+	}
 	cc := &genai.ClientConfig{
 		APIKey:     opts.APIKey,
 		Backend:    genai.BackendGeminiAPI,
@@ -82,6 +91,7 @@ func NewGemini(ctx context.Context, opts GeminiOptions) (*Gemini, error) {
 		maxRetries:  maxRetries,
 		baseBackoff: baseBackoff,
 		logger:      logger,
+		thinking:    thinking,
 	}, nil
 }
 
@@ -96,6 +106,9 @@ func (g *Gemini) Generate(ctx context.Context, system string, history []Message,
 	}
 
 	cfg := &genai.GenerateContentConfig{}
+	if g.thinking != "" {
+		cfg.ThinkingConfig = &genai.ThinkingConfig{ThinkingLevel: g.thinking}
+	}
 	if strings.TrimSpace(system) != "" {
 		cfg.SystemInstruction = genai.NewContentFromText(system, genai.RoleUser)
 	}
@@ -260,4 +273,21 @@ func isRetryableGeminiError(err error) bool {
 	// Non-API errors (connection reset, EOF, transient DNS/TLS issues) are
 	// retryable as long as the caller's context is still active.
 	return true
+}
+
+// parseThinkingLevel maps AGENT_THINKING values to genai levels.
+func parseThinkingLevel(v string) (genai.ThinkingLevel, error) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "default":
+		return "", nil
+	case "minimal":
+		return genai.ThinkingLevelMinimal, nil
+	case "low":
+		return genai.ThinkingLevelLow, nil
+	case "medium":
+		return genai.ThinkingLevelMedium, nil
+	case "high":
+		return genai.ThinkingLevelHigh, nil
+	}
+	return "", fmt.Errorf("agent gemini: unknown thinking level %q (minimal, low, medium, high)", v)
 }
