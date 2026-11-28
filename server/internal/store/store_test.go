@@ -83,6 +83,55 @@ func runConformance(t *testing.T, newStore func(t *testing.T) Store) {
 	ctx := context.Background()
 	base := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 
+	// What the session rail lists, and what creating a canvas collects: both
+	// turn on "has anything on it", which is the stored counts.
+	t.Run("empty sessions: listed apart, collectable", func(t *testing.T) {
+		st := newStore(t)
+		blank := &canvas.Session{ID: ids.NewSession(), Title: canvas.UntitledSession, Status: canvas.SessionIdle, CreatedAt: base, UpdatedAt: base, Context: []canvas.ContextEntry{}}
+		untitledWithViz := &canvas.Session{ID: ids.NewSession(), Title: canvas.UntitledSession, Status: canvas.SessionIdle, CreatedAt: base.Add(time.Second), UpdatedAt: base.Add(time.Second), VizCount: 2, Context: []canvas.ContextEntry{}}
+		namedButEmpty := &canvas.Session{ID: ids.NewSession(), Title: "Named", Status: canvas.SessionIdle, CreatedAt: base.Add(2 * time.Second), UpdatedAt: base.Add(2 * time.Second), Context: []canvas.ContextEntry{}}
+		withTopic := &canvas.Session{ID: ids.NewSession(), Title: canvas.UntitledSession, Status: canvas.SessionIdle, CreatedAt: base.Add(3 * time.Second), UpdatedAt: base.Add(3 * time.Second), TopicCount: 1, Context: []canvas.ContextEntry{}}
+		for _, s := range []*canvas.Session{blank, untitledWithViz, namedButEmpty, withTopic} {
+			if err := st.CreateSession(ctx, s); err != nil {
+				t.Fatalf("CreateSession: %v", err)
+			}
+		}
+
+		// NonEmpty keeps the two with content, newest first.
+		got, _, err := st.ListSessions(ctx, SessionList{Limit: 10, NonEmpty: true})
+		if err != nil {
+			t.Fatalf("ListSessions: %v", err)
+		}
+		listed := make([]string, 0, len(got))
+		for _, s := range got {
+			listed = append(listed, s.ID)
+		}
+		if !slices.Equal(listed, []string{withTopic.ID, untitledWithViz.ID}) {
+			t.Errorf("NonEmpty list = %v, want [%s %s]", listed, withTopic.ID, untitledWithViz.ID)
+		}
+		if all, _, err := st.ListSessions(ctx, SessionList{Limit: 10}); err != nil || len(all) != 4 {
+			t.Errorf("unfiltered list = %d sessions, %v; want 4", len(all), err)
+		}
+
+		// Only the untitled, empty one is collectable, and only once it is old
+		// enough: a session updated after the cutoff is still in use.
+		stale, err := st.EmptySessionIDs(ctx, base.Add(time.Millisecond), 10)
+		if err != nil || !slices.Equal(stale, []string{blank.ID}) {
+			t.Fatalf("EmptySessionIDs(old cutoff) = %v, %v; want [%s]", stale, err, blank.ID)
+		}
+		if fresh, err := st.EmptySessionIDs(ctx, base, 10); err != nil || len(fresh) != 0 {
+			t.Errorf("EmptySessionIDs(at its updated_at) = %v, %v; want none", fresh, err)
+		}
+
+		// And deleting one is what the collector does with the answer.
+		if err := st.DeleteSession(ctx, blank.ID); err != nil {
+			t.Fatalf("DeleteSession: %v", err)
+		}
+		if left, err := st.EmptySessionIDs(ctx, base.Add(time.Hour), 10); err != nil || len(left) != 0 {
+			t.Errorf("after delete: %v, %v; want none", left, err)
+		}
+	})
+
 	t.Run("sessions CRUD and cursor pagination", func(t *testing.T) {
 		st := newStore(t)
 		s1 := &canvas.Session{ID: ids.NewSession(), Title: "First", Status: canvas.SessionIdle, CreatedAt: base, UpdatedAt: base, Context: []canvas.ContextEntry{}, WSURL: "/ws/sessions/1"}
@@ -106,14 +155,14 @@ func runConformance(t *testing.T, newStore func(t *testing.T) Store) {
 			t.Fatalf("missing GetSession err = %v, want ErrNotFound", err)
 		}
 
-		page1, cur1, err := st.ListSessions(ctx, 2, "")
+		page1, cur1, err := st.ListSessions(ctx, SessionList{Limit: 2})
 		if err != nil || len(page1) != 2 || cur1 == "" {
 			t.Fatalf("page1 = %d, cur=%q, err=%v", len(page1), cur1, err)
 		}
 		if page1[0].ID != s3.ID || page1[1].ID != s2.ID {
 			t.Fatalf("unexpected page1 order: %v, %v", page1[0].ID, page1[1].ID)
 		}
-		page2, cur2, err := st.ListSessions(ctx, 2, cur1)
+		page2, cur2, err := st.ListSessions(ctx, SessionList{Limit: 2, Cursor: cur1})
 		if err != nil || len(page2) != 1 || cur2 != "" || page2[0].ID != s1.ID {
 			t.Fatalf("page2 = %+v, cur=%q, err=%v", page2, cur2, err)
 		}

@@ -76,6 +76,38 @@ func (l *Live) Close() {
 	}
 }
 
+// Drop stops the live runtime of one session — its agent loop, audio stream
+// and timed replay — and forgets it, as deleting the session does. A nil
+// receiver is a no-op, so a server without the WebSocket can pass one.
+//
+// Clients still connected are not disconnected; they keep a socket onto a
+// session that no longer exists, and see nothing more until they reload.
+func (l *Live) Drop(sessionID string) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	s := l.sessions[sessionID]
+	delete(l.sessions, sessionID)
+	l.mu.Unlock()
+	if s != nil {
+		s.shutdown()
+	}
+}
+
+// IsLive reports whether a session has a runtime here: a client connected, or
+// one that left less than IdleTimeout ago. Collecting empty sessions skips
+// those, so a canvas someone is sitting on is never deleted under them.
+func (l *Live) IsLive(sessionID string) bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, ok := l.sessions[sessionID]
+	return ok
+}
+
 // liveSession is the shared runtime of one session.
 type liveSession struct {
 	id   string

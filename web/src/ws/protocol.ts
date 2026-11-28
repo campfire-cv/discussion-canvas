@@ -138,6 +138,14 @@ export type CanvasLayout = {
   updated_at?: string
 }
 
+/**
+ * Why the layout changed. `auto` is the client placing or re-flowing viz itself
+ * (a new viz, content that changed size); `user` is a drag. The agent reads
+ * `user` as a signal of interest and ignores `auto`, so the distinction is not
+ * cosmetic — it decides whether the report can wake a turn.
+ */
+export type LayoutReason = 'auto' | 'user'
+
 export type Topic = {
   id: string
   title: string
@@ -169,6 +177,14 @@ export type VizUpdatedPayload = { viz: Viz }
 export type VizReplacedPayload = { viz: Viz; previous_kind: string }
 export type VizRemovedPayload = { viz_id: string; reason?: string }
 export type VizFocusPayload = { viz_id: string; highlight?: string[] }
+export type LayoutUpdatedPayload = {
+  version: number
+  placements: VizPlacement[]
+  removed_viz_ids: string[]
+  reason: LayoutReason
+  /** The tab that reported it, so that tab can skip its own echo. */
+  client_id: string | null
+}
 export type ErrorPayload = { code: string; message: string; retryable?: boolean }
 export type ReplayStatusPayload = { state: 'playing' | 'finished' | 'stopped'; completed: number; total: number }
 
@@ -179,5 +195,12 @@ export type ClientMessage =
   | { type: 'transcript.replay.start'; script: string }
   | { type: 'transcript.replay.stop' }
   | { type: 'user.focus'; viz_id: string | null }
+  | {
+    type: 'layout.update'
+    placements: VizPlacement[]
+    reason: LayoutReason
+    client_id?: string
+    base_version?: number
+  }
   | { type: 'snapshot.request' }
   | { type: 'ping' }

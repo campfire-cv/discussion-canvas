@@ -17,10 +17,11 @@ GET  /api/sessions/{id}/assets/{assetId}/content                 each image asse
 
 | Call | Use |
 | --- | --- |
-| `POST /api/sessions` | New canvas. Body optional: `{}` = blank, or `{ title?, context?: { text?, urls? } }`. `201` → `Session` (`id`, `title`, `status`, `context`, `ws_url`, counts). |
+| `POST /api/sessions` | New canvas. Body optional: `{}` = blank, or `{ title?, context?: { text?, urls? } }`. `201` → `Session` (`id`, `title`, `status`, `context`, `ws_url`, counts). Also collects leftovers in the background: untitled canvases with nothing on them, untouched for 30 min and with nobody connected, are deleted (≤ 25 per call). The response never waits for it, and the canvas it just created is never a candidate. |
 | `GET /api/sessions/{id}` | Reopen a canvas (route on the id; e.g. `/c/{id}`). `404` if unknown. |
-| `GET /api/sessions?limit=20&cursor=` | Earlier canvases, newest first → `{ items: SessionSummary[], next_cursor }` (`null` on the last page). Client: `listSessions()` in `web/src/session/api.ts`. Open one = `GET /api/sessions/{id}` + WS. Untitled canvases take their first topic's title. |
+| `GET /api/sessions?limit=20&cursor=&nonempty=` | Earlier canvases, newest first → `{ items: SessionSummary[], next_cursor }` (`null` on the last page). Client: `listSessions()` in `web/src/session/api.ts`. Open one = `GET /api/sessions/{id}` + WS. Untitled canvases take their first topic's title. `nonempty=true` leaves out canvases with no topics and no visualizations — the session rail asks for it, since every page load creates one. |
 | `GET /api/sessions/{id}/canvas` | Full snapshot (same payload as `canvas.snapshot`), for resync. |
+| `DELETE /api/sessions/{id}` | Delete a canvas and everything on it (topics, visualizations, layout, transcript, events, assets and their bytes). `204`, `404` if unknown. Not undoable. Stops the session's agent loop and audio, and clients still on its WebSocket go quiet until they reload. Client: `deleteSession()` in `web/src/session/api.ts`, from the × in the session rail. |
 
 Errors: `{ "error": { "code", "message" } }` with 400 / 404 / 409.
 
@@ -46,7 +47,7 @@ on a jump, send `{"type":"snapshot.request"}`. After a disconnect, reconnect wit
 | `viz.updated` / `viz.replaced` | Same `id`: update in place. For `kind:"svg"`, show a redraw placeholder keyed by `pending_asset_id` while `status:"generating"`, then swap `content_url` when `version` changes. For `kind:"html"`, render `data.html` (root `<div>`) immediately, show a placeholder for each `<img data-asset-id="a_…">` whose entry in `data.images` has `status:"generating"`, and replace it with the SVG as it flips to `ready` (or `failed`). |
 | `asset.created` | An individual F13 SVG asset finished generating (`asset.id` matches `viz.pending_asset_id`, `data.icons[].asset_id`, or `data.images[].asset_id`) and is ready at `asset.content_url`. |
 | `viz.removed` | Remove the card. |
-| `viz.focus` | Scroll/zoom to the viz. |
+| `viz.focus` | Scroll/zoom to the viz. Also sent once per turn that launched several visualizations, naming the batch's lead (the first the agent asked for). The viz may still be `generating`: hold the request in a one-slot queue, honour it on that viz's first picture, and let it outrank the other pictures arriving meanwhile. Drop the held request if the viz is removed or fails with nothing drawn. `highlight` is unused — see `api/openapi.yaml`. |
 | `layout.updated` | Apply placements; skip if `client_id` is yours. |
 | `agent.status` | Show `thinking` / `researching` / `visualizing` / `idle` (+ `detail`). |
 | `error` | Show `message`. Codes include `audio_busy`, `audio_not_started`, `audio_format`, `stt_unavailable`, `replay_invalid`, `replay_busy`, `replay_failed`, `unknown_viz`, `invalid_message`, `agent_failed`. |

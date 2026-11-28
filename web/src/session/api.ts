@@ -97,11 +97,17 @@ export function createSession(init: { title?: string; context?: SessionContext }
 /**
  * `GET /api/sessions` — earlier canvases, newest first. Pass the previous
  * page's `next_cursor` to get the next page. Open one with `getSession(id)`.
+ *
+ * `nonEmpty` leaves out the canvases with nothing on them: every load of a
+ * blank canvas creates a session, so a list meant for people wants it.
  */
-export function listSessions(opts: { limit?: number; cursor?: string } = {}): Promise<SessionPage> {
+export function listSessions(
+  opts: { limit?: number; cursor?: string; nonEmpty?: boolean } = {},
+): Promise<SessionPage> {
   const q = new URLSearchParams()
   if (opts.limit !== undefined) q.set('limit', String(opts.limit))
   if (opts.cursor) q.set('cursor', opts.cursor)
+  if (opts.nonEmpty) q.set('nonempty', 'true')
   const qs = q.toString()
   return request<SessionPage>('/api/sessions' + (qs ? '?' + qs : ''))
 }
@@ -109,6 +115,16 @@ export function listSessions(opts: { limit?: number; cursor?: string } = {}): Pr
 /** `GET /api/sessions/{id}` — reopen a canvas. Rejects with 404 if unknown. */
 export function getSession(id: string): Promise<Session> {
   return request<Session>(`/api/sessions/${encodeURIComponent(id)}`)
+}
+
+/**
+ * `DELETE /api/sessions/{id}` — removes the canvas and everything on it
+ * (topics, visualizations, transcript, assets). Not undoable. Rejects with
+ * 404 if it is already gone.
+ */
+export async function deleteSession(id: string): Promise<void> {
+  const res = await fetch(`/api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  if (!res.ok) throw await apiError(res)
 }
 
 /**

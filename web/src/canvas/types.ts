@@ -15,6 +15,12 @@ type CanvasPicture = {
 export type CanvasItem = CanvasPicture & {
   /** The viz id the server assigned (`v_` + short id). Stable for its life. */
   id: string
+  /**
+   * When the server created the viz (`created_at`, ms since the epoch). The
+   * slide strip orders by this rather than by array position, so a viz keeps
+   * its slide number however the array is reshuffled.
+   */
+  createdAt: number
   pageStyle: PageStyle
   x: number
   y: number

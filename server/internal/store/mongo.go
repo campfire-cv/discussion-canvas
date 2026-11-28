@@ -153,20 +153,38 @@ func (m *Mongo) GetSession(ctx context.Context, id string) (*canvas.Session, err
 	return &s, nil
 }
 
-func (m *Mongo) ListSessions(ctx context.Context, limit int, cursor string) ([]canvas.Session, string, error) {
+func (m *Mongo) ListSessions(ctx context.Context, q SessionList) ([]canvas.Session, string, error) {
+	limit := q.Limit
 	if limit <= 0 {
 		limit = 20
 	}
-	filter := bson.D{}
-	if cursor != "" {
-		ts, id, err := decodeCursor(cursor)
+	var terms []bson.D
+	if q.Cursor != "" {
+		ts, id, err := decodeCursor(q.Cursor)
 		if err != nil {
 			return nil, "", err
 		}
-		filter = bson.D{{Key: "$or", Value: bson.A{
+		terms = append(terms, bson.D{{Key: "$or", Value: bson.A{
 			bson.D{{Key: "created_at", Value: bson.D{{Key: "$lt", Value: ts}}}},
 			bson.D{{Key: "created_at", Value: ts}, {Key: "id", Value: bson.D{{Key: "$lt", Value: id}}}},
-		}}}
+		}}})
+	}
+	if q.NonEmpty {
+		terms = append(terms, bson.D{{Key: "$or", Value: bson.A{
+			bson.D{{Key: "topic_count", Value: bson.D{{Key: "$gt", Value: 0}}}},
+			bson.D{{Key: "viz_count", Value: bson.D{{Key: "$gt", Value: 0}}}},
+		}}})
+	}
+	// Two $or terms cannot share one document, hence the $and.
+	filter := bson.D{}
+	if len(terms) == 1 {
+		filter = terms[0]
+	} else if len(terms) > 1 {
+		and := bson.A{}
+		for _, t := range terms {
+			and = append(and, t)
+		}
+		filter = bson.D{{Key: "$and", Value: and}}
 	}
 
 	opts := options.Find().
@@ -228,13 +246,16 @@ func (m *Mongo) UpdateSession(ctx context.Context, s *canvas.Session) error {
 	return nil
 }
 
+// DeleteSession removes a session and every document scoped to it. There is
+// no transaction, so the order matters: the children go first and the session
+// document last. Interrupted the other way round (a cancelled context, a
+// crash) it would leave children no listing can see and nothing can delete,
+// because every other read starts from the session; this way an interrupted
+// delete leaves a session that is still listed and can simply be deleted
+// again.
 func (m *Mongo) DeleteSession(ctx context.Context, id string) error {
-	res, err := m.db.Collection(colSessions).DeleteOne(ctx, bson.D{{Key: "id", Value: id}})
-	if err != nil {
-		return fmt.Errorf("store delete session: %w", err)
-	}
-	if res.DeletedCount == 0 {
-		return ErrNotFound
+	if _, err := m.GetSession(ctx, id); err != nil {
+		return err // ErrNotFound, so deleting twice is still a 404
 	}
 	filter := bson.D{{Key: "session_id", Value: id}}
 	for _, col := range []string{colTopics, colVizs, colVizVers, colLayouts, colSegments, colEvents, colAssets} {
@@ -242,7 +263,58 @@ func (m *Mongo) DeleteSession(ctx context.Context, id string) error {
 			return fmt.Errorf("store delete session %s: %w", col, err)
 		}
 	}
+	res, err := m.db.Collection(colSessions).DeleteOne(ctx, bson.D{{Key: "id", Value: id}})
+	if err != nil {
+		return fmt.Errorf("store delete session: %w", err)
+	}
+	if res.DeletedCount == 0 {
+		return ErrNotFound
+	}
 	return nil
+}
+
+func (m *Mongo) EmptySessionIDs(ctx context.Context, before time.Time, limit int) ([]string, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	zero := func(field string) bson.D {
+		return bson.D{{Key: "$or", Value: bson.A{
+			bson.D{{Key: field, Value: 0}},
+			bson.D{{Key: field, Value: bson.D{{Key: "$exists", Value: false}}}},
+		}}}
+	}
+	filter := bson.D{{Key: "$and", Value: bson.A{
+		bson.D{{Key: "$or", Value: bson.A{
+			bson.D{{Key: "title", Value: ""}},
+			bson.D{{Key: "title", Value: canvas.UntitledSession}},
+		}}},
+		zero("topic_count"),
+		zero("viz_count"),
+		bson.D{{Key: "updated_at", Value: bson.D{{Key: "$lt", Value: before.UTC()}}}},
+	}}}
+	opts := options.Find().
+		SetSort(bson.D{{Key: "updated_at", Value: 1}}). // oldest leftovers first
+		SetProjection(bson.D{{Key: "id", Value: 1}}).
+		SetLimit(int64(limit))
+	cur, err := m.db.Collection(colSessions).Find(ctx, filter, opts)
+	if err != nil {
+		return nil, fmt.Errorf("store empty sessions: %w", err)
+	}
+	defer cur.Close(ctx)
+	var out []string
+	for cur.Next(ctx) {
+		var doc struct {
+			ID string `bson:"id"`
+		}
+		if err := cur.Decode(&doc); err != nil {
+			return nil, fmt.Errorf("store empty sessions: %w", err)
+		}
+		out = append(out, doc.ID)
+	}
+	if err := cur.Err(); err != nil {
+		return nil, fmt.Errorf("store empty sessions: %w", err)
+	}
+	return out, nil
 }
 
 func (m *Mongo) UpsertTopic(ctx context.Context, t *canvas.Topic) error {

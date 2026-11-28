@@ -1212,3 +1212,14 @@ func (m *Manager) Register(eng *Engine) {
 	m.engines[eng.Session().ID] = eng
 	m.mu.Unlock()
 }
+
+// Forget drops the cached Engine for sessionID, so the next Get rebuilds it
+// from the Store (or fails, if the session is gone). Deleting a session must
+// call it: the cache would otherwise keep answering for state that no longer
+// exists, and a later write from a live Engine would re-create its documents.
+// Clients already subscribed to the Engine keep their subscriptions.
+func (m *Manager) Forget(sessionID string) {
+	m.mu.Lock()
+	delete(m.engines, sessionID)
+	m.mu.Unlock()
+}

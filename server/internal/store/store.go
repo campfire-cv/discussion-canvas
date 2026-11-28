@@ -23,13 +23,32 @@ var (
 	ErrInvalidCursor = errors.New("store: invalid cursor")
 )
 
+// SessionList is one page of a session listing: newest first, by creation
+// time then id.
+type SessionList struct {
+	// Limit is the page size; 0 means the default of 20.
+	Limit int
+	// Cursor continues a previous page (its `next_cursor`); "" starts at the
+	// newest session.
+	Cursor string
+	// NonEmpty keeps only sessions with a topic or a visualization. Every load
+	// of a blank canvas creates a session, so a listing meant for people wants
+	// it; the filter applies before paging, so pages stay full.
+	NonEmpty bool
+}
+
 // Store is the persistence contract for Discussion Canvas.
 type Store interface {
 	CreateSession(ctx context.Context, s *canvas.Session) error
 	GetSession(ctx context.Context, id string) (*canvas.Session, error)
-	ListSessions(ctx context.Context, limit int, cursor string) ([]canvas.Session, string, error)
+	ListSessions(ctx context.Context, q SessionList) ([]canvas.Session, string, error)
 	UpdateSession(ctx context.Context, s *canvas.Session) error
 	DeleteSession(ctx context.Context, id string) error
+	// EmptySessionIDs returns the ids of sessions worth collecting: never
+	// titled, no topics, no visualizations, and not updated since before.
+	// Deleting them is the caller's business (it alone knows which sessions
+	// are live), through DeleteSession.
+	EmptySessionIDs(ctx context.Context, before time.Time, limit int) ([]string, error)
 
 	UpsertTopic(ctx context.Context, t *canvas.Topic) error
 	ListTopics(ctx context.Context, sessionID string) ([]canvas.Topic, error)

@@ -36,8 +36,14 @@ visualization has a stable id so the agent can later focus, update, replace or r
     session (kept 60 s after the last client leaves), one mic owner per session (a reconnect with
     the same `audio.start` `mic_id` takes its stream over), audio → `Loop.StartListening`.
     Browser side: `web/src/audio/mic.ts` buffers ≤ 10 s while the socket is down; `attach(newWs)` resumes.
+    Sessions: `GET /api/sessions` lists canvases newest first (`nonempty=true` leaves out the ones
+    with no topics and no viz), `DELETE /api/sessions/{id}` removes one with everything on it
+    (children first, then the session doc, on a context detached from the request; stops its live
+    loop and drops the cached engine), and `POST /api/sessions` collects leftovers — see Housekeeping.
 - `web/` — React + TypeScript + Vite. Standalone SVG assets display via `<img>`.
   `src/viz/` uses D3 to lay out infographic JSON and React to render the SVG, including F13 images.
+  `src/ui/SessionRail.tsx` is the left-edge hairline that expands on hover into the recent canvases
+  (fetched on first open, `nonempty`), each row with an × that deletes it.
 - `api/openapi.yaml` — **the FE↔server contract** (REST + WebSocket message schemas). Change it first,
   then server and web, in the same commit. Generate FE types with `openapi-typescript`.
 
@@ -74,7 +80,7 @@ visualization has a stable id so the agent can later focus, update, replace or r
 | `replace_viz(viz_id, kind, title, data, options?)` | Swap content/kind in place — same id, same slot |
 | `get_viz(viz_id, version?)` | Read the latest or a specific historical revision |
 | `remove_viz(viz_id)` | Remove from canvas (kept in history) |
-| `focus_viz(viz_id)` | Ask FE to bring a viz into focus |
+| `focus_viz(viz_id)` | Ask FE to bring a viz into focus. A turn that launched more than one viz also emits this by itself, for the first viz it launched — see Focus below |
 | `get_canvas_state()` | Current topics, displayed viz ids/titles/kinds/placements, focus |
 | `generate_svg(topic_id, title, prompt, design_brief?, style?, series?, steps?, viz_id?, edit?)` | Create or revise an SVG visualization **in the background**: returns `{viz_id, version, status: "generating"}` at once; the job publishes `viz.replaced` (`status: ready`) or `viz.updated` (`status: failed`). For illustrated comparisons, Gemini plans the table, Espresso draws each icon, and the server assembles the SVG. With `viz_id` + `edit` (the user's request, e.g. "add the French Bulldog") the planner edits the comparison stored in the viz data (`comparison`) instead of starting over: other rows stay, unchanged icons are reused (`SVGComposer` icon cache), and added/changed rows are highlighted in the accent colour. |
 | `generate_infographic(topic_id, title, prompt, design_brief?, hero_prompt?, viz_id?, edit?)` | Publish structured JSON for D3, then draw every F13 illustration at once (lead first in launch order), publishing each as it finishes. All illustrations are SVG (F13 `photo` is not used). Edits reuse unchanged assets and keep the visualization id. With `hero_prompt` the lead illustration starts drawing at once, in parallel with layout planning (`Plan.SetHero`), instead of waiting for the plan. Logs `infographic planned` (ms, revised) and `infographic layout published` (plan_ms). |
@@ -187,6 +193,11 @@ or reads as text (`infographic.Plan.Critique`: comparison without facts, no hero
   `events` (per-session log keyed by `seq`, for WS replay), `assets` (metadata only).
   Every document carries `session_id`; index on `(session_id, …)`. In-memory canvas state is a
   cache rebuilt from Mongo when a session is reopened.
+- **Housekeeping.** Every load of a blank canvas creates a session, so `POST /api/sessions` sweeps
+  in the background (`sessionHandlers.collectEmpty`): untitled canvases with no topics and no viz,
+  `updated_at` older than 30 min, at most 25 per call, oldest first — never the one just created,
+  never one with content, never one that is live (`Live.IsLive`, true while a client is connected
+  and 60 s after). `Store.EmptySessionIDs` finds them; the API decides and calls `DeleteSession`.
 - **Assets** are per-session SVG or PNG images, API under
   `/api/sessions/{id}/assets`. Bytes go through `blob.BlobStore`
   (`Put/Get/Delete/URL`, key = `sessions/{session_id}/assets/{asset_id}.{svg,png}`):
@@ -246,6 +257,31 @@ and must be ignored for gap detection.
   server and append final segments through `Loop.AddSegment`. Replay and audio share a session input
   slot. Stopping or disconnecting cancels future lines. Progress replies are private and ephemeral.
 
+### Focus — which viz the camera is on
+
+Drawing is asynchronous and a turn often launches two or three visuals, so the jobs finish in an
+order nobody chose. Without a signal the canvas lands on whichever drew first, which is not the one
+answering the question just asked.
+
+1. **The server names the lead.** A turn that launched more than one viz emits `viz.focus` for the
+   first one in the model's call order — the prompt already orders a batch "immediate question
+   first" (`agent/lead.go`, declared from a `defer` in `executeTurn` so it goes out once per turn,
+   however the turn ends). A single-viz turn names nothing: there is only one picture coming.
+2. **The FE holds a focus it cannot honour yet.** `viz.focus` usually names a viz that has not
+   drawn, so `pendingFocusAtom` (`web/src/canvas/atoms.ts`) keeps it — one slot, not a stack, since
+   the camera can only be in one place and a second request supersedes the first. It is spent on
+   that viz's first picture, and cleared if the viz is removed, fails with nothing drawn, or a
+   snapshot replaces the canvas.
+3. **A held focus outranks arrivals.** A picture arriving unclaimed takes the camera
+   (`focusArrivalAtom`); while a focus is held, only the viz it names does, so the rest of the batch
+   takes its places on the canvas quietly.
+
+`user.focus` is **not** sent by the React canvas (only by the test bench), so `user_focus` in the
+turn prompt always reads "(nothing in particular)". Deliberate: with free pan and zoom there is no
+reliable reading of which slide a user is on. `agent_focus` is in `get_canvas_state`, not the turn
+prompt. The `highlight` array on `viz.focus` is dead weight from the old `cards` kind — nothing
+sends it and the FE ignores it.
+
 ### Layout (FE → server)
 
 The FE decides where viz go; the server stores and shares it per session.
@@ -258,6 +294,14 @@ The FE decides where viz go; the server stores and shares it per session.
    emits `layout.updated` with `removed_viz_ids`.
 4. `reason: "user"` changes may trigger an agent turn (like `user.focus`); `auto` changes never do.
    The turn prompt shows each viz's placement so the agent can refer to "the chart on the left".
+
+FE side: `canvas/atoms.ts` flags `layoutDueAtom` whenever it places, re-sizes or (via
+`commitMoveAtom`, on drag end) moves something; `ws/useLayoutSync.ts` waits 250 ms for the canvas to
+settle and sends **every** placement in one message (`placementsOf`, `z` = array index), stamped with
+the per-tab `ws/clientId.ts`. Inbound `layout.updated` from another tab goes to `applyLayoutAtom`
+(`x`/`y` and z-order; sizes come from the content, never from a stored `w`/`h`). `canvas.snapshot`
+restores positions from `layout.placements` and only cascades the viz that have none — so a drag
+survives a reload.
 
 ## Git workflow — many people (and agents) work on this repo at once
 

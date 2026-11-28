@@ -345,6 +345,21 @@ func (l *Loop) executeTurn(seenSeq int64, stats *TurnStats) int64 {
 		}
 	}()
 
+	// Visualizations this turn launched, in the model's call order. When there
+	// is more than one, the first is the lead and the turn says so on its way
+	// out, however it ends — see lead.go. Deferred, not emitted inside the step
+	// loop, so the declaration covers the whole turn's batch and goes out once.
+	var launched []string
+	defer func() {
+		if l.ctx.Err() != nil || len(launched) < 2 {
+			return
+		}
+		if err := l.engine.FocusViz(l.ctx, launched[0], nil); err != nil {
+			l.cfg.Logger.Warn("failed to focus the lead visualization",
+				"session_id", l.engine.Session().ID, "viz_id", launched[0], "error", err)
+		}
+	}()
+
 	if err := l.engine.SetAgentStatus(turnCtx, canvas.AgentThinking, ""); err != nil {
 		l.cfg.Logger.Warn("failed to set thinking status", "error", err)
 	}
@@ -405,6 +420,7 @@ func (l *Loop) executeTurn(seenSeq int64, stats *TurnStats) int64 {
 		toolsStart := time.Now()
 		results := l.runTools(turnCtx, sessionID, resp.ToolCalls)
 		cur.ToolsWallMs = time.Since(toolsStart).Milliseconds()
+		launched = noteLaunched(launched, resp.ToolCalls, results)
 		for _, r := range results {
 			cur.Tools = append(cur.Tools, ToolStats{Name: r.Name, Ms: r.DurationMs, Failed: r.Error != ""})
 		}

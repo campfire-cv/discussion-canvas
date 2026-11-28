@@ -2,14 +2,17 @@ import { useSetAtom } from 'jotai'
 import { useEffect } from 'react'
 import {
   activeTopicTitleAtom,
+  applyLayoutAtom,
   applySnapshotAtom,
   focusVizAtom,
   removeVizAtom,
   upsertVizAtom,
 } from '../canvas/atoms'
+import { CLIENT_ID } from './clientId'
 import type {
   CanvasSnapshot,
   ErrorPayload,
+  LayoutUpdatedPayload,
   ServerEvent,
   TopicSetPayload,
   VizCreatedPayload,
@@ -37,6 +40,7 @@ export function useCanvasEvents(socket: WebSocket | null): void {
   const upsertViz = useSetAtom(upsertVizAtom)
   const removeViz = useSetAtom(removeVizAtom)
   const focusViz = useSetAtom(focusVizAtom)
+  const applyLayout = useSetAtom(applyLayoutAtom)
 
   useEffect(() => {
     if (!socket) return
@@ -87,19 +91,27 @@ export function useCanvasEvents(socket: WebSocket | null): void {
         case 'viz.focus':
           focusViz((event.payload as VizFocusPayload).viz_id)
           break
+        case 'layout.updated': {
+          const layout = event.payload as LayoutUpdatedPayload
+          // Our own report, fanned back out. Applying it would be harmless but
+          // pointless; what it must not do is look like news.
+          if (layout.client_id === CLIENT_ID) break
+          applyLayout(layout)
+          break
+        }
         case 'error': {
           const err = event.payload as ErrorPayload
           console.warn(`[ws] server error: ${err.code} — ${err.message}`)
           break
         }
         default:
-          // transcript, topic.updated, layout.updated, agent.*, asset.*, pong:
-          // nothing on the canvas depends on them yet.
+          // transcript, topic.updated, agent.*, asset.*, pong: nothing on the
+          // canvas depends on them yet.
           break
       }
     }
 
     socket.addEventListener('message', onMessage)
     return () => socket.removeEventListener('message', onMessage)
-  }, [socket, applySnapshot, setActiveTopicTitle, upsertViz, removeViz, focusViz])
+  }, [socket, applySnapshot, setActiveTopicTitle, upsertViz, removeViz, focusViz, applyLayout])
 }

@@ -26,11 +26,46 @@
   position: absolute;
   top: 0;
   left: 0;
-  cursor: grab;
 }
 
-.canvas-item:active {
+/* Drag handle: offset past the top-right corner, revealed on hover. */
+.canvas-item-handle {
+  position: absolute;
+  top: -14px;
+  right: -14px;
+  width: 32px;
+  height: 32px;
+  padding: 6px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--btn-border);
+  border-radius: 999px;
+  background: var(--btn-bg);
+  color: var(--btn-fg);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 12%);
+  cursor: grab;
+  opacity: 0;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+
+.canvas-item:hover .canvas-item-handle,
+.canvas-item-handle:focus-visible,
+.canvas-item.is-dragging .canvas-item-handle {
+  opacity: 1;
+}
+
+.canvas-item-handle:hover {
+  background: var(--btn-bg-hover);
+}
+
+.canvas-item.is-dragging .canvas-item-handle {
   cursor: grabbing;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .canvas-item-handle {
+    transition: none;
+  }
 }
 
 .canvas-item img {

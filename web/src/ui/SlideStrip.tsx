@@ -1,5 +1,5 @@
 import { useAtomValue, useSetAtom } from 'jotai'
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { focusedVizIdAtom, focusItemAtom, itemsAtom } from '../canvas/atoms'
 import type { CanvasItem } from '../canvas/types'
 import { Infographic } from '../viz/Infographic'
@@ -26,7 +26,7 @@ function Thumbnail({ item }: { item: CanvasItem }) {
 
 /**
  * Bottom-centred filmstrip: one thumbnail per visualization on the canvas, in
- * the order the server sent them, newest last. Clicking one flies the camera
+ * the order the server created them, newest last. Clicking one flies the camera
  * to it; whatever the camera is on is marked and scrolled into view, so a viz
  * arriving over the WebSocket brings its own thumbnail along.
  *
@@ -38,15 +38,25 @@ export function SlideStrip() {
   const activeId = useAtomValue(focusedVizIdAtom)
   const focusItem = useSetAtom(focusItemAtom)
 
+  // Slide order is creation order. `itemsAtom`'s own order is z-order, which
+  // moves for reasons that have nothing to do with the slides: a drag raises
+  // an item to the end, and so does a viz the server re-sends after a frame
+  // with nothing to draw (`upsertVizAtom` drops it, then appends it back). A
+  // stable sort, so viz created in the same millisecond keep server order.
+  const slides = useMemo(
+    () => [...items].sort((a, b) => a.createdAt - b.createdAt),
+    [items],
+  )
+
   // Set on the active thumbnail only: React nulls it on the old one, so there
   // is never a stale element to scroll to.
   const activeRef = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
     activeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' })
-  }, [activeId, items.length])
+  }, [activeId, slides.length])
 
-  if (items.length === 0) return null
+  if (slides.length === 0) return null
 
   return (
     <nav
@@ -63,7 +73,7 @@ export function SlideStrip() {
       // The canvas pans on any pointer press that reaches it.
       onPointerDown={(e) => e.stopPropagation()}
     >
-      {items.map((item, i) => {
+      {slides.map((item, i) => {
         const active = item.id === activeId
         return (
           <button

@@ -1,13 +1,21 @@
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useMicStream } from './audio/useMicStream'
-import { itemsAtom, moveItemAtom, pageHeadingAtom, raiseItemAtom } from './canvas/atoms'
+import {
+  commitMoveAtom,
+  itemsAtom,
+  moveItemAtom,
+  pageHeadingAtom,
+  raiseItemAtom,
+} from './canvas/atoms'
 import { InfiniteCanvas } from './canvas/InfiniteCanvas'
 import { useSession } from './session/useSession'
 import { ListeningIndicator } from './ui/ListeningIndicator'
+import { SessionRail } from './ui/SessionRail'
 import { SlideStrip } from './ui/SlideStrip'
 import { TranscriptReplay } from './ui/TranscriptReplay'
 import { Waveform } from './ui/Waveform'
 import { useCanvasEvents } from './ws/useCanvasEvents'
+import { useLayoutSync } from './ws/useLayoutSync'
 
 function App() {
   const replayMode = new URLSearchParams(window.location.search).get('replay') === '1'
@@ -17,11 +25,12 @@ function App() {
   const items = useAtomValue(itemsAtom)
   const heading = useAtomValue(pageHeadingAtom)
   const moveItem = useSetAtom(moveItemAtom)
+  const commitMove = useSetAtom(commitMoveAtom)
   const raiseItem = useSetAtom(raiseItemAtom)
 
   // Opens (or reopens) the canvas session and its WebSocket. `socket` is only
   // non-null once it is open, which is what gates the microphone below.
-  const { socket, error: sessionError } = useSession()
+  const { session, socket, error: sessionError } = useSession()
 
   // Asks for the mic as soon as the session is live and streams it to the
   // server as 24 kHz PCM16; the waveform taps the same stream to show that
@@ -33,8 +42,9 @@ function App() {
   // just arrived (see `upsertVizAtom`).
   useCanvasEvents(socket)
 
-  // `onMoveItemEnd` is where `layout.update { reason: "user" }` would hook in,
-  // once the FE starts reporting placements back to the server.
+  // Reports back where the canvas put things, so the arrangement outlives the
+  // tab and reaches anyone else on the same session.
+  useLayoutSync(socket)
 
   return (
     <>
@@ -52,9 +62,11 @@ function App() {
       <InfiniteCanvas
         items={items}
         onMoveItem={moveItem}
+        onMoveItemEnd={commitMove}
         onDragStart={raiseItem}
       />
       <SlideStrip />
+      <SessionRail currentId={session?.id} />
       {replayMode ? <TranscriptReplay socket={socket} /> : (
         <>
           <ListeningIndicator status={micStatus} />

@@ -71,18 +71,19 @@ func (m *Mem) GetSession(ctx context.Context, id string) (*canvas.Session, error
 	return &cp, nil
 }
 
-func (m *Mem) ListSessions(ctx context.Context, limit int, cursor string) ([]canvas.Session, string, error) {
+func (m *Mem) ListSessions(ctx context.Context, q SessionList) ([]canvas.Session, string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
+	limit := q.Limit
 	if limit <= 0 {
 		limit = 20
 	}
 	var cursorTS time.Time
 	var cursorID string
-	if cursor != "" {
+	if q.Cursor != "" {
 		var err error
-		cursorTS, cursorID, err = decodeCursor(cursor)
+		cursorTS, cursorID, err = decodeCursor(q.Cursor)
 		if err != nil {
 			return nil, "", err
 		}
@@ -91,10 +92,13 @@ func (m *Mem) ListSessions(ctx context.Context, limit int, cursor string) ([]can
 	m.mu.RLock()
 	all := make([]canvas.Session, 0, len(m.sessions))
 	for _, s := range m.sessions {
-		if cursor != "" {
+		if q.Cursor != "" {
 			if s.CreatedAt.After(cursorTS) || (s.CreatedAt.Equal(cursorTS) && s.ID >= cursorID) {
 				continue
 			}
+		}
+		if q.NonEmpty && s.TopicCount == 0 && s.VizCount == 0 {
+			continue
 		}
 		all = append(all, cloneSession(s))
 	}
@@ -156,6 +160,37 @@ func (m *Mem) DeleteSession(ctx context.Context, id string) error {
 	delete(m.assets, id)
 	delete(m.events, id)
 	return nil
+}
+
+func (m *Mem) EmptySessionIDs(ctx context.Context, before time.Time, limit int) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	m.mu.RLock()
+	var out []string
+	for id, s := range m.sessions {
+		if collectable(s, before) {
+			out = append(out, id)
+		}
+	}
+	m.mu.RUnlock()
+	slices.Sort(out) // a map gives no order; tests want a stable one
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// collectable reports whether a session is leftover: never titled, nothing on
+// it, and untouched since before.
+func collectable(s canvas.Session, before time.Time) bool {
+	if s.Title != "" && s.Title != canvas.UntitledSession {
+		return false
+	}
+	return s.TopicCount == 0 && s.VizCount == 0 && s.UpdatedAt.Before(before)
 }
 
 func (m *Mem) UpsertTopic(ctx context.Context, t *canvas.Topic) error {

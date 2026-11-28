@@ -79,6 +79,13 @@ paths:
           in: query
           description: Opaque cursor from a previous page's `next_cursor`.
           schema: { type: string }
+        - name: nonempty
+          in: query
+          description: |
+            Only canvases with something on them (`topic_count` or `viz_count` above 0). Every load
+            of a blank canvas creates a session, so a picker wants this; paging stays consistent,
+            as the filter applies to the cursor too.
+          schema: { type: boolean, default: false }
       responses:
         "200":
           description: A page of sessions
@@ -99,6 +106,10 @@ paths:
       description: |
         No body (or `{}`) creates a **blank canvas**: no topics, no visualizations; the agent starts
         from whatever it hears. The server assigns the session id.
+
+        Creating one also collects the leftovers: untitled canvases with no topics and no
+        visualizations, untouched for half an hour and not currently live, are deleted in the
+        background (every load of `/` leaves one behind). The response does not wait for it.
       requestBody:
         required: false
         content:
@@ -1505,12 +1516,28 @@ components:
             payload:
               type: object
               required: [viz_id]
-              description: Agent asks the FE to bring this viz into focus (scroll/zoom/highlight).
+              description: >-
+                Agent asks the FE to bring this viz into focus (scroll/zoom).
+                Emitted by the `focus_viz` tool, and once per turn that launched
+                more than one visualization, naming the first one the agent
+                asked for: the lead of the batch. The named viz may still be
+                `generating`, since a turn declares its lead as soon as it
+                launches the batch and drawing takes up to a minute — hold the
+                request and spend it on that viz's first picture rather than
+                dropping it, and let it outrank the other pictures arriving
+                meanwhile, so the camera lands on the lead however the drawing
+                jobs happen to finish.
               properties:
                 viz_id: { $ref: "#/components/schemas/VizIdValue" }
                 highlight:
                   type: array
-                  description: Optional ids of items within the viz to emphasize (row/card/node ids).
+                  description: >-
+                    Optional ids of items within the viz to emphasize (row/card/node
+                    ids). Unused: it predates the current viz kinds, which expose no
+                    addressable item ids (an `svg` renders as one opaque image), the
+                    agent is never told to send it, and the FE ignores it. Not to be
+                    confused with the `highlight` flag on a comparison's rows, which
+                    does work and is drawn into the SVG server-side.
                   items: { type: string }
 
     LayoutUpdatedEvent:

@@ -182,7 +182,7 @@ func newMux(st store.Store, blobs blob.BlobStore, engines *canvas.Manager, live 
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
-	api.RegisterSessionRoutes(mux, st, engines)
+	api.RegisterSessionRoutes(mux, st, engines, blobs, live)
 	api.RegisterVisualizationRoutes(mux, st, blobs)
 	if live != nil {
 		live.Register(mux)

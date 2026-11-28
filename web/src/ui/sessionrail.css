@@ -1,0 +1,228 @@
+/* Recent canvases on the left edge. Collapsed it is one hairline; the panel
+   slides out on hover or keyboard focus and floats over the canvas, so the
+   canvas never gives up any width to it.
+
+   The container is `pointer-events: none` and only the thin hit strip (and the
+   open panel) take events back, so the edge belongs to the canvas until the
+   pointer is actually on the rail. */
+.session-rail {
+  position: fixed;
+  z-index: 13;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 17rem;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+/* The hover target: narrow enough to stay out of the way, wide enough to hit. */
+.session-rail-hit {
+  flex: none;
+  width: 0.875rem;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  pointer-events: auto;
+}
+
+/* The hairline itself — a short stroke, centred on the edge. */
+.session-rail-line {
+  width: 6px;
+  height: 28%;
+  min-height: 3rem;
+  border-radius: 999px;
+  margin-left: 2px;
+  background: color-mix(in srgb, var(--btn-fg) 22%, transparent);
+  transition: opacity 160ms ease, background-color 160ms ease;
+}
+
+.session-rail-hit:hover .session-rail-line {
+  background: color-mix(in srgb, var(--btn-fg) 45%, transparent);
+}
+
+.session-rail:hover .session-rail-line,
+.session-rail:focus-within .session-rail-line {
+  opacity: 0;
+}
+
+.session-rail-panel {
+  position: absolute;
+  left: 0.5rem;
+  max-height: calc(100% - 8rem);
+  width: 15rem;
+  padding: 0.5rem;
+
+  border: 1px solid var(--btn-border);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--btn-bg) 90%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 10%);
+
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+
+  opacity: 0;
+  transform: translateX(-0.75rem);
+  pointer-events: none;
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+
+.session-rail:hover .session-rail-panel,
+.session-rail:focus-within .session-rail-panel {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.session-rail-head {
+  margin: 0 0 0.25rem;
+  padding: 0 0.5rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.5;
+}
+
+.session-rail-note {
+  margin: 0;
+  padding: 0.25rem 0.5rem;
+  font-size: 0.8125rem;
+  opacity: 0.6;
+}
+
+.session-rail ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The row and its delete button, which overlays the age. */
+.session-rail-item {
+  position: relative;
+}
+
+.session-rail-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: 0.4rem;
+  color: var(--btn-fg);
+  font-size: 0.8125rem;
+  text-decoration: none;
+  transition: background-color 120ms ease;
+}
+
+/* On the item, not the link: the × is a sibling, and hovering it must not
+   look like leaving the row. */
+.session-rail-item:hover .session-rail-row,
+.session-rail-item:focus-within .session-rail-row {
+  background: var(--btn-bg-hover);
+}
+
+
+.session-rail-row:focus-visible {
+  outline: 2px solid var(--btn-fg);
+  outline-offset: -2px;
+}
+
+/* The canvas you are on. Weight, not colour: the rail stays quiet. */
+.session-rail-row.is-current {
+  font-weight: 600;
+}
+
+.session-rail-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-rail-when {
+  flex: none;
+  /* Holds the row's width steady as the age is swapped for the ×. */
+  min-width: 1.5rem;
+  text-align: right;
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.45;
+  transition: opacity 120ms ease;
+}
+
+/* The age steps aside for the × rather than making room for it. */
+.session-rail-item:hover .session-rail-when,
+.session-rail-item:focus-within .session-rail-when {
+  opacity: 0;
+}
+
+/* Delete: hidden until the row is hovered or focused, then exactly where the
+   age was. */
+.session-rail-delete {
+  position: absolute;
+  top: 50%;
+  right: 0.3rem;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.3rem;
+  background: none;
+  color: var(--btn-fg);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.session-rail-item:hover .session-rail-delete,
+.session-rail-item:focus-within .session-rail-delete {
+  opacity: 0.5;
+  pointer-events: auto;
+}
+
+/* Under the pointer it goes from grey to full ink. Nothing else: no fill, no
+   colour — the rail stays quiet. */
+.session-rail-item .session-rail-delete:hover,
+.session-rail-item .session-rail-delete:focus-visible {
+  opacity: 1;
+}
+
+.session-rail-delete:focus-visible {
+  outline: 2px solid var(--btn-fg);
+  outline-offset: 1px;
+}
+
+.session-rail-delete svg {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+/* Delete in flight: the row is on its way out and the × is inert. */
+.session-rail-item.is-busy {
+  opacity: 0.45;
+}
+
+.session-rail-item.is-busy .session-rail-delete {
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-rail-line,
+  .session-rail-panel,
+  .session-rail-when,
+  .session-rail-delete {
+    transition: none;
+  }
+
+  .session-rail-panel {
+    transform: none;
+  }
+}

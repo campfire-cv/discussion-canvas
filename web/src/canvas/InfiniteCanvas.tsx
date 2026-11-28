@@ -1,3 +1,4 @@
+import { ArrowsOutCardinalIcon } from '@phosphor-icons/react'
 import { useAtom, useSetAtom } from 'jotai'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Infographic } from '../viz/Infographic'
@@ -57,6 +58,9 @@ export function InfiniteCanvas({
   // the current view. `setViewport` takes the same updater function as before.
   const [viewport, setViewport] = useAtom(viewportAtom)
   const [panning, setPanning] = useState(false)
+  // The item being dragged, so its handle stays visible once the pointer has
+  // left the card (a drag moves the card out from under the cursor).
+  const [draggingId, setDraggingId] = useState<string | null>(null)
 
   // Touching the canvas by hand beats whatever the camera was doing.
   const stopFlight = useSetAtom(stopFlightAtom)
@@ -138,6 +142,7 @@ export function InfiniteCanvas({
       const drag = itemDrag.current
       if (drag && drag.pointerId === e.pointerId) {
         itemDrag.current = null
+        setDraggingId(null)
         if (drag.moved) onMoveItemEnd?.(drag.id, drag.lastX, drag.lastY)
       }
       if (panDrag.current?.pointerId === e.pointerId) {
@@ -149,12 +154,15 @@ export function InfiniteCanvas({
     [onMoveItemEnd],
   )
 
-  const onItemPointerDown = useCallback(
+  // Only the move handle starts an item drag — a press anywhere else on a card
+  // falls through to the canvas and pans, like the background does.
+  const onHandlePointerDown = useCallback(
     (e: React.PointerEvent, item: CanvasItem) => {
       if (e.button !== 0) return // let middle/right through to panning
       e.stopPropagation()
       stopFlight()
       rootRef.current?.setPointerCapture(e.pointerId)
+      setDraggingId(item.id)
       itemDrag.current = {
         pointerId: e.pointerId,
         id: item.id,
@@ -191,9 +199,8 @@ export function InfiniteCanvas({
         {items.map((item) => (
           <div
             key={item.id}
-            className="canvas-item"
+            className={`canvas-item${draggingId === item.id ? ' is-dragging' : ''}`}
             data-page-style={item.pageStyle}
-            onPointerDown={(e) => onItemPointerDown(e, item)}
             style={{
               transform: `translate(${item.x}px, ${item.y}px)`,
               width: item.width,
@@ -203,6 +210,16 @@ export function InfiniteCanvas({
             {item.kind === 'infographic'
               ? <Infographic title={item.title} data={item.data} status={item.status} statusDetail={item.statusDetail} />
               : <img src={item.url} alt={item.title} />}
+            <button
+              type="button"
+              className="canvas-item-handle"
+              aria-label={`Move ${item.title}`}
+              title="Drag to move"
+              onPointerDown={(e) => onHandlePointerDown(e, item)}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <ArrowsOutCardinalIcon size="100%" weight="bold" />
+            </button>
           </div>
         ))}
       </div>
