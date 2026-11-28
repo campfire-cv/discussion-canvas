@@ -186,7 +186,8 @@ to change how something looks, change the SVG the generator emits.
 
 ## WS protocol
 
-Source of truth: `ClientMessage` / `ServerEvent` in `api/openapi.yaml`.
+Source of truth: `ClientMessage` / `ServerEvent` in `api/openapi.yaml`. Frontend quick guide:
+[`docs/frontend-integration.md`](docs/frontend-integration.md) — keep it in sync with the spec.
 Envelope `{ type, session_id, seq, at, payload, ephemeral? }`; `seq` is monotonic and gapless per
 session across persisted events — on a gap send `snapshot.request`, or reconnect with
 `?after_seq=N` for replay from the `events` collection. `ephemeral: true` events (partial
