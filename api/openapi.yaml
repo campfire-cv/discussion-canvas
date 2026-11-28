@@ -983,6 +983,13 @@ components:
         content_url: { type: string }
         alt: { type: string, description: Accessible description }
         caption: { type: string }
+        comparison:
+          type: object
+          additionalProperties: true
+          description: >-
+            Server-internal plan of an illustrated comparison (layout, columns, rows; rows the
+            latest edit added or changed have `highlight: true`). Kept so edits change it rather
+            than redraw from scratch; clients can ignore it.
 
     # ---------- WebSocket: client -> server ----------
     ClientMessage:

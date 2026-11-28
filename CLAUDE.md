@@ -25,7 +25,7 @@ visualization has a stable id so the agent can later focus, update, replace or r
   - `research` — Tavily client (`Searcher` interface; `Mock` + `FakeTavilyServer` for tests/offline)
   - `svggen` — F13 SVG generation (`Generator` interface; deterministic `Mock`; `CheckSafe` sanitizer check)
   - `store` — MongoDB persistence (sessions, topics, visualizations, transcript, asset metadata)
-  - `blob` — `BlobStore` interface for SVG bytes; `local` (disk) driver now, `r2` driver later
+  - `blob` — `BlobStore` interface for SVG bytes; `local` (disk), `r2` (Cloudflare R2 via S3-compatible API), and `mem` drivers
   - `api` — REST handlers implementing `api/openapi.yaml`; `Live` (`ws.go`) serves
     `WS /ws/sessions/{id}`: snapshot or `after_seq` replay, event fan-out, one agent `Loop` per
     session (kept 60 s after the last client leaves), one mic owner per session, audio →
@@ -69,7 +69,7 @@ visualization has a stable id so the agent can later focus, update, replace or r
 | `remove_viz(viz_id)` | Remove from canvas (kept in history) |
 | `focus_viz(viz_id)` | Ask FE to bring a viz into focus |
 | `get_canvas_state()` | Current topics, displayed viz ids/titles/kinds/placements, focus |
-| `generate_svg(topic_id, title, prompt, design_brief?, style?, series?, steps?, viz_id?)` | Create or revise an SVG visualization **in the background**: returns `{viz_id, version, status: "generating"}` at once; the job publishes `viz.replaced` (`status: ready`) or `viz.updated` (`status: failed`). For illustrated comparisons, Gemini plans the table, Espresso draws each icon, and the server assembles the SVG. |
+| `generate_svg(topic_id, title, prompt, design_brief?, style?, series?, steps?, viz_id?, edit?)` | Create or revise an SVG visualization **in the background**: returns `{viz_id, version, status: "generating"}` at once; the job publishes `viz.replaced` (`status: ready`) or `viz.updated` (`status: failed`). For illustrated comparisons, Gemini plans the table, Espresso draws each icon, and the server assembles the SVG. With `viz_id` + `edit` (the user's request, e.g. "add the French Bulldog") the planner edits the comparison stored in the viz data (`comparison`) instead of starting over: other rows stay, unchanged icons are reused (`SVGComposer` icon cache), and added/changed rows are highlighted in the accent colour. |
 
 Implemented in `server/internal/mcp`; the agent loop sets `agent.status` (researching / visualizing) per tool call.
 
@@ -164,7 +164,7 @@ to change how something looks, change the SVG the generator emits.
   `/api/sessions/{id}/assets`. Bytes go through `blob.BlobStore`
   (`Put/Get/Delete/URL`, key = `sessions/{session_id}/assets/{asset_id}.svg`):
   - `STORAGE_DRIVER=local` → `ASSETS_DIR` on disk (docker volume `assets`)
-  - `STORAGE_DRIVER=r2` → Cloudflare R2 (S3-compatible; `R2_*` env vars) — not implemented yet
+  - `STORAGE_DRIVER=r2` → Cloudflare R2 (S3-compatible SigV4 client; `R2_*` env vars; `URL()` uses `R2_PUBLIC_BASE_URL` when set, otherwise falls back to `/api/sessions/{sid}/assets/{aid}/content`)
   Callers never touch the driver directly; the FE only uses `content_url`.
   Generated assets store `generation_prompt` and `blob_key` in MongoDB. Each SVG edit saves a new
   asset so earlier visualization versions still reference their original bytes. The frontend can

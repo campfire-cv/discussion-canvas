@@ -19,6 +19,7 @@ type ComparisonRow struct {
 	Values     []string `json:"values"`
 	IconPrompt string   `json:"icon_prompt"`
 	IconFormat string   `json:"icon_format"`
+	Highlight  bool     `json:"highlight,omitempty"` // added or changed by the latest edit
 }
 
 func (c Comparison) Validate() error {
@@ -68,6 +69,12 @@ func (c Comparison) Validate() error {
 	}
 	return nil
 }
+
+// Rows marked Highlight (added or changed by the latest edit) use the accent colour.
+const (
+	highlightAccent = "#e8472f"
+	highlightBand   = "#fdf0ec"
+)
 
 // RenderComparison lays out the comparison text and embeds the individual drawings.
 func RenderComparison(req Request, comparison Comparison, icons []Result) (Result, error) {
@@ -128,17 +135,23 @@ func RenderComparison(req Request, comparison Comparison, icons []Result) (Resul
 			cells[j] = comparisonLines(value, (columnWidth-2*cellPadding)/10)
 			rowHeight = max(rowHeight, 28+lineHeight*len(cells[j]))
 		}
-		color := "#ffffff"
+		color, nameColor := "#ffffff", "#142826"
 		if i%2 == 1 {
 			color = "#f4f8f5"
 		}
+		if row.Highlight {
+			color, nameColor = highlightBand, highlightAccent
+		}
 		writeBand(y, rowHeight, color)
+		if row.Highlight {
+			fmt.Fprintf(&contents, `<rect x="%d" y="%d" width="4" height="%d" fill="%s"/>`, margin, y, rowHeight, highlightAccent)
+		}
 		icon, err := comparisonImage(icons[i], i, margin+cellPadding, y+(rowHeight-iconSize)/2, iconSize)
 		if err != nil {
 			return Result{}, fmt.Errorf("embed comparison icon for %q: %w", row.Subject, err)
 		}
 		contents.Write(icon)
-		writeLines(name, margin+2*cellPadding+iconSize, y+(rowHeight-len(name)*lineHeight)/2+16, 16, 700, "#142826")
+		writeLines(name, margin+2*cellPadding+iconSize, y+(rowHeight-len(name)*lineHeight)/2+16, 16, 700, nameColor)
 		for j, cell := range cells {
 			writeLines(cell, margin+subjectWidth+j*columnWidth+cellPadding, y+(rowHeight-len(cell)*lineHeight)/2+16, 16, 400, "#263a37")
 		}
@@ -177,7 +190,7 @@ func comparisonResult(req Request, comparison Comparison, icons []Result, width,
 	}
 	return Result{
 		SVG: []byte(out.String()), Name: slug(req.Title) + ".svg", Width: width, Height: height,
-		Alt: altText, Sources: sources, Prompt: strings.Join(iconPrompts, "\n"),
+		Alt: altText, Sources: sources, Prompt: strings.Join(iconPrompts, "\n"), Comparison: &comparison,
 	}
 }
 

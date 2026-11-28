@@ -34,7 +34,12 @@ func TestSVGComposerStoresOneIllustratedComparison(t *testing.T) {
 			]
 		}`),
 	}}}
-	model := agent.NewScripted(plan, plan)
+	// The second call fails a draw; new icon prompts so it doesn't reuse the cached icons.
+	retry := agent.Response{ToolCalls: []agent.ToolCall{{
+		Name: "compose_comparison",
+		Args: json.RawMessage(strings.ReplaceAll(string(plan.ToolCalls[0].Args), "in side profile", "facing left")),
+	}}}
+	model := agent.NewScripted(plan, retry)
 	type drawingRequest struct {
 		prompt   string
 		started  time.Time
@@ -172,7 +177,7 @@ func TestSVGComposerStoresOneIllustratedComparison(t *testing.T) {
 
 	done, calls = callComparison()
 	for _, call := range calls {
-		if call.prompt == "A Corgi in side profile" {
+		if call.prompt == "A Corgi facing left" {
 			call.response <- &http.Response{
 				StatusCode: http.StatusBadGateway,
 				Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"generation_failed"}}`)),

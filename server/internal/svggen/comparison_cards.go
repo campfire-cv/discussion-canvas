@@ -47,7 +47,11 @@ func renderComparisonCards(req Request, plan Comparison, icons []Result) (Result
 	}
 	for i, row := range plan.Rows {
 		x, y := offsetX+positions[i].x, offsetY+positions[i].y
-		fmt.Fprintf(&body, `<rect x="%d" y="%d" width="%d" height="%d" rx="16" fill="#ffffff" stroke="#d5e1da"/>`, x, y, cardWidth, cardHeight)
+		stroke, nameColor := `stroke="#d5e1da"`, "#172c29"
+		if row.Highlight {
+			stroke, nameColor = `stroke="`+highlightAccent+`" stroke-width="3"`, highlightAccent
+		}
+		fmt.Fprintf(&body, `<rect x="%d" y="%d" width="%d" height="%d" rx="16" fill="#ffffff" %s/>`, x, y, cardWidth, cardHeight, stroke)
 		fmt.Fprintf(&body, `<rect x="%d" y="%d" width="%d" height="96" rx="10" fill="#eaf3eb"/>`, x+12, y+12, cardWidth-24)
 		icon, err := comparisonImage(icons[i], i, x+(cardWidth-82)/2, y+19, 82)
 		if err != nil {
@@ -56,7 +60,7 @@ func renderComparisonCards(req Request, plan Comparison, icons []Result) (Result
 		body.Write(icon)
 		lineY := y + 134
 		for _, line := range comparisonLines(row.Subject, (cardWidth-36)/11) {
-			fmt.Fprintf(&body, `<text x="%d" y="%d" font-size="18" font-weight="700" fill="#172c29">%s</text>`, x+18, lineY, esc(line))
+			fmt.Fprintf(&body, `<text x="%d" y="%d" font-size="18" font-weight="700" fill="%s">%s</text>`, x+18, lineY, nameColor, esc(line))
 			lineY += lineHeight
 		}
 		for j, value := range row.Values {

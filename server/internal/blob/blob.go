@@ -1,5 +1,5 @@
 // Package blob stores SVG asset bytes. Callers use BlobStore only; drivers
-// are `local` (disk) and MemStore (tests).
+// are `local` (disk), `r2` (Cloudflare R2 via S3-compatible API), and MemStore (tests).
 package blob
 
 import (

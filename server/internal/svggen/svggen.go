@@ -49,6 +49,11 @@ type Request struct {
 	Width       int                // default 640
 	Height      int                // default derived from content
 	Photo       bool               // request an optional PNG alongside the SVG
+	// Edit is a user's change request for an existing visualization, in their words
+	// ("Add the French Bulldog, my sister has one."). Previous is that visualization's
+	// comparison plan, when it has one; the composer edits it instead of starting over.
+	Edit     string
+	Previous *Comparison
 }
 
 // Point is one labelled value.
@@ -68,6 +73,9 @@ type Result struct {
 	Prompt    string                                // exact prompt sent to the provider, if any
 	RasterPNG []byte                                // optional PNG returned for the requested illustration
 	Upgrade   func(context.Context) (Result, error) // optional asynchronous second revision
+	// Comparison is the plan an illustrated comparison was rendered from; it is stored with
+	// the visualization so a later edit can change it instead of planning from scratch.
+	Comparison *Comparison
 }
 
 var (

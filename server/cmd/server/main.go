@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -104,11 +105,20 @@ func main() {
 // newLive wires the session WebSocket: canvas engines, agent tools, the
 // model and speech-to-text, each falling back to an offline mode without keys.
 func newLive(ctx context.Context, cfg config.Config, st store.Store, blobs blob.BlobStore, engines *canvas.Manager, logger *slog.Logger) (*api.Live, error) {
+	// Illustrated comparisons (and edits to them) need the Gemini planner on top of F13.
+	generator := svggen.New(cfg)
+	if cfg.GeminiAPIKey != "" && cfg.F13APIKey != "" {
+		planner, err := agent.NewGemini(ctx, agent.GeminiOptions{APIKey: cfg.GeminiAPIKey, Model: agent.DefaultSVGPlannerModel})
+		if err != nil {
+			return nil, fmt.Errorf("configure SVG composition planner: %w", err)
+		}
+		generator = agent.NewSVGComposer(planner, generator)
+	}
 	tools := mcp.NewRegistry()
 	mcp.RegisterCanvasTools(tools, mcp.Deps{
 		Engines:       engines,
 		Searcher:      research.New(cfg),
-		SVGGenerator:  svggen.New(cfg),
+		SVGGenerator:  generator,
 		Blobs:         blobs,
 		Assets:        st,
 		MaxAssetBytes: cfg.AssetMaxBytes,

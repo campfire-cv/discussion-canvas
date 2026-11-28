@@ -487,13 +487,14 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 
 	r.Register(Tool{
 		Name:        "generate_svg",
-		Description: "Generate one SVG in any of the renderer's four modes — drawing (a real thing as it looks), textbook diagram (labelled science/maths/anatomy/geography), chart or flowchart (laid out from figures, steps, or items), map (a place with named locations marked/highlighted) — or an illustrated comparison. For an illustrated comparison, omit style and supply the subjects and their traits. Pass viz_id to revise an existing visualization in the same slot. Draws in the background: returns viz_id, version and status \"generating\" at once, and the picture appears on the canvas when ready. Never call it again for a viz that is generating.",
+		Description: "Generate one SVG in any of the renderer's four modes — drawing (a real thing as it looks), textbook diagram (labelled science/maths/anatomy/geography), chart or flowchart (laid out from figures, steps, or items), map (a place with named locations marked/highlighted) — or an illustrated comparison. For an illustrated comparison, omit style and supply the subjects and their traits. Pass viz_id to revise an existing visualization in the same slot; when someone asks to add, remove or change something in it, also pass edit with their request, and an illustrated comparison then keeps its other rows and highlights what changed. Draws in the background: returns viz_id, version and status \"generating\" at once, and the picture appears on the canvas when ready. Never call it again for a viz that is generating.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"required": ["topic_id", "title", "prompt"],
 			"properties": {
 				"topic_id": {"type": "string"},
 				"viz_id": {"type": "string", "description": "Existing visualization in this topic to revise in place. Omit to create a visualization."},
+				"edit": {"type": "string", "description": "With viz_id: the change someone asked for, close to their words, e.g. 'Add the French Bulldog'. The prompt still describes the whole updated visualization."},
 				"title": {"type": "string"},
 				"prompt": {"type": "string", "description": "Short prompt phrased for the desired mode: drawing (e.g. 'a red bicycle'), textbook diagram (e.g. 'a labelled plant cell'), chart/flowchart (e.g. 'bar chart of votes: Yes 412, No 288'), map (e.g. 'map of Germany with Berlin and Munich marked'), or an illustrated comparison."},
 				"design_brief": {"type": "string", "description": "Concrete art direction covering composition, reading order, subject-specific icons or marks paired with labels, palette, typography, and spacing."},
@@ -519,6 +520,7 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 			var in struct {
 				TopicID     string `json:"topic_id"`
 				VizID       string `json:"viz_id"`
+				Edit        string `json:"edit"`
 				Title       string `json:"title"`
 				Prompt      string `json:"prompt"`
 				DesignBrief string `json:"design_brief"`
@@ -561,6 +563,7 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 			if !foundTopic {
 				return nil, fmt.Errorf("%w: %s", canvas.ErrTopicNotFound, in.TopicID)
 			}
+			var previous *svggen.Comparison
 			if in.VizID != "" {
 				viz, err := eng.GetVizVersion(ctx, in.VizID, 0)
 				if err != nil {
@@ -569,6 +572,7 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 				if viz.Removed || viz.TopicID != in.TopicID {
 					return nil, fmt.Errorf("%w in topic %q: %q", canvas.ErrVizNotFound, in.TopicID, in.VizID)
 				}
+				previous = storedComparison(viz.Data)
 			}
 
 			series := make([]svggen.Point, len(in.Series))
@@ -591,6 +595,8 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 					Findings:    findings,
 					Width:       in.Width,
 					Height:      in.Height,
+					Edit:        in.Edit,
+					Previous:    previous,
 				},
 			}
 

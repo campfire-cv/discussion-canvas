@@ -16,13 +16,40 @@ import (
 const DefaultSVGPlannerModel = "gemini-3.6-flash"
 
 // SVGComposer plans illustrated comparisons and delegates individual drawings to the SVG generator.
+// It keeps the icons it drew, so an edit that adds one row redraws only that row.
 type SVGComposer struct {
 	model Model
 	draw  svggen.Generator
+
+	mu    sync.Mutex
+	icons map[string]svggen.Result // by iconKey
 }
 
+// maxCachedIcons bounds the icon cache; when full it starts over.
+const maxCachedIcons = 256
+
 func NewSVGComposer(model Model, draw svggen.Generator) *SVGComposer {
-	return &SVGComposer{model: model, draw: draw}
+	return &SVGComposer{model: model, draw: draw, icons: map[string]svggen.Result{}}
+}
+
+func iconKey(prompt string, photo bool) string {
+	return fmt.Sprintf("%t\x00%s", photo, prompt)
+}
+
+func (c *SVGComposer) cachedIcon(key string) (svggen.Result, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	icon, ok := c.icons[key]
+	return icon, ok
+}
+
+func (c *SVGComposer) cacheIcon(key string, icon svggen.Result) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.icons) >= maxCachedIcons {
+		clear(c.icons)
+	}
+	c.icons[key] = icon
 }
 
 var _ svggen.Generator = (*SVGComposer)(nil)
@@ -50,7 +77,8 @@ var svgCompositionTools = []mcp.Tool{
 						"subject": {"type": "string"},
 						"values": {"type": "array", "items": {"type": "string"}, "description": "One value per column in order."},
 						"icon_prompt": {"type": "string", "description": "A short drawing prompt for this subject alone."},
-						"icon_format": {"type": "string", "enum": ["vector", "color", "pixel_art", "photo"]}
+						"icon_format": {"type": "string", "enum": ["vector", "color", "pixel_art", "photo"]},
+						"highlight": {"type": "boolean", "description": "When applying an edit: true for rows the edit added or changed."}
 					}
 				}}
 			}
@@ -72,11 +100,21 @@ func (c *SVGComposer) Generate(ctx context.Context, req svggen.Request) (svggen.
 		Snippet string `json:"snippet"`
 	}
 	input := struct {
-		Title       string    `json:"title"`
-		Prompt      string    `json:"prompt"`
-		DesignBrief string    `json:"design_brief,omitempty"`
-		Findings    []finding `json:"findings,omitempty"`
-	}{Title: req.Title, Prompt: req.Prompt, DesignBrief: req.DesignBrief}
+		Title       string             `json:"title"`
+		Prompt      string             `json:"prompt"`
+		DesignBrief string             `json:"design_brief,omitempty"`
+		Edit        string             `json:"edit,omitempty"`
+		Current     *svggen.Comparison `json:"current_comparison,omitempty"`
+		Findings    []finding          `json:"findings,omitempty"`
+	}{Title: req.Title, Prompt: req.Prompt, DesignBrief: req.DesignBrief, Edit: strings.TrimSpace(req.Edit)}
+	if input.Edit != "" && req.Previous != nil {
+		current := *req.Previous
+		current.Rows = slices.Clone(current.Rows)
+		for i := range current.Rows {
+			current.Rows[i].Highlight = false // highlights mark the latest edit only
+		}
+		input.Current = &current
+	}
 	for _, f := range req.Findings[:min(len(req.Findings), 12)] {
 		snippet := []rune(f.Snippet)
 		input.Findings = append(input.Findings, finding{Title: f.Title, Snippet: string(snippet[:min(len(snippet), 400)])})
@@ -100,6 +138,12 @@ func (c *SVGComposer) Generate(ctx context.Context, req svggen.Request) (svggen.
 		var comparison svggen.Comparison
 		if err := json.Unmarshal(call.Args, &comparison); err != nil {
 			return svggen.Result{}, fmt.Errorf("decode comparison plan: %w", err)
+		}
+		if input.Current == nil {
+			// Highlights mark what an edit changed; a fresh comparison has none.
+			for i := range comparison.Rows {
+				comparison.Rows[i].Highlight = false
+			}
 		}
 		if err := comparison.Validate(); err != nil {
 			return svggen.Result{}, err
@@ -155,11 +199,17 @@ func (c *SVGComposer) drawIcons(ctx context.Context, rows []svggen.ComparisonRow
 			case "pixel_art":
 				prompt += " Full-color pixel art icon."
 			}
+			key := iconKey(prompt, photos)
+			if icon, ok := c.cachedIcon(key); ok {
+				icons[i] = icon
+				return
+			}
 			icon, err := c.draw.Generate(ctx, svggen.Request{Title: strings.TrimSpace(row.Subject), Prompt: prompt, Style: svggen.StyleCard, Photo: photos})
 			if err != nil {
 				cancel(fmt.Errorf("draw comparison icon for %q: %w", row.Subject, err))
 				return
 			}
+			c.cacheIcon(key, icon)
 			icons[i] = icon
 		})
 	}

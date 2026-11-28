@@ -21,6 +21,14 @@ func New(cfg config.Config) (BlobStore, error) {
 		return &Local{Dir: cfg.AssetsDir}, nil
 	case "mem":
 		return NewMemStore(), nil
+	case "r2":
+		return NewR2(R2Config{
+			AccountID:       cfg.R2AccountID,
+			AccessKeyID:     cfg.R2AccessKeyID,
+			SecretAccessKey: cfg.R2SecretAccessKey,
+			Bucket:          cfg.R2Bucket,
+			PublicBaseURL:   cfg.R2PublicBaseURL,
+		})
 	default:
 		return nil, fmt.Errorf("blob: unsupported storage driver %q", cfg.StorageDriver)
 	}

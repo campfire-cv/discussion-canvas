@@ -31,3 +31,15 @@ icons, `color` when color helps, `pixel_art` when the user wants pixel art, and 
 raster picture helps show a real object's material, surface, or appearance. Photo rows start as
 vector previews and can receive a picture later. Keep names and facts in their text fields so the
 renderer can place them independently of the illustration.
+
+## Editing an existing comparison
+
+When the input has `edit` and `current_comparison`, apply the edit to that comparison with
+`compose_comparison`, unless the edit asks for something that is no longer a comparison. Keep
+everything the edit does not touch exactly as it is: layout, `show_title`, columns, row order, and
+each untouched row's subject, values, `icon_prompt` and `icon_format`, character for character (the
+drawings are reused only when the `icon_prompt` is unchanged). Append added rows at the end unless the
+edit says where. Fill added rows from the prompt and findings in the same style as the existing
+rows. Set `highlight: true` on each row the edit added or changed, and on no other row. A removal
+highlights nothing. If an added row would exceed six rows, drop the oldest row that the edit does
+not mention.

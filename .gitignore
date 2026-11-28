@@ -23,3 +23,7 @@ dist/
 
 # svggen sample output (SVGGEN_DUMP=1 go test)
 server/internal/svggen/testdata/out/
+
+# Local asset storage written by go test / transcript-sim runs
+server/data/
+server/cmd/transcript-sim/data/

@@ -58,6 +58,7 @@ func TestLoadErrorsAndRedaction(t *testing.T) {
 		t.Setenv("ASSET_MAX_BYTES", "1024")
 		t.Setenv("GEMINI_API_KEY", "super-secret-gemini")
 		t.Setenv("TAVILY_API_KEY", "super-secret-tavily")
+		t.Setenv("R2_SECRET_ACCESS_KEY", "super-secret-r2")
 		cfg, err := Load()
 		if err != nil {
 			t.Fatal(err)

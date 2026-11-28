@@ -56,6 +56,9 @@ func (d Deps) storeSVG(ctx context.Context, sessionID, topicID, prompt string, r
 		BlobKey: key, ContentURL: contentURL, GenerationPrompt: prompt, CreatedAt: now, UpdatedAt: now,
 	}
 	payload := map[string]any{"asset_id": id, "content_url": contentURL, "alt": result.Alt}
+	if result.Comparison != nil {
+		payload["comparison"] = result.Comparison // read back by the next edit (storedComparison)
+	}
 	if w > 0 {
 		wf := float64(w)
 		asset.Width = &wf
@@ -83,6 +86,17 @@ func (d Deps) storeSVG(ctx context.Context, sessionID, topicID, prompt string, r
 		}
 	}
 	return storedSVG{id: id, key: key, data: data, sources: sources}, nil
+}
+
+// storedComparison is the comparison plan saved in an svg visualization's data, if any.
+func storedComparison(data json.RawMessage) *svggen.Comparison {
+	var stored struct {
+		Comparison *svggen.Comparison `json:"comparison"`
+	}
+	if len(data) == 0 || json.Unmarshal(data, &stored) != nil || stored.Comparison == nil || stored.Comparison.Validate() != nil {
+		return nil
+	}
+	return stored.Comparison
 }
 
 // svgGenerationTimeout bounds one background drawing (generation + picture revision).
