@@ -58,17 +58,18 @@ func main() {
 		os.Exit(1)
 	}
 
-	live, err := newLive(ctx, cfg, st, blobs, logger)
+	engines := canvas.NewManager(st) // shared by REST and the WebSocket
+	live, err := newLive(ctx, cfg, st, blobs, engines, logger)
 	if err != nil {
 		logger.Error("failed to set up live sessions", "error", err)
 		os.Exit(1)
 	}
 	defer live.Close()
 
-	// TODO(WP8): the remaining REST handlers (sessions, topics, assets).
+	// TODO(WP8): the remaining REST handlers (context, topics, transcript, assets…).
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           newMux(st, blobs, live),
+		Handler:           newMux(st, blobs, engines, live),
 		ReadHeaderTimeout: 10 * time.Second,
 		// Request contexts end on SIGINT/SIGTERM, which closes open WebSockets
 		// (Shutdown does not wait for hijacked connections).
@@ -102,8 +103,7 @@ func main() {
 
 // newLive wires the session WebSocket: canvas engines, agent tools, the
 // model and speech-to-text, each falling back to an offline mode without keys.
-func newLive(ctx context.Context, cfg config.Config, st store.Store, blobs blob.BlobStore, logger *slog.Logger) (*api.Live, error) {
-	engines := canvas.NewManager(st)
+func newLive(ctx context.Context, cfg config.Config, st store.Store, blobs blob.BlobStore, engines *canvas.Manager, logger *slog.Logger) (*api.Live, error) {
 	tools := mcp.NewRegistry()
 	mcp.RegisterCanvasTools(tools, mcp.Deps{
 		Engines:       engines,
@@ -148,13 +148,14 @@ func newLive(ctx context.Context, cfg config.Config, st store.Store, blobs blob.
 	}), nil
 }
 
-func newMux(st store.Store, blobs blob.BlobStore, live *api.Live) http.Handler {
+func newMux(st store.Store, blobs blob.BlobStore, engines *canvas.Manager, live *api.Live) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
+	api.RegisterSessionRoutes(mux, st, engines)
 	api.RegisterVisualizationRoutes(mux, st, blobs)
 	if live != nil {
 		live.Register(mux)

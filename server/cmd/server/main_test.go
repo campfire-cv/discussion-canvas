@@ -6,13 +6,15 @@ import (
 	"testing"
 
 	"github.com/yoavschneider/discussion-canvas/server/internal/blob"
+	"github.com/yoavschneider/discussion-canvas/server/internal/canvas"
 	"github.com/yoavschneider/discussion-canvas/server/internal/store"
 )
 
 func TestHealthEndpoint(t *testing.T) {
+	st := store.NewMem()
 	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
 	rec := httptest.NewRecorder()
-	newMux(store.NewMem(), blob.NewMemStore(), nil).ServeHTTP(rec, req)
+	newMux(st, blob.NewMemStore(), canvas.NewManager(st), nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
