@@ -18,7 +18,7 @@ visualization has a stable id so the agent can later focus, update, replace or r
     events. A step's tool calls run in parallel (≤ `MaxParallelTools`), except `set_topic`s,
     calls on the same `viz_id`, and new viz with the same topic + title, which keep model order.
     Each turn logs `agent turn` (trigger, waited_ms, per-step model/tool ms; `Config.OnTurn` hook).
-    Models: `Gemini` (genai, function calling; `AGENT_THINKING` = low/medium/high), `Scripted` for tests.
+    Models: `Gemini` (genai, function calling; `AGENT_THINKING`, default `low`; `default` = the model's own), `Scripted` for tests.
   - `mcp` — tool registry (schemas + handlers; the only way the agent mutates state)
   - `canvas` — `Engine` per session (via `Manager`): state + persist + gapless `seq` events +
     `Subscribe(afterSeq)`; source of truth

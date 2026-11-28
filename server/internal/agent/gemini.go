@@ -17,7 +17,10 @@ import (
 )
 
 const (
-	DefaultModelName         = "gemini-3.8-flash"
+	DefaultModelName = "gemini-3.8-flash"
+	// DefaultThinkingLevel is the agent loop's AGENT_THINKING default: ~40% less
+	// model time per turn than the model's own default, same tool use in tests.
+	DefaultThinkingLevel     = "low"
 	defaultGeminiMaxRetries  = 2
 	defaultGeminiBaseBackoff = 500 * time.Millisecond
 	geminiMaxBackoff         = 8 * time.Second

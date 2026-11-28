@@ -17,9 +17,9 @@ import (
 type TurnStats struct {
 	Trigger       string         // "quiet" (debounce timer), "words" (MinWords reached), "flush"
 	Inputs        map[string]int // what was pending: transcript, focus, layout, context
-	Start         time.Time // wall clock
-	WaitedMs      int64 // first pending input → turn start (debounce + waiting for the previous turn)
-	SinceSpeechMs int64 // last final transcript line → turn start (0 if no transcript input)
+	Start         time.Time      // wall clock
+	WaitedMs      int64          // first pending input → turn start (debounce + waiting for the previous turn)
+	SinceSpeechMs int64          // last final transcript line → turn start (0 if no transcript input)
 	Steps         []StepStats
 	TotalMs       int64
 	Outcome       string // done | max_steps | error | timeout | closed
