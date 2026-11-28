@@ -1,0 +1,4 @@
+# Replayed by speech.Script; format: [+<start seconds>] <utterance>
+[+0.0s] we should get a dog
+[+2.0s] which breeds are good with kids?
+[+4.5s] maybe a golden retriever, or a beagle

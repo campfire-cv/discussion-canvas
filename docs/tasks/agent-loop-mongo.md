@@ -30,7 +30,8 @@ push to `main` or `f13-svggen-mocks`.
    debounce (2.5 s quiet or ≥ 25 new words), single-flight per session, max 8 tool steps, a 60 s
    timeout, and emits `agent.status`. Prompts come from `server/prompts` only.
 5. **Dev entrypoint**: `go run ./cmd/transcript-sim -script path.txt` reads lines like
-   `[+2.0s] A: we should get a dog`, feeds them to a session's loop as final segments, and prints
+   `[+2.0s] we should get a dog` (parse with `speech.ReadTranscript`; no speaker prefix; files can be
+   produced from audio with `go run ./cmd/stt`), feeds them to a session's loop as final segments, and prints
    emitted events. It uses `research.Mock` and `store.Mem` unless `TAVILY_API_KEY` / `MONGO_URI` are set.
    Add `server/cmd/transcript-sim/testdata/dogs.txt`.
 

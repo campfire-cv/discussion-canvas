@@ -16,8 +16,9 @@ visualization has a stable id so the agent can later focus, update, replace or r
   - `agent` — the loop, system prompt, LLM client (Gemini, function calling)
   - `mcp` — MCP tool schemas + handlers (the only way the agent mutates state)
   - `canvas` — per-session state: topics, viz registry, event log; source of truth
-  - `speech` — Gradium streaming STT (and optional TTS). Client: `speech.NewFromEnv()` → `Open(ctx, Config)`
-    → `SendAudio`/`Flush`/`EndOfStream`, read `Messages()`. Try it with `go run ./cmd/stt <file.wav>` (from `server/`).
+  - `speech` — STT: `Transcriber` → `Stream` (`Write` audio, `Results()` partial/final `Segment`s, `Close`).
+    `Gradium` (live) and `Script` (replays a transcript file). No speaker attribution.
+    `go run ./cmd/stt -o talk.txt talk.wav` (from `server/`) turns audio into a transcript file.
   - `research` — Tavily client (`Searcher` interface; `Mock` + `FakeTavilyServer` for tests/offline)
   - `svggen` — F13 SVG generation (`Generator` interface; deterministic `Mock`; `CheckSafe` sanitizer check)
   - `store` — MongoDB persistence (sessions, topics, visualizations, transcript, asset metadata)
@@ -131,15 +132,22 @@ to change how something looks, change the SVG the generator emits.
 
 ## Gradium STT notes
 
-- WS `wss://api.gradium.ai/api/speech/asr`, header `x-api-key: $GRADIUM_API_KEY`. The protocol is not
-  documented in the examples repo; it was taken from the Python SDK (`gradium` on PyPI) and is summarised
-  at the top of `server/internal/speech/stt.go`.
+- WS `wss://api.gradium.ai/api/speech/asr`, header `x-api-key: $GRADIUM_API_KEY`. Not documented in the
+  examples repo; taken from the Python SDK (`gradium` on PyPI) plus recordings of the live API. The
+  protocol is summarised at the top of `server/internal/speech/wire.go`.
 - Setup **must** include a language, sent as `json_config: "{\"language\":\"en\"}"` (`en`, `fr`, `any`,
   `"en,fr"`, …); without it the server rejects the session (close 1011).
-- `input_format: "pcm"` = PCM16 LE mono 24 kHz, audio base64-encoded in `{"type":"audio"}` messages, ~80 ms
-  (1920 samples) per chunk. `"wav"` accepts WAV bytes as-is.
-- Server sends `text` (one word/segment with `start_s`/`stop_s`), `step` every 80 ms with
-  `vad[i].inactivity_prob` (use it to detect end of utterance, then `flush`), `flushed`, `end_of_stream`.
+- `input_format: "pcm"` = PCM16 LE mono 24 kHz, base64 in `{"type":"audio"}` messages, ~80 ms per chunk.
+- Output is **one word per `text`** (`start_s` only), then `end_text` (`stop_s`), about 1 s after the word.
+  `step` arrives every 80 ms in audio time with `vad[]` = inactivity probability per `horizon_s`
+  (0.5/1/2/3 s) — select by horizon, not index.
+- Gotchas the segmenter (`speech/segmenter.go`) handles; keep them in mind if you change it:
+  - a word's `start_s` is the previous word's stop, so it includes any silence before it — use the
+    VAD onset for utterance start times;
+  - `flushed` can arrive **before** the last words' text, so don't close utterances on `flushed`;
+    close them at pause time + model delay, taking words that ended before the pause;
+  - the model needs audio after the last word or it truncates it ("beagle" → "be"); `Close` sends
+    1.2 s of silence before `end_of_stream` (pcm only — `cmd/stt` converts WAV to pcm for this).
 
 ## WS protocol
 

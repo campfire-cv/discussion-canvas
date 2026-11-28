@@ -177,32 +177,37 @@ markdown fences, unsafe SVG (sanitized or rejected), garbage (falls back to Mock
 
 ## WP5 — Speech (Gradium STT, optional TTS)
 
-**Owns:** `server/internal/speech/`.
+**Owns:** `server/internal/speech/`. **Status: done** (except reconnect-on-drop and TTS).
 
 ```go
 type Transcriber interface {
     Start(ctx context.Context, opts StreamOptions) (Stream, error)
 }
 type Stream interface {
-    Write(pcm []byte) error            // PCM16LE mono 24 kHz (Gradium native rate)
+    Write(audio []byte) error          // PCM16LE mono 24 kHz (Gradium native rate)
     Results() <-chan Segment           // partial + final; closed when stream ends
-    Close() error                      // flush, wait for finals
+    Close() error                      // pad silence, end stream, wait for finals
 }
-type Segment struct { ID, Text, Speaker string; StartMs, EndMs int64; Final bool }
+type Segment struct { ID, Text string; StartMs, EndMs int64; Final bool } // no speakers
 ```
 
-- `speech.Script`: a mock `Transcriber` that ignores audio and emits lines from a script file
-  (`speech/testdata/dogs.txt`, `[+2.0s] A: we should get a dog…`) as partials then finals on a timer.
+- `speech.Gradium` (`gradium.go` + `segmenter.go`, wire client in `wire.go` with the protocol
+  recorded at the top): live STT. Gradium sends single words; the segmenter groups them into
+  utterances using its VAD (see CLAUDE.md "Gradium STT notes"). Partials share the ID of their final.
+- `speech.Script` (`script.go`): mock `Transcriber` that ignores audio and replays a transcript file
+  (`speech/testdata/dogs.txt`) as partials then finals at each line's time.
   **This is how everything else is developed and demoed without a mic or key** (`STT_DRIVER=script`,
   `STT_SCRIPT=…`).
-- `speech.Gradium`: real streaming STT over WebSocket. Gradium's exact wire format (URL, auth header,
-  setup message, audio framing, transcript and end-of-turn fields) **is not confirmed yet**. Read
-  Gradium's API docs first and record what you find in a comment at the top of `gradium.go`. Resample
-  or convert if Gradium needs a different rate. Reconnect on drop without losing the session.
-- TTS (`agent.say` audio) is optional and out of scope unless time allows.
+- Transcript file format (`transcript.go`: `ReadTranscript`, `WriteFinal`): one final per line,
+  `[+12.3s] text`, time = segment start from the beginning of the audio; `#` comments and blank
+  lines ignored; no speaker prefix. `go run ./cmd/stt -o talk.txt talk.wav` writes it from audio
+  (several inputs: `-o dir/`), so recorded conversations can be replayed through the agent.
+- Not done: reconnect on drop (a dropped connection currently flushes pending words as finals and
+  ends the stream); TTS (`agent.say` audio) is optional and out of scope unless time allows.
 
 **Accept:** `Script` drives a test that receives the expected finals in order; the `Gradium` client is
-tested against an `httptest` WebSocket fake built from the documented message shapes.
+tested against an `httptest` WebSocket fake built from the recorded message shapes, and the
+segmenter against a timeline recorded from the live API (`speech/testdata/gradium_timeline.txt`).
 
 ---
 
