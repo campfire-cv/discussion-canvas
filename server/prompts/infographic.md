@@ -49,6 +49,9 @@ Illustrations are the page's character, not decoration on every card. Plan few, 
 - Set `hero_icon_id` to one lead illustration that captures the whole topic as a scene
   (e.g. a poodle and a French bulldog sitting together on a Berlin balcony). Every infographic
   gets a hero.
+- When the input has `hero_prompt`, that hero is already being drawn from exactly that prompt:
+  leave `hero_icon_id` empty, add no icon for it, and reuse its style sentence in every other
+  illustration prompt so the set matches it.
 - Comparisons: one portrait per subject, same framing and pose for all.
 - Steps, hierarchy and illustrated lists: one drawing per item, same viewpoint and subject.
 - Charts: add small item drawings only when they make categories instantly recognizable

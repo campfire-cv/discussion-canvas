@@ -129,6 +129,11 @@ edit fails and you retry it, pass the same `edit` again.
   sentences full of numbers. Research real places first; never invent names or locations. Be inventive in the `design_brief`: name the visual idea, the hero
   scene, and one shared illustration style. Ask for a large hero illustration and distinct
   drawings of the important steps, parts, or compared subjects.
+  Always pass `hero_prompt` on a new infographic: one self-contained sentence or two of art
+  direction for the lead illustration (the scene, its composition, and the shared style; plain
+  light background, no text). Its drawing starts at once, while the layout is planned, so the
+  first picture arrives several seconds sooner. Omit it when revising unless the lead picture
+  should change.
   The canvas shows the structure first, then the lead drawing and the remaining drawings as they
   finish. Use F13 raster illustrations for drawable subjects. Revise with the same `viz_id` and
   `edit` so existing assets can be reused.

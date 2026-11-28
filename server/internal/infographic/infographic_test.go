@@ -129,3 +129,36 @@ func TestMockPlannerValid(t *testing.T) {
 		t.Fatalf("validate: %v, icons %d", err, len(p.Icons))
 	}
 }
+
+func TestPlanSetHero(t *testing.T) {
+	plan := Plan{
+		Spec: Spec{Layout: "list", HeroIconID: "scene", Items: []Item{
+			{ID: "a", Label: "A", IconID: "img_1"},
+			{ID: "b", Label: "B", IconID: "hero"}, // collides with the default hero slot id
+		}},
+		Icons: []htmlgen.ImageSpec{
+			{ID: "scene", Prompt: "planner hero"},
+			{ID: "img_1", Prompt: "a"},
+			{ID: "hero", Prompt: "b"},
+		},
+	}
+	plan.SetHero("", "Title") // no prompt: unchanged
+	if plan.HeroIconID != "scene" || len(plan.Icons) != 3 {
+		t.Fatalf("empty prompt changed the plan: %+v", plan)
+	}
+	for range 2 { // idempotent
+		plan.SetHero("  a wide scene ", "Title")
+		if err := plan.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		if plan.HeroIconID != "hero_lead" || len(plan.Icons) != 3 {
+			t.Fatalf("hero not set: %+v", plan)
+		}
+		if h := plan.Icons[0]; h.ID != "hero_lead" || h.Prompt != "a wide scene" || h.Alt != "Title" || h.Format != "color" {
+			t.Fatalf("hero slot = %+v", h)
+		}
+		if plan.Icons[1].ID != "img_1" || plan.Icons[2].ID != "hero" {
+			t.Fatalf("item icons changed: %+v", plan.Icons)
+		}
+	}
+}

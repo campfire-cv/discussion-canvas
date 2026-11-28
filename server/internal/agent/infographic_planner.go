@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/yoavschneider/discussion-canvas/server/internal/infographic"
 	"github.com/yoavschneider/discussion-canvas/server/internal/mcp"
@@ -143,6 +145,7 @@ func (p *InfographicPlanner) Plan(ctx context.Context, req infographic.Request) 
 		Title              string           `json:"title"`
 		Prompt             string           `json:"prompt"`
 		DesignBrief        string           `json:"design_brief,omitempty"`
+		HeroPrompt         string           `json:"hero_prompt,omitempty"`
 		Edit               string           `json:"edit,omitempty"`
 		CurrentInfographic *prevInfographic `json:"current_infographic,omitempty"`
 		Findings           []finding        `json:"findings,omitempty"`
@@ -150,6 +153,7 @@ func (p *InfographicPlanner) Plan(ctx context.Context, req infographic.Request) 
 		Title:       strings.TrimSpace(req.Title),
 		Prompt:      strings.TrimSpace(req.Prompt),
 		DesignBrief: strings.TrimSpace(req.DesignBrief),
+		HeroPrompt:  strings.TrimSpace(req.HeroPrompt),
 		Edit:        strings.TrimSpace(req.Edit),
 	}
 	if req.Previous != nil {
@@ -177,27 +181,39 @@ func (p *InfographicPlanner) Plan(ctx context.Context, req infographic.Request) 
 		return infographic.Plan{}, fmt.Errorf("encode infographic planning input: %w", err)
 	}
 	history := []Message{{Role: RoleUser, Text: string(raw)}}
+	start := time.Now()
+	revision := "" // why a second planning call was needed
+	defer func() {
+		slog.Info("infographic planned", "session_id", req.SessionID, "ms", time.Since(start).Milliseconds(),
+			"revised", revision != "", "revision_reason", revision)
+	}()
 	plan, call, resp, err := p.attempt(ctx, history)
 	if err != nil && call == nil {
 		return infographic.Plan{}, err
 	}
 	// One revision round: an invalid plan, or a valid one that would read as text
 	// (comparison without facts, no hero), goes back to the model with the reasons.
+	// A hero supplied by the caller counts: it is already being drawn.
 	feedback := ""
 	if err != nil {
 		feedback = err.Error()
-	} else if issues := plan.Critique(); len(issues) > 0 {
-		feedback = "Revise the plan and call render_infographic again:\n- " + strings.Join(issues, "\n- ")
+	} else {
+		plan.SetHero(req.HeroPrompt, req.Title)
+		if issues := plan.Critique(); len(issues) > 0 {
+			feedback = "Revise the plan and call render_infographic again:\n- " + strings.Join(issues, "\n- ")
+		}
 	}
 	if feedback == "" {
 		return plan, nil
 	}
+	revision = feedback
 	history = append(history,
 		Message{Role: RoleModel, Text: resp.Text, ToolCalls: resp.ToolCalls, Raw: resp.Raw},
 		Message{Role: RoleTool, ToolResults: []ToolResult{{CallID: call.ID, Name: call.Name, Error: feedback}}},
 	)
 	revised, _, _, rerr := p.attempt(ctx, history)
 	if rerr == nil {
+		revised.SetHero(req.HeroPrompt, req.Title)
 		return revised, nil
 	}
 	if err != nil {

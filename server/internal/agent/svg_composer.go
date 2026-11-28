@@ -15,6 +15,11 @@ import (
 
 const DefaultSVGPlannerModel = "gemini-3.6-flash"
 
+// DefaultPlannerThinkingLevel is the thinking level of the visualization planners
+// (infographic, HTML page, SVG comparison). Every drawing waits on the plan; measured
+// on a range-chart infographic: default 7.5–11.5 s, low 6.3–8.7 s.
+const DefaultPlannerThinkingLevel = "low"
+
 // SVGComposer plans illustrated comparisons and delegates individual drawings to the SVG generator.
 // It keeps the icons it drew, so an edit that adds one row redraws only that row.
 type SVGComposer struct {

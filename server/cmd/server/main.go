@@ -113,7 +113,7 @@ func newLive(ctx context.Context, cfg config.Config, st store.Store, blobs blob.
 	var htmlPlanner htmlgen.Planner = htmlgen.NewMockPlanner()
 	var infographicPlanner infographic.Planner = infographic.MockPlanner{}
 	if cfg.GeminiAPIKey != "" {
-		planner, err := agent.NewGemini(ctx, agent.GeminiOptions{APIKey: cfg.GeminiAPIKey, Model: agent.DefaultSVGPlannerModel})
+		planner, err := agent.NewGemini(ctx, agent.GeminiOptions{APIKey: cfg.GeminiAPIKey, Model: agent.DefaultSVGPlannerModel, ThinkingLevel: agent.DefaultPlannerThinkingLevel})
 		if err != nil {
 			return nil, fmt.Errorf("configure visualization planner: %w", err)
 		}

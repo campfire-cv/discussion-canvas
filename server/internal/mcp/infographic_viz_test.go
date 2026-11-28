@@ -14,6 +14,7 @@ import (
 	"github.com/yoavschneider/discussion-canvas/server/internal/api"
 	"github.com/yoavschneider/discussion-canvas/server/internal/blob"
 	"github.com/yoavschneider/discussion-canvas/server/internal/canvas"
+	"github.com/yoavschneider/discussion-canvas/server/internal/htmlgen"
 	"github.com/yoavschneider/discussion-canvas/server/internal/infographic"
 	"github.com/yoavschneider/discussion-canvas/server/internal/mcp"
 	"github.com/yoavschneider/discussion-canvas/server/internal/research"
@@ -183,6 +184,128 @@ func TestInfographicPublishesD3DataThenSVGsAndReusesIcons(t *testing.T) {
 	for i, icon := range edited.Icons {
 		if icon.AssetID != ready.Icons[i].AssetID {
 			t.Fatalf("edit replaced unchanged icon %q", icon.ID)
+		}
+	}
+}
+
+type blockingInfographicPlanner struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (p blockingInfographicPlanner) Plan(ctx context.Context, req infographic.Request) (infographic.Plan, error) {
+	close(p.entered)
+	select {
+	case <-p.release:
+	case <-ctx.Done():
+		return infographic.Plan{}, ctx.Err()
+	}
+	// A planner that ignores the supplied hero and picks its own: the job overrides it.
+	plan, err := infographic.MockPlanner{}.Plan(ctx, req)
+	plan.HeroIconID = "own_hero"
+	plan.Icons = append(plan.Icons, htmlgen.ImageSpec{ID: "own_hero", Prompt: "planner hero", Alt: "Planner hero"})
+	return plan, err
+}
+
+func TestInfographicHeroPromptDrawsWhileLayoutIsPlanned(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	st := store.NewMem()
+	eng, err := canvas.CreateSession(ctx, st, "Hero test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := canvas.NewManager(st)
+	mgr.Register(eng)
+	topic, err := eng.SetTopic(ctx, "Coffee", "From bean to cup", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const heroPrompt = "A steaming cup beside a sack of beans, warm editorial illustration"
+	started := make(chan string, 4)
+	var mu sync.Mutex
+	prompts := map[string]int{}
+	gen := stubSVG{fn: func(_ context.Context, req svggen.Request) (svggen.Result, error) {
+		mu.Lock()
+		prompts[req.Prompt]++
+		mu.Unlock()
+		started <- req.Prompt
+		return validTestSVG(req.Title), nil
+	}}
+	planner := blockingInfographicPlanner{entered: make(chan struct{}), release: make(chan struct{})}
+	reg := mcp.NewRegistry()
+	mcp.RegisterCanvasTools(reg, mcp.Deps{
+		Engines: mgr, InfographicPlanner: planner, ImageGenerator: gen,
+		Blobs: &blob.Local{Dir: t.TempDir()}, Assets: st, // no BackgroundContext: the tool blocks
+	})
+
+	raw, _ := json.Marshal(map[string]string{
+		"topic_id": topic.ID, "title": "Coffee", "prompt": "From bean to cup", "hero_prompt": heroPrompt,
+	})
+	type result struct {
+		out json.RawMessage
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		out, err := reg.Call(ctx, eng.Session().ID, "generate_infographic", raw)
+		done <- result{out, err}
+	}()
+
+	// The hero is requested from F13 while the planner is still working.
+	select {
+	case <-planner.entered:
+	case <-ctx.Done():
+		t.Fatal("planner was not called")
+	}
+	select {
+	case p := <-started:
+		if !strings.HasPrefix(p, heroPrompt) {
+			t.Fatalf("first drawing = %q, want the hero prompt", p)
+		}
+	case <-ctx.Done():
+		t.Fatal("hero drawing did not start before the plan was ready")
+	}
+	close(planner.release)
+
+	var res result
+	select {
+	case res = <-done:
+	case <-ctx.Done():
+		t.Fatal("generate_infographic did not finish")
+	}
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	var out struct {
+		ID     string `json:"viz_id"`
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(res.out, &out); err != nil || out.Status != canvas.VizReady {
+		t.Fatalf("result: %s, %v", res.out, err)
+	}
+	viz, err := eng.GetVizVersion(ctx, out.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data infographic.Data
+	if err := json.Unmarshal(viz.Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	// The supplied hero replaces the planner's own; it was drawn once, from the early request.
+	if data.HeroIconID != "hero" || len(data.Icons) != 2 || data.Icons[0].ID != "hero" ||
+		data.Icons[0].Prompt != heroPrompt || data.Icons[0].Status != "ready" || data.Icons[1].Status != "ready" {
+		t.Fatalf("unexpected infographic data: %s", viz.Data)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(prompts) != 2 {
+		t.Fatalf("drawings = %v, want the hero and one item drawing", prompts)
+	}
+	for p, n := range prompts {
+		if n != 1 || strings.Contains(p, "planner hero") {
+			t.Fatalf("drawing %q requested %d times", p, n)
 		}
 	}
 }

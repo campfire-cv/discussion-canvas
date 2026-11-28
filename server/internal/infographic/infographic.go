@@ -35,9 +35,12 @@ type Request struct {
 	Title       string
 	Prompt      string
 	DesignBrief string
-	Findings    []research.Finding
-	Edit        string
-	Previous    *Data
+	// HeroPrompt, when set, is the lead illustration's art direction, chosen by the
+	// caller so its drawing can start before the plan exists (see Plan.SetHero).
+	HeroPrompt string
+	Findings   []research.Finding
+	Edit       string
+	Previous   *Data
 }
 
 func (r Request) Validate() error {
@@ -210,6 +213,43 @@ func (l Spec) Validate() error {
 		}
 	}
 	return nil
+}
+
+// HeroSpec is the icon slot for a caller-supplied hero prompt; ok is false without one.
+func HeroSpec(prompt, alt string) (htmlgen.ImageSpec, bool) {
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
+		return htmlgen.ImageSpec{}, false
+	}
+	if alt = strings.TrimSpace(alt); alt == "" {
+		alt = prompt
+	}
+	return htmlgen.ImageSpec{ID: "hero", Prompt: prompt, Alt: alt, Format: "color"}, true
+}
+
+// SetHero makes a caller-supplied prompt the plan's hero illustration, replacing any
+// hero the planner chose. It does nothing without a prompt and is idempotent.
+func (p *Plan) SetHero(prompt, alt string) {
+	hero, ok := HeroSpec(prompt, alt)
+	if !ok {
+		return
+	}
+	used := func(id string) bool {
+		return slices.ContainsFunc(p.Items, func(i Item) bool { return strings.TrimSpace(i.IconID) == id })
+	}
+	for used(hero.ID) {
+		hero.ID += "_lead"
+	}
+	old := strings.TrimSpace(p.HeroIconID)
+	icons := []htmlgen.ImageSpec{hero}
+	for _, icon := range p.Icons {
+		id := strings.TrimSpace(icon.ID)
+		if id == hero.ID || (id == old && !used(id)) {
+			continue
+		}
+		icons = append(icons, icon)
+	}
+	p.Icons, p.HeroIconID = icons, hero.ID
 }
 
 // Critique lists fixable weaknesses of a valid plan that make the page read as text

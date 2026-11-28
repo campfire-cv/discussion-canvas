@@ -146,3 +146,28 @@ func TestInfographicPlannerRevisesTextOnlyComparison(t *testing.T) {
 		t.Fatalf("revised plan not used: %+v", plan)
 	}
 }
+
+func TestInfographicPlannerAcceptsSuppliedHero(t *testing.T) {
+	const args = `{"layout": "bar", "items": [
+		{"id": "a", "label": "A", "value": 3}, {"id": "b", "label": "B", "value": 1}
+	], "icons": []}`
+	calls := 0
+	var input string
+	model := NewScripted()
+	model.SetFallback(func(_ context.Context, _ string, history []Message) (Response, error) {
+		calls++
+		input = history[0].Text
+		return Response{ToolCalls: []ToolCall{{ID: "c", Name: "render_infographic", Args: json.RawMessage(args)}}}, nil
+	})
+	plan, err := NewInfographicPlanner(model).Plan(context.Background(), infographic.Request{Title: "Ranking", HeroPrompt: "a podium scene"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The supplied hero satisfies the critique: no revision round for a missing hero.
+	if calls != 1 || !strings.Contains(input, `"hero_prompt":"a podium scene"`) {
+		t.Fatalf("calls=%d input=%s", calls, input)
+	}
+	if plan.HeroIconID != "hero" || len(plan.Icons) != 1 || plan.Icons[0].Prompt != "a podium scene" {
+		t.Fatalf("hero not in plan: %+v", plan)
+	}
+}

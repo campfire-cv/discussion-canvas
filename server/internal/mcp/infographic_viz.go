@@ -47,22 +47,12 @@ func storedInfographicData(data json.RawMessage) *infographic.Data {
 //     completed slot as its own visualization revision.
 func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending canvas.Viz) (canvas.Viz, error) {
 	log := slog.With("session_id", pending.SessionID, "viz_id", pending.ID)
-
-	plan, err := d.InfographicPlanner.Plan(ctx, job.req)
-	if err != nil {
-		log.Warn("infographic planning failed", "error", err)
+	jobStart := time.Now()
+	fail := func(stage string, err error) (canvas.Viz, error) {
+		log.Warn("infographic "+stage+" failed", "error", err)
 		if _, ferr := job.eng.FailViz(context.WithoutCancel(ctx), pending.ID, pending.Version, failureDetail(err)); ferr != nil &&
 			!errors.Is(ferr, canvas.ErrVizVersionChanged) && !errors.Is(ferr, canvas.ErrVizNotFound) {
-			log.Warn("could not record infographic planning failure", "error", ferr)
-		}
-		return canvas.Viz{}, err
-	}
-
-	if err := plan.Validate(); err != nil {
-		log.Warn("infographic validation failed", "error", err)
-		if _, ferr := job.eng.FailViz(context.WithoutCancel(ctx), pending.ID, pending.Version, failureDetail(err)); ferr != nil &&
-			!errors.Is(ferr, canvas.ErrVizVersionChanged) && !errors.Is(ferr, canvas.ErrVizNotFound) {
-			log.Warn("could not record infographic validation failure", "error", ferr)
+			log.Warn("could not record infographic "+stage+" failure", "error", ferr)
 		}
 		return canvas.Viz{}, err
 	}
@@ -77,8 +67,81 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 		}
 	}
 
+	imgGen := d.imageGenerator()
+	genCtx, cancelGen := context.WithCancelCause(ctx)
+	defer cancelGen(nil)
+
+	// draw generates and stores one illustration.
+	type drawn struct {
+		asset *canvas.Asset
+		w, h  int
+		err   error
+	}
+	draw := func(spec htmlgen.ImageState) drawn {
+		if err := genCtx.Err(); err != nil {
+			return drawn{err: err}
+		}
+		f13Req := svggen.Request{
+			SessionID: job.req.SessionID,
+			TopicID:   job.req.TopicID,
+			Title:     spec.Alt,
+			Prompt:    htmlgen.F13Prompt(spec.Prompt, spec.Format),
+			Style:     svggen.StyleCard,
+		}
+		res, err := imgGen.Generate(genCtx, f13Req)
+		if err != nil {
+			return drawn{err: err}
+		}
+		asset, w, h, err := d.storeInfographicIcon(genCtx, job.req, spec, f13Req.Prompt, res)
+		return drawn{asset: asset, w: w, h: h, err: err}
+	}
+	newSlot := func(spec htmlgen.ImageSpec) (htmlgen.ImageState, error) {
+		assetID := ids.NewAsset()
+		contentURL, err := d.Blobs.URL(ctx, blob.AssetKey(job.req.SessionID, assetID))
+		if err != nil {
+			return htmlgen.ImageState{}, err
+		}
+		return htmlgen.ImageState{
+			ID:         spec.ID,
+			AssetID:    assetID,
+			ContentURL: contentURL,
+			Alt:        spec.Alt,
+			Prompt:     spec.Prompt,
+			Format:     spec.Format,
+			Status:     htmlgen.ImageStatusGenerating,
+		}, nil
+	}
+
+	// A hero prompt from the caller starts drawing now, while the layout is planned:
+	// planning takes several seconds that the lead illustration would otherwise wait out.
+	var (
+		earlyHero   *htmlgen.ImageState
+		earlyResult chan drawn
+	)
+	if hero, ok := infographic.HeroSpec(job.req.HeroPrompt, job.req.Title); ok {
+		if _, reused := reuse[htmlReuseKey(hero.Format, hero.Prompt)]; !reused {
+			if st, err := newSlot(hero); err != nil {
+				log.Warn("infographic hero URL allocation failed", "error", err)
+			} else {
+				earlyHero, earlyResult = &st, make(chan drawn, 1)
+				go func() { earlyResult <- draw(st) }()
+			}
+		}
+	}
+
+	plan, err := d.InfographicPlanner.Plan(ctx, job.req)
+	if err != nil {
+		return fail("planning", err)
+	}
+	plan.SetHero(job.req.HeroPrompt, job.req.Title)
+	if err := plan.Validate(); err != nil {
+		return fail("validation", err)
+	}
+	planMs := time.Since(jobStart).Milliseconds()
+
 	icons := make([]htmlgen.ImageState, 0, len(plan.Icons))
 	pendingIdx := make([]int, 0, len(plan.Icons))
+	heroIdx := -1 // slot of the hero already being drawn
 	for _, spec := range plan.Icons {
 		var st htmlgen.ImageState
 		if prev, ok := reuse[htmlReuseKey(spec.Format, spec.Prompt)]; ok {
@@ -93,27 +156,23 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 				Width:      prev.Width,
 				Height:     prev.Height,
 			}
+		} else if earlyHero != nil && heroIdx < 0 && spec.ID == plan.HeroIconID &&
+			spec.Prompt == earlyHero.Prompt && spec.Format == earlyHero.Format {
+			st = *earlyHero
+			st.ID, st.Alt = spec.ID, spec.Alt
+			heroIdx = len(icons)
 		} else {
-			assetID := ids.NewAsset()
-			key := blob.AssetKey(job.req.SessionID, assetID)
-			contentURL, err := d.Blobs.URL(ctx, key)
-			if err != nil {
-				log.Warn("infographic icon URL allocation failed", "icon_id", spec.ID, "error", err)
-				_, _ = job.eng.FailViz(context.WithoutCancel(ctx), pending.ID, pending.Version, failureDetail(err))
-				return canvas.Viz{}, err
-			}
-			st = htmlgen.ImageState{
-				ID:         spec.ID,
-				AssetID:    assetID,
-				ContentURL: contentURL,
-				Alt:        spec.Alt,
-				Prompt:     spec.Prompt,
-				Format:     spec.Format,
-				Status:     htmlgen.ImageStatusGenerating,
+			var err error
+			if st, err = newSlot(spec); err != nil {
+				return fail("icon URL allocation", err)
 			}
 			pendingIdx = append(pendingIdx, len(icons))
 		}
 		icons = append(icons, st)
+	}
+	drawing := len(pendingIdx)
+	if heroIdx >= 0 {
+		drawing++
 	}
 
 	sources := make([]canvas.Source, 0, len(job.req.Findings))
@@ -126,7 +185,7 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 	}
 
 	initialStatus := canvas.VizReady
-	if len(pendingIdx) > 0 {
+	if drawing > 0 {
 		initialStatus = canvas.VizGenerating
 	}
 
@@ -147,41 +206,22 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 		return canvas.Viz{}, err
 	}
 
-	if len(pendingIdx) == 0 {
+	log.Info("infographic layout published", "plan_ms", planMs, "layout", plan.Layout,
+		"icons", len(icons), "drawing", drawing, "hero_started_early", heroIdx >= 0)
+	if drawing == 0 {
 		return current, nil
 	}
-
-	imgGen := d.imageGenerator()
-	genCtx, cancelGen := context.WithCancelCause(ctx)
-	defer cancelGen(nil)
 
 	var (
 		stateMu   sync.Mutex
 		curViz    = current
-		remaining = len(pendingIdx)
+		remaining = drawing
 	)
 
-	generateIcon := func(idx int) {
+	// publish records one finished drawing as a new visualization revision.
+	publish := func(idx int, res drawn) {
 		spec := icons[idx]
-		f13Req := svggen.Request{
-			SessionID: job.req.SessionID,
-			TopicID:   job.req.TopicID,
-			Title:     spec.Alt,
-			Prompt:    htmlgen.F13Prompt(spec.Prompt, spec.Format),
-			Style:     svggen.StyleCard,
-		}
-		var (
-			asset *canvas.Asset
-			w, h  int
-		)
-		genErr := genCtx.Err()
-		if genErr == nil {
-			var res svggen.Result
-			res, genErr = imgGen.Generate(genCtx, f13Req)
-			if genErr == nil {
-				asset, w, h, genErr = d.storeInfographicIcon(genCtx, job.req, spec, f13Req.Prompt, res)
-			}
-		}
+		asset, w, h, genErr := res.asset, res.w, res.h, res.err
 
 		stateMu.Lock()
 		defer stateMu.Unlock()
@@ -243,14 +283,18 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 		pendingIdx[0], pendingIdx[idx] = pendingIdx[idx], pendingIdx[0]
 	}
 	var wg sync.WaitGroup
+	if heroIdx >= 0 {
+		wg.Go(func() { publish(heroIdx, <-earlyResult) })
+	}
 	for _, idx := range pendingIdx {
-		wg.Go(func() { generateIcon(idx) })
+		wg.Go(func() { publish(idx, draw(icons[idx])) })
 	}
 	wg.Wait()
 
 	stateMu.Lock()
 	finalViz := curViz
 	stateMu.Unlock()
+	log.Info("infographic drawings finished", "total_ms", time.Since(jobStart).Milliseconds(), "drawn", drawing)
 	return finalViz, nil
 }
 
@@ -261,7 +305,7 @@ func (d Deps) storeInfographicIcon(ctx context.Context, req infographic.Request,
 func registerInfographicTool(r *Registry, d Deps, getEngine func(context.Context, string) (*canvas.Engine, error)) {
 	r.Register(Tool{
 		Name:        "generate_infographic",
-		Description: "Generate a structured D3 infographic (steps, lists, comparisons, quadrants, funnels, timelines, hierarchies, or bar charts) with separate F13 illustrations. Publishes the layout, then each drawing as it completes (all are drawn at once). Pass viz_id + edit to revise an existing infographic in place while reusing unchanged illustrations.",
+		Description: "Generate a structured D3 infographic (steps, lists, comparisons, quadrants, funnels, timelines, hierarchies, or bar charts) with separate F13 illustrations. Publishes the layout, then each drawing as it completes (all are drawn at once). Pass hero_prompt so the lead illustration starts drawing immediately. Pass viz_id + edit to revise an existing infographic in place while reusing unchanged illustrations.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"required": ["topic_id", "title", "prompt"],
@@ -271,7 +315,8 @@ func registerInfographicTool(r *Registry, d Deps, getEngine func(context.Context
 				"edit": {"type": "string", "description": "With viz_id: the change requested, close to the user's words."},
 				"title": {"type": "string"},
 				"prompt": {"type": "string", "description": "What to visualize: items, facts, numbers, relationships, and desired infographic structure."},
-				"design_brief": {"type": "string", "description": "Optional layout or visual style guidance (e.g. horizontal arrow list, binary comparison, SWOT, funnel, timeline, mind map)."}
+				"design_brief": {"type": "string", "description": "Optional layout or visual style guidance (e.g. horizontal arrow list, binary comparison, SWOT, funnel, timeline, mind map)."},
+				"hero_prompt": {"type": "string", "description": "Art direction for the page's large lead illustration: one wide scene that captures the topic, with its style (medium, palette, lighting); plain light background, no text. It starts drawing at once, while the layout is planned, so the first picture appears sooner. Omit when revising unless the lead picture should change."}
 			}
 		}`),
 		Handler: func(ctx context.Context, sessionID string, args json.RawMessage) (json.RawMessage, error) {
@@ -282,6 +327,7 @@ func registerInfographicTool(r *Registry, d Deps, getEngine func(context.Context
 				Title       string `json:"title"`
 				Prompt      string `json:"prompt"`
 				DesignBrief string `json:"design_brief"`
+				HeroPrompt  string `json:"hero_prompt"`
 			}
 			if err := json.Unmarshal(args, &in); err != nil {
 				return nil, fmt.Errorf("invalid arguments: %w", err)
@@ -353,6 +399,7 @@ func registerInfographicTool(r *Registry, d Deps, getEngine func(context.Context
 					Title:       in.Title,
 					Prompt:      in.Prompt,
 					DesignBrief: in.DesignBrief,
+					HeroPrompt:  in.HeroPrompt,
 					Findings:    findings,
 					Edit:        in.Edit,
 					Previous:    previous,

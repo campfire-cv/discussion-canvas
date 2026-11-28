@@ -88,6 +88,10 @@ for the lead before starting the rest. Each illustration gets its
 own Espresso request and updates its slot as soon as it is ready. The browser receives those
 updates over the session WebSocket. Every slot is a sanitized SVG. Edits reuse matching assets.
 
+When the agent passes `hero_prompt`, the hero's Espresso request starts before the layout is
+planned (planning takes 6–9 s), and its slot is published as soon as both the layout and the
+drawing exist. The planner is told about it and plans only the remaining illustrations.
+
 ## HTTP response and asset handling
 
 Read the SVG string from `choices[0].message.content` on HTTP `200`. Treat a missing choice, empty content,
