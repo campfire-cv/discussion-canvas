@@ -947,7 +947,7 @@ components:
             uses this exact id and `pending_asset_id` is cleared.
         status_detail:
           type: string
-          description: Why generation failed (only with `status: failed`).
+          description: "Why generation failed (only with `status: failed`)."
         created_at: { $ref: "#/components/schemas/Timestamp" }
         updated_at: { $ref: "#/components/schemas/Timestamp" }
 
@@ -1040,7 +1040,7 @@ components:
       required: [html, images]
       properties:
         html: { type: string, description: Sanitized root `<div>...</div>` fragment }
-        layout: { type: string, description: Semantic layout hint (e.g. `comparison`, `diagram`, `timeline`, `flow`, `grid`, `split`, `ranking`, `scene`) }
+        layout: { type: string, description: "Semantic layout hint (e.g. `comparison`, `diagram`, `timeline`, `flow`, `grid`, `split`, `ranking`, `scene`)" }
         images:
           type: array
           items: { $ref: "#/components/schemas/HtmlImage" }
