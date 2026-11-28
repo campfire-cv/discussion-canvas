@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loop Test Bench</title>
+<style>
+:root {
+  --bg: #f6f6f3; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e2e1dc;
+  --accent: #2f6fdb; --accent-ink: #ffffff; --ok: #1f8a4c; --warn: #b7791f; --err: #c0392b;
+  --chip: #efeee9; --focus: #f2b705; --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #9a9993; --line: #33332f;
+    --accent: #5b8ff0; --chip: #2a2a27; --focus: #e0a800;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, sans-serif; }
+header { display: flex; gap: 12px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+.pill { font: 12px var(--mono); padding: 2px 8px; border-radius: 999px; background: var(--chip); color: var(--muted); white-space: nowrap; }
+.pill.live { color: var(--ok); } .pill.busy { color: var(--warn); } .pill.bad { color: var(--err); }
+main { display: grid; grid-template-columns: 340px 1fr 320px; gap: 12px; padding: 12px 16px; height: calc(100vh - 50px); }
+@media (max-width: 1100px) { main { grid-template-columns: 1fr; height: auto; } }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; min-height: 0; gap: 8px; }
+.col { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0; display: flex; justify-content: space-between; align-items: center; }
+input, textarea, select { width: 100%; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+textarea { resize: vertical; font-family: var(--mono); font-size: 12px; }
+button { font: inherit; border: 1px solid var(--line); background: var(--chip); color: var(--ink); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+button:disabled { opacity: .45; cursor: default; }
+.row { display: flex; gap: 6px; align-items: center; }
+.row > * { flex: none; } .row > .grow { flex: 1; min-width: 0; }
+.scroll { overflow: auto; min-height: 0; flex: 1; }
+.transcript div { padding: 3px 0; border-bottom: 1px dashed var(--line); }
+.transcript .t { color: var(--muted); font: 11px var(--mono); margin-right: 6px; }
+.transcript .sp { font-weight: 600; margin-right: 4px; }
+.transcript .canvas { color: var(--accent); font: 12px var(--mono); }
+.transcript .say { color: var(--ok); }
+#canvas { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; align-content: start; }
+.viz { border: 2px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--bg); cursor: pointer; transition: border-color .2s; }
+.viz.agent-focus { border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 30%, transparent); }
+.viz.user-focus { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.viz.removed { opacity: .35; }
+.viz img { display: block; width: 100%; background: #fff; min-height: 120px; }
+.viz pre.nodata { margin: 0; padding: 8px; font: 11px/1.4 var(--mono); color: var(--muted); max-height: 260px; overflow: auto; white-space: pre-wrap; }
+.viz .meta { padding: 6px 8px; font-size: 12px; display: flex; justify-content: space-between; gap: 6px; }
+.viz .meta b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.empty { color: var(--muted); text-align: center; padding: 40px 12px; }
+.topic { padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); }
+.topic.active { border-color: var(--accent); }
+.topic small { color: var(--muted); display: block; }
+.log { font: 11px/1.4 var(--mono); }
+.log details { border-bottom: 1px solid var(--line); padding: 2px 0; }
+.log summary { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.log pre { margin: 4px 0; white-space: pre-wrap; word-break: break-word; color: var(--muted); }
+.ty { color: var(--accent); } .ty.error { color: var(--err); } .ty.agent\.status { color: var(--warn); }
+.tabs { display: flex; gap: 4px; }
+.tabs button { padding: 2px 8px; font-size: 12px; text-transform: none; letter-spacing: 0; }
+.tabs button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.trace { font-size: 12px; }
+.trace .turn { margin: 10px 0 4px; font-weight: 600; border-top: 1px solid var(--line); padding-top: 6px; display: flex; justify-content: space-between; }
+.trace .turn:first-child { margin-top: 0; border-top: 0; padding-top: 0; }
+.trace .step { color: var(--muted); font: 11px var(--mono); margin-top: 6px; }
+.trace .out { white-space: pre-wrap; background: var(--chip); border-radius: 6px; padding: 4px 6px; margin: 2px 0; }
+.trace .call, .trace .res { font: 12px var(--mono); margin: 2px 0; }
+.trace .call summary b { color: var(--accent); }
+.trace .res summary b { color: var(--ok); } .trace .res.err summary b { color: var(--err); }
+.trace summary { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trace pre { margin: 2px 0 4px 12px; white-space: pre-wrap; word-break: break-word; font: 11px/1.4 var(--mono); color: var(--muted); max-height: 320px; overflow: auto; }
+.transcript .tool { color: var(--muted); font: 12px var(--mono); }
+.hint { color: var(--muted); font-size: 12px; margin: 0; }
+kbd { font: 11px var(--mono); background: var(--chip); padding: 0 4px; border-radius: 3px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Loop test bench</h1>
+  <span class="pill" id="sessPill">no session</span>
+  <span class="pill" id="connPill">disconnected</span>
+  <span class="pill" id="agentPill">agent: —</span>
+  <span class="pill" id="seqPill">seq 0</span>
+</header>
+<main>
+  <div class="col">
+    <section>
+      <h2>1 · New session</h2>
+      <input id="title" placeholder="Title (optional)">
+      <textarea id="seed" rows="2" placeholder="Seed context (optional), e.g. we're choosing a dog breed"></textarea>
+      <div class="row"><button class="primary grow" id="newBtn">New session</button><button id="reopenBtn" title="Reconnect and replay all events from seq 0">Replay</button></div>
+    </section>
+    <section>
+      <h2>2 · Conversation</h2>
+      <div class="row">
+        <select id="speaker" style="width:70px"><option>A</option><option>B</option><option>C</option><option value="">—</option></select>
+        <input class="grow" id="line" placeholder="Type a line, Enter to send" disabled>
+      </div>
+      <p class="hint"><kbd>Enter</kbd> sends · <kbd>Tab</kbd> in the field switches speaker · the loop fires after 2.5 s quiet or 25 words</p>
+      <div class="row"><button id="flushBtn" disabled>Flush turn now</button><button id="focusClear" disabled>Clear user focus</button></div>
+      <details open>
+        <summary class="hint" style="cursor:pointer">Play a script (one line each, optional <code>[+2s] A:</code> prefix)</summary>
+        <select id="preset" style="margin-top:6px"></select>
+        <textarea id="script" rows="8" style="margin-top:6px"></textarea>
+        <div class="row" style="margin-top:6px">
+          <label class="hint">default gap s</label><input id="gap" type="number" value="1.5" step="0.5" min="0" style="width:70px">
+          <button id="playBtn" disabled>Play</button><button id="stopBtn" disabled>Stop</button>
+        </div>
+      </details>
+    </section>
+    <section style="flex:1">
+      <h2>Timeline <span id="lineCount" class="pill">0</span></h2>
+      <div class="scroll transcript" id="transcript"></div>
+    </section>
+  </div>
+
+  <section>
+    <h2>Canvas <span class="hint" style="text-transform:none;letter-spacing:0">click a viz to set user focus</span></h2>
+    <div class="scroll"><div id="canvas"><div class="empty">Start a session and talk — visualizations land here.</div></div></div>
+  </section>
+
+  <div class="col">
+    <section style="max-height:40%">
+      <h2>Topics</h2>
+      <div class="scroll" id="topics"><p class="hint">none yet</p></div>
+    </section>
+    <section style="flex:1">
+      <h2>
+        <span class="tabs"><button class="on" data-tab="trace">Agent <span id="stepCount">0</span></button><button data-tab="log">Events</button></span>
+        <span class="row">
+          <button id="refetchTrace" style="font-size:11px;padding:2px 6px" title="Fetch the full trace from /trace">Refetch</button>
+          <label class="hint" style="text-transform:none;letter-spacing:0" id="hideTLabel" hidden><input type="checkbox" id="hideTranscript" style="width:auto"> no transcript</label>
+        </span>
+      </h2>
+      <div class="scroll trace" id="trace"><p class="hint">Model steps, tool calls and results appear here per turn.</p></div>
+      <div class="scroll log" id="log" hidden></div>
+    </section>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let sid = null, es = null, playing = null, startedAt = 0;
+let state = fresh();
+
+function fresh() { return { seq: 0, topics: new Map(), viz: new Map(), active: null, agentFocus: null, userFocus: null, lines: 0 }; }
+
+async function api(path, body) {
+  const res = await fetch(path, { method: body === undefined ? 'GET' : 'POST', headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const txt = await res.text();
+  const data = txt ? JSON.parse(txt) : null;
+  if (!res.ok) throw new Error((data && data.error) || res.statusText);
+  return data;
+}
+
+function setEnabled(on) {
+  for (const id of ['line', 'flushBtn', 'focusClear', 'playBtn']) $(id).disabled = !on;
+}
+
+async function newSession() {
+  stopPlay();
+  const seed = $('seed').value.trim();
+  const body = { title: $('title').value.trim() };
+  if (seed) body.context = { text: seed };
+  try {
+    const { session } = await api('/api/sessions', body);
+    sid = session.id;
+    $('sessPill').textContent = session.id + ' · ' + session.title;
+    connect(0);
+    setEnabled(true);
+    $('line').focus();
+  } catch (e) { logLocal('error', 'create session: ' + e.message); }
+}
+
+function connect(after) {
+  if (es) es.close();
+  state = fresh(); startedAt = Date.now();
+  $('transcript').innerHTML = ''; $('log').innerHTML = ''; resetTrace();
+  render();
+  es = new EventSource(`/api/sessions/${sid}/events?after_seq=${after}`);
+  es.onopen = () => pill('connPill', 'connected', 'live');
+  es.onerror = () => pill('connPill', es.readyState === 2 ? 'closed' : 'reconnecting…', 'bad');
+  es.onmessage = (m) => onEvent(JSON.parse(m.data));
+  es.addEventListener('trace', (m) => onTrace(JSON.parse(m.data)));
+}
+
+// ---- agent trace: turn inputs, model outputs, tool calls + results ----
+let traceSeen = 0;
+function resetTrace() { traceSeen = 0; $('trace').innerHTML = ''; $('stepCount').textContent = '0'; }
+function onTrace(e) {
+  if (e.id <= traceSeen) return;
+  traceSeen = e.id;
+  const box = $('trace');
+  box.querySelector('p.hint')?.remove();
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  if (e.kind === 'turn.start') {
+    const h = document.createElement('div'); h.className = 'turn';
+    h.innerHTML = `<span>Turn ${e.turn}</span><span class="step">${new Date(e.at).toLocaleTimeString()}</span>`;
+    box.append(h);
+    box.append(details('summary', `turn input · ${e.prompt.length} chars`, e.prompt, 'res'));
+  } else if (e.kind === 'model.response') {
+    const st = document.createElement('div'); st.className = 'step';
+    st.textContent = `step ${e.step} · model ${((e.duration_ms || 0) / 1000).toFixed(1)}s` + (e.tool_calls ? ` · ${e.tool_calls.length} call(s)` : ' · no calls (turn ends)');
+    box.append(st);
+    if (e.error) { const o = document.createElement('div'); o.className = 'out'; o.style.color = 'var(--err)'; o.textContent = 'error: ' + e.error; box.append(o); }
+    if (e.text) {
+      const o = document.createElement('div'); o.className = 'out'; o.textContent = e.text; box.append(o);
+      const t = document.createElement('div'); t.className = 'tool'; t.textContent = '🤖 ' + e.text; appendTimeline(t);
+    }
+    for (const c of e.tool_calls || []) {
+      const args = pretty(c.args);
+      box.append(details('call', `→ <b>${esc(c.name)}</b>(${esc(oneLine(c.args))})`, args, 'call'));
+      const t = document.createElement('div'); t.className = 'tool'; t.textContent = `→ ${c.name}(${oneLine(c.args)})`; appendTimeline(t);
+    }
+  } else if (e.kind === 'tool.results') {
+    for (const r of e.tool_results || []) {
+      const body = r.error ? `${r.error_code ? r.error_code + ': ' : ''}${r.error}` : pretty(r.output);
+      box.append(details('res', `← <b>${esc(r.name)}</b> ${r.error ? 'error: ' + esc(r.error) : esc(oneLine(r.output))}`, body, r.error ? 'res err' : 'res'));
+    }
+  }
+  $('stepCount').textContent = box.querySelectorAll('.step').length;
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+function details(_k, summaryHtml, body, cls) {
+  const d = document.createElement('details'); d.className = cls;
+  d.innerHTML = `<summary>${summaryHtml}</summary><pre></pre>`;
+  d.querySelector('pre').textContent = body;
+  return d;
+}
+function pretty(raw) { if (raw == null) return ''; try { return JSON.stringify(typeof raw === 'string' ? JSON.parse(raw) : raw, null, 2); } catch { return String(raw); } }
+function oneLine(raw) { const s = raw == null ? '' : (typeof raw === 'string' ? raw : JSON.stringify(raw)); return s.length > 140 ? s.slice(0, 140) + '…' : s; }
+async function refetchTrace() {
+  if (!sid) return;
+  try { const { entries } = await api(`/api/sessions/${sid}/trace`); resetTrace(); for (const e of entries) onTrace(e); }
+  catch (e) { logLocal('error', 'trace: ' + e.message); }
+}
+
+function pill(id, text, cls) { const p = $(id); p.textContent = text; p.className = 'pill ' + (cls || ''); }
+
+function onEvent(ev) {
+  if (ev.seq && state.seq && ev.seq !== state.seq + 1) logLocal('error', `seq gap: ${state.seq} → ${ev.seq}`);
+  if (ev.seq) state.seq = ev.seq;
+  $('seqPill').textContent = 'seq ' + state.seq;
+  const p = ev.payload || {};
+  switch (ev.type) {
+    case 'transcript':
+      if (p.final) { state.lines++; addLine(p); }
+      break;
+    case 'topic.set':
+      state.topics.set(p.topic.id, p.topic); state.active = p.topic.id;
+      addCanvasLine(`topic → ${p.topic.title}`); break;
+    case 'topic.updated':
+      state.topics.set(p.topic.id, p.topic); break;
+    case 'viz.created': case 'viz.updated': case 'viz.replaced':
+      state.viz.set(p.viz.id, p.viz);
+      addCanvasLine(`${ev.type.split('.')[1]} ${p.viz.id} v${p.viz.version} "${p.viz.title}"`); break;
+    case 'viz.removed': {
+      const v = state.viz.get(p.viz_id); if (v) v.removed = true;
+      addCanvasLine(`removed ${p.viz_id}${p.reason ? ' (' + p.reason + ')' : ''}`); break;
+    }
+    case 'viz.focus':
+      state.agentFocus = p.viz_id; addCanvasLine(`focus ${p.viz_id}${p.highlight ? ' [' + p.highlight.join(', ') + ']' : ''}`); break;
+    case 'agent.status':
+      pill('agentPill', 'agent: ' + p.status + (p.detail ? ' · ' + p.detail : ''), p.status === 'idle' || p.status === 'listening' ? 'live' : 'busy'); break;
+    case 'agent.say':
+      addLine({ text: p.text, say: true }); break;
+    case 'canvas.snapshot':
+      for (const t of p.topics || []) state.topics.set(t.id, t);
+      for (const v of p.visualizations || []) state.viz.set(v.id, v);
+      state.active = p.active_topic_id; state.agentFocus = p.agent_focus; state.userFocus = p.user_focus; break;
+  }
+  logEvent(ev);
+  render();
+}
+
+function stamp(ms) { const s = Math.floor(ms / 1000); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }
+
+function addLine(seg) {
+  const d = document.createElement('div');
+  if (seg.say) d.innerHTML = `<span class="say">🗣 agent: </span>`;
+  else d.innerHTML = `<span class="t">${stamp(seg.start_ms || 0)}</span>${seg.speaker ? `<span class="sp">${esc(seg.speaker)}:</span>` : ''}`;
+  d.append(seg.text);
+  appendTimeline(d);
+}
+function addCanvasLine(text) { const d = document.createElement('div'); d.className = 'canvas'; d.textContent = '>> canvas: ' + text; appendTimeline(d); }
+function appendTimeline(d) { const t = $('transcript'); t.append(d); t.scrollTop = t.scrollHeight; }
+
+function logEvent(ev) {
+  if (ev.type === 'transcript' && $('hideTranscript').checked) return;
+  const det = document.createElement('details');
+  det.innerHTML = `<summary><span class="ty ${ev.type}">${ev.type}</span> #${ev.seq} <span style="color:var(--muted)">${summary(ev)}</span></summary><pre></pre>`;
+  det.querySelector('pre').textContent = JSON.stringify(ev.payload, null, 2);
+  const log = $('log'); log.append(det); log.scrollTop = log.scrollHeight;
+}
+function logLocal(type, msg) { logEvent({ type, seq: '—', payload: { message: msg } }); }
+function summary(ev) {
+  const p = ev.payload || {};
+  return esc(p.text || (p.topic && p.topic.title) || (p.viz && p.viz.title) || p.status || p.viz_id || p.message || '');
+}
+
+function render() {
+  $('lineCount').textContent = state.lines;
+  const c = $('canvas');
+  const vs = [...state.viz.values()];
+  if (!vs.length) { c.innerHTML = '<div class="empty">' + (sid ? 'No visualizations yet — keep talking.' : 'Start a session and talk — visualizations land here.') + '</div>'; }
+  else {
+    const seen = new Set();
+    for (const v of vs) {
+      seen.add(v.id);
+      let el = c.querySelector(`[data-id="${v.id}"]`);
+      if (!el) {
+        c.querySelector('.empty')?.remove();
+        el = document.createElement('div'); el.className = 'viz'; el.dataset.id = v.id;
+        el.innerHTML = '<img alt=""><pre class="nodata" hidden></pre><div class="meta"><b></b><span class="pill"></span></div>';
+        el.querySelector('img').onerror = (ev) => { ev.target.alt = 'SVG failed to load: ' + ev.target.dataset.src; };
+        el.onclick = () => setUserFocus(v.id);
+        c.append(el);
+      }
+      const url = v.data && v.data.content_url;
+      const img = el.querySelector('img');
+      if (url && img.dataset.src !== url) { img.dataset.src = url; img.src = url; }
+      img.hidden = !url;
+      const nd = el.querySelector('pre.nodata');
+      nd.hidden = !!url;
+      if (!url) nd.textContent = `kind "${v.kind}" has no content_url — data:\n` + pretty(v.data);
+      const topic = state.topics.get(v.topic_id);
+      el.querySelector('b').textContent = v.title;
+      el.querySelector('b').title = topic ? 'topic: ' + topic.title : '';
+      el.querySelector('.pill').textContent = `${v.id} · v${v.version}`;
+      el.classList.toggle('removed', !!v.removed);
+      el.classList.toggle('agent-focus', state.agentFocus === v.id);
+      el.classList.toggle('user-focus', state.userFocus === v.id);
+    }
+    for (const el of c.querySelectorAll('.viz')) if (!seen.has(el.dataset.id)) el.remove();
+  }
+  const tp = $('topics');
+  const ts = [...state.topics.values()];
+  tp.innerHTML = ts.length ? '' : '<p class="hint">none yet</p>';
+  for (const t of ts) {
+    const d = document.createElement('div');
+    d.className = 'topic' + (t.id === state.active ? ' active' : '');
+    d.innerHTML = `<b></b><small></small>`;
+    d.querySelector('b').textContent = t.title;
+    d.querySelector('small').textContent = `${t.id} · ${t.status} · ${(t.viz_ids || []).length} viz · ${t.source_count || 0} sources` + (t.summary ? ' — ' + t.summary : '');
+    tp.append(d);
+  }
+}
+
+async function setUserFocus(vizId) {
+  if (!sid) return;
+  try { await api(`/api/sessions/${sid}/focus`, { viz_id: vizId }); state.userFocus = vizId; render(); }
+  catch (e) { logLocal('error', 'focus: ' + e.message); }
+}
+
+async function sendLine(text, speaker) {
+  text = text.trim(); if (!text || !sid) return;
+  try { await api(`/api/sessions/${sid}/lines`, { speaker, text }); }
+  catch (e) { logLocal('error', 'send line: ' + e.message); }
+}
+
+function parseScript(src, gap) {
+  const re = /^\[\+?([\d.]+)s?\]\s*(?:([A-Za-z0-9_-]+):\s*)?(.+)$/;
+  const sp = /^([A-Za-z0-9_-]{1,12}):\s+(.+)$/;
+  return src.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#')).map(l => {
+    let m = l.match(re);
+    if (m) return { delay: parseFloat(m[1]) * 1000, speaker: m[2] || '', text: m[3] };
+    m = l.match(sp);
+    return m ? { delay: gap, speaker: m[1], text: m[2] } : { delay: gap, speaker: $('speaker').value, text: l };
+  });
+}
+
+async function play() {
+  const lines = parseScript($('script').value, parseFloat($('gap').value || '0') * 1000);
+  const token = playing = {};
+  $('playBtn').disabled = true; $('stopBtn').disabled = false;
+  for (const [i, ln] of lines.entries()) {
+    $('playBtn').textContent = `Playing ${i + 1}/${lines.length}`;
+    await new Promise(r => setTimeout(r, ln.delay));
+    if (playing !== token) return;
+    await sendLine(ln.text, ln.speaker);
+  }
+  stopPlay();
+}
+function stopPlay() { playing = null; $('playBtn').textContent = 'Play'; $('playBtn').disabled = !sid; $('stopBtn').disabled = true; }
+
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+// ---- preset scripts (edit freely in the textarea after picking one) ----
+const SCRIPTS = {
+  'Dogs — pick an apartment breed (offline model reacts to this one)': {
+    seed: '',
+    lines: `[+0.5s] A: We should get a dog now that the kids are older.
+[+1.0s] B: Yeah, a low-shedding dog breed that fits our small apartment.
+[+0.8s] A: Which dog breeds should we compare first?
+[+5.0s] B: Those look great. We should also budget for puppy training classes.
+[+5.0s] A: Let's check classes later — back to the breeds, let's look closely at the Poodle and French Bulldog.
+[+1.0s] B: Can we get more details on the Poodle? I mean the miniature size, not the standard.
+[+4.0s] A: Okay, so it barely sheds and it's really smart. What about the French Bulldog's details?`,
+  },
+  'Trip — a week in Japan in spring': {
+    seed: 'Two friends planning a 7-day trip to Japan in April.',
+    lines: `[+0.5s] A: So we have seven days in Japan, flying into Tokyo in early April.
+[+1.5s] B: Cherry blossom season, right? When does it usually peak in Tokyo versus Kyoto?
+[+1.5s] A: I want to split it, maybe four nights Tokyo and three in Kyoto.
+[+5.0s] B: How long is the shinkansen from Tokyo to Kyoto, and is the JR pass still worth it?
+[+5.0s] A: Let's also look at budget. What does a mid-range hotel cost per night in each city?
+[+5.0s] B: Okay, and for Kyoto I really want to see Fushimi Inari and Arashiyama.
+[+4.0s] A: Can we see a rough day-by-day plan for the Kyoto part?`,
+  },
+  'Laptop — choosing a dev machine (comparison + update)': {
+    seed: '',
+    lines: `[+0.5s] A: I need a new laptop for programming, budget around two thousand dollars.
+[+1.5s] B: MacBook Pro 14 or a ThinkPad X1 Carbon? Or the Framework 13?
+[+5.0s] A: Battery life matters most to me, then weight.
+[+4.0s] B: Compare those three on battery, weight and price.
+[+6.0s] A: Actually drop the ThinkPad and add the Dell XPS 14 instead.
+[+5.0s] B: And how much RAM do I really need for Docker and a few VMs?`,
+  },
+  'Topic hopping — switch away and come back': {
+    seed: '',
+    lines: `[+0.5s] A: What's the population of the five biggest cities in Europe?
+[+5.0s] B: Interesting. Totally different question — how do heat pumps compare to gas boilers on running cost?
+[+5.0s] A: Right, and what's the installation cost of a heat pump in Germany?
+[+5.0s] B: Going back to the cities — which of those has grown fastest in the last ten years?
+[+4.0s] A: Can you highlight London and Paris on that city chart?`,
+  },
+  'Smoke test — 3 quick lines': {
+    seed: '',
+    lines: `A: Let's compare the three most popular programming languages in 2026.
+B: By number of developers, I mean.
+A: Show it as a chart.`,
+  },
+  'Small talk — agent should stay quiet': {
+    seed: '',
+    lines: `A: Hey, how was your weekend?
+B: Pretty good, we just stayed home mostly.
+A: Nice. Did you finally fix the bike?
+B: Not yet, maybe next week.`,
+  },
+};
+function loadPreset(name) {
+  const p = SCRIPTS[name]; if (!p) return;
+  $('script').value = p.lines;
+  if (p.seed && !sid) $('seed').value = p.seed;
+}
+for (const name of Object.keys(SCRIPTS)) $('preset').append(new Option(name, name));
+$('preset').onchange = (e) => loadPreset(e.target.value);
+loadPreset(Object.keys(SCRIPTS)[0]);
+
+$('newBtn').onclick = newSession;
+$('refetchTrace').onclick = refetchTrace;
+for (const b of document.querySelectorAll('.tabs button')) b.onclick = () => {
+  for (const o of document.querySelectorAll('.tabs button')) o.classList.toggle('on', o === b);
+  $('trace').hidden = b.dataset.tab !== 'trace'; $('log').hidden = b.dataset.tab !== 'log';
+  $('hideTLabel').hidden = b.dataset.tab !== 'log'; $('refetchTrace').hidden = b.dataset.tab !== 'trace';
+};
+$('reopenBtn').onclick = () => sid && connect(0);
+$('flushBtn').onclick = () => sid && api(`/api/sessions/${sid}/flush`, {}).catch(e => logLocal('error', e.message));
+$('focusClear').onclick = () => sid && api(`/api/sessions/${sid}/focus`, { viz_id: null }).then(() => { state.userFocus = null; render(); });
+$('playBtn').onclick = play;
+$('stopBtn').onclick = stopPlay;
+$('line').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); sendLine(e.target.value, $('speaker').value); e.target.value = ''; }
+  if (e.key === 'Tab') { e.preventDefault(); const s = $('speaker'); s.selectedIndex = (s.selectedIndex + 1) % s.options.length; }
+});
+</script>
+</body>
+</html>

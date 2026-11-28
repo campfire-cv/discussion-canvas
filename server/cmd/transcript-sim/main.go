@@ -3,6 +3,7 @@
 //
 //	go run ./cmd/transcript-sim -script talk.txt [-fast]   # timed transcript file
 //	go run ./cmd/transcript-sim -audio talk.wav [-lang en] # live Gradium STT (GRADIUM_API_KEY)
+//	go run ./cmd/transcript-sim -serve :8090               # browser test bench (see README.md)
 //
 // -audio streams at real-time pace like a microphone (-realtime=false to go
 // as fast as Gradium allows), can write the transcript (-o talk.txt), and logs
@@ -44,11 +45,20 @@ func main() {
 	realtime := flag.Bool("realtime", true, "With -audio, send audio at real-time pace like a microphone")
 	transcriptOut := flag.String("o", "", "With -audio, also write the final transcript to this file")
 	partials := flag.Bool("partials", false, "Also print partial (ephemeral) transcript events")
+	serveAddr := flag.String("serve", "", "serve the browser test bench on this address (e.g. :8090) instead of running a script")
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	if *serveAddr != "" {
+		if err := runServe(ctx, *serveAddr, logger); err != nil {
+			logger.Error("transcript-sim serve failed", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	opts := simOptions{Script: *scriptPath, Fast: *fast, Audio: *audio, Lang: *lang,
 		Realtime: *realtime, TranscriptOut: *transcriptOut, Partials: *partials}
@@ -90,84 +100,17 @@ func run(ctx context.Context, opts simOptions, out io.Writer, logger *slog.Logge
 		}
 	}
 
-	var st store.Store
-	if mongoURI := strings.TrimSpace(os.Getenv("MONGO_URI")); mongoURI != "" {
-		dbName := strings.TrimSpace(os.Getenv("MONGO_DB"))
-		if dbName == "" {
-			dbName = "discussion_canvas"
-		}
-		ms, client, err := store.ConnectMongo(ctx, mongoURI, dbName)
-		if err != nil {
-			return fmt.Errorf("connect mongo: %w", err)
-		}
-		defer func() { _ = client.Disconnect(context.Background()) }()
-		st = ms
-		logger.Info("using MongoDB store", "db", dbName)
-	} else {
-		st = store.NewMem()
-		logger.Info("MONGO_URI unset; using in-memory store")
+	d, err := newDeps(ctx, cfg, logger)
+	if err != nil {
+		return err
 	}
-
-	var searcher research.Searcher
-	if tavilyKey := strings.TrimSpace(os.Getenv("TAVILY_API_KEY")); tavilyKey != "" {
-		searcher = &tavilyHTTP{
-			apiKey: tavilyKey,
-			client: &http.Client{Timeout: 15 * time.Second},
-		}
-		logger.Info("using Tavily searcher")
-	} else {
-		searcher = research.NewMock()
-		logger.Info("TAVILY_API_KEY unset; using research.Mock")
-	}
-
-	var model agent.Model
-	if geminiKey := strings.TrimSpace(os.Getenv("GEMINI_API_KEY")); geminiKey != "" {
-		modelName := strings.TrimSpace(os.Getenv("AGENT_MODEL"))
-		if modelName == "" {
-			modelName = agent.DefaultModelName
-		}
-		gm, err := agent.NewGemini(ctx, agent.GeminiOptions{
-			APIKey: geminiKey,
-			Model:  modelName,
-		})
-		if err != nil {
-			return err
-		}
-		model = gm
-		logger.Info("using Gemini model", "model", modelName)
-	} else {
-		model = newOfflineScriptedModel()
-		logger.Warn("GEMINI_API_KEY unset; using offline scripted model")
-	}
-
-	mgr := canvas.NewManager(st)
+	defer d.close()
+	st, mgr, reg, model := d.st, d.mgr, d.reg, d.model
 	eng, err := canvas.CreateSession(ctx, st, "Transcript Simulation", nil)
 	if err != nil {
 		return err
 	}
 	mgr.Register(eng)
-
-	reg := mcp.NewRegistry()
-	blobs, err := blob.New(cfg)
-	if err != nil {
-		return err
-	}
-	generator := svggen.New(cfg)
-	if cfg.GeminiAPIKey != "" && cfg.F13APIKey != "" {
-		planner, err := agent.NewGemini(ctx, agent.GeminiOptions{APIKey: cfg.GeminiAPIKey, Model: agent.DefaultSVGPlannerModel})
-		if err != nil {
-			return fmt.Errorf("configure SVG composition planner: %w", err)
-		}
-		generator = agent.NewSVGComposer(planner, generator)
-	}
-	mcp.RegisterCanvasTools(reg, mcp.Deps{
-		Engines:       mgr,
-		Searcher:      searcher,
-		SVGGenerator:  generator,
-		Blobs:         blobs,
-		Assets:        st,
-		MaxAssetBytes: cfg.AssetMaxBytes,
-	})
 
 	evCh, unsub, err := eng.Subscribe(ctx, 0)
 	if err != nil {
@@ -264,6 +207,95 @@ func run(ctx context.Context, opts simOptions, out io.Writer, logger *slog.Logge
 	return nil
 }
 
+// simDeps is the wiring shared by -script/-audio runs and -serve: store, tools, model.
+type simDeps struct {
+	st    store.Store
+	mgr   *canvas.Manager
+	reg   *mcp.Registry
+	blobs blob.BlobStore
+	model agent.Model
+	close func()
+}
+
+// newDeps picks real backends when their env vars are set (MONGO_URI, TAVILY_API_KEY,
+// GEMINI_API_KEY, F13_API_KEY) and offline fakes otherwise.
+func newDeps(ctx context.Context, cfg config.Config, logger *slog.Logger) (*simDeps, error) {
+	d := &simDeps{close: func() {}}
+	if mongoURI := strings.TrimSpace(os.Getenv("MONGO_URI")); mongoURI != "" {
+		dbName := strings.TrimSpace(os.Getenv("MONGO_DB"))
+		if dbName == "" {
+			dbName = "discussion_canvas"
+		}
+		ms, client, err := store.ConnectMongo(ctx, mongoURI, dbName)
+		if err != nil {
+			return nil, fmt.Errorf("connect mongo: %w", err)
+		}
+		d.close = func() { _ = client.Disconnect(context.Background()) }
+		d.st = ms
+		logger.Info("using MongoDB store", "db", dbName)
+	} else {
+		d.st = store.NewMem()
+		logger.Info("MONGO_URI unset; using in-memory store")
+	}
+	fail := func(err error) (*simDeps, error) { d.close(); return nil, err }
+
+	var searcher research.Searcher
+	if tavilyKey := strings.TrimSpace(os.Getenv("TAVILY_API_KEY")); tavilyKey != "" {
+		searcher = &tavilyHTTP{
+			apiKey: tavilyKey,
+			client: &http.Client{Timeout: 15 * time.Second},
+		}
+		logger.Info("using Tavily searcher")
+	} else {
+		searcher = research.NewMock()
+		logger.Info("TAVILY_API_KEY unset; using research.Mock")
+	}
+
+	if geminiKey := strings.TrimSpace(os.Getenv("GEMINI_API_KEY")); geminiKey != "" {
+		modelName := strings.TrimSpace(os.Getenv("AGENT_MODEL"))
+		if modelName == "" {
+			modelName = agent.DefaultModelName
+		}
+		gm, err := agent.NewGemini(ctx, agent.GeminiOptions{
+			APIKey: geminiKey,
+			Model:  modelName,
+		})
+		if err != nil {
+			return fail(err)
+		}
+		d.model = gm
+		logger.Info("using Gemini model", "model", modelName)
+	} else {
+		d.model = newOfflineScriptedModel()
+		logger.Warn("GEMINI_API_KEY unset; using offline scripted model")
+	}
+
+	d.mgr = canvas.NewManager(d.st)
+	d.reg = mcp.NewRegistry()
+	blobs, err := blob.New(cfg)
+	if err != nil {
+		return fail(err)
+	}
+	d.blobs = blobs
+	generator := svggen.New(cfg)
+	if cfg.GeminiAPIKey != "" && cfg.F13APIKey != "" {
+		planner, err := agent.NewGemini(ctx, agent.GeminiOptions{APIKey: cfg.GeminiAPIKey, Model: agent.DefaultSVGPlannerModel})
+		if err != nil {
+			return fail(fmt.Errorf("configure SVG composition planner: %w", err))
+		}
+		generator = agent.NewSVGComposer(planner, generator)
+	}
+	mcp.RegisterCanvasTools(d.reg, mcp.Deps{
+		Engines:       d.mgr,
+		Searcher:      searcher,
+		SVGGenerator:  generator,
+		Blobs:         blobs,
+		Assets:        d.st,
+		MaxAssetBytes: cfg.AssetMaxBytes,
+	})
+	return d, nil
+}
+
 type tavilyHTTP struct {
 	apiKey string
 	client *http.Client
@@ -350,16 +382,19 @@ func newOfflineScriptedModel() *agent.Scripted {
 				return agent.Response{
 					ToolCalls: []agent.ToolCall{{
 						ID:   "sim_viz",
-						Name: "create_viz",
+						Name: "generate_svg",
 						Args: json.RawMessage(`{
 							"topic_id":"` + out.TopicID + `",
-							"kind":"cards",
 							"title":"Apartment-Friendly Dog Breeds",
-							"sources":["https://www.akc.org/dog-breeds/french-bulldog/","https://en.wikipedia.org/wiki/Poodle"],
-							"data":{"items":[
-								{"id":"french-bulldog","title":"French Bulldog","attributes":[{"label":"Shedding","value":"Low"}]},
-								{"id":"poodle","title":"Poodle","attributes":[{"label":"Shedding","value":"Low"}]}
-							]}
+							"prompt":"Low-shedding breeds that suit a small apartment, by adult weight.",
+							"style":"chart",
+							"unit":"kg",
+							"series":[
+								{"label":"French Bulldog","value":12},
+								{"label":"Miniature Poodle","value":6},
+								{"label":"Bichon Frise","value":5},
+								{"label":"Havanese","value":5}
+							]
 						}`),
 					}},
 				}, nil
@@ -383,7 +418,7 @@ func newOfflineScriptedModel() *agent.Scripted {
 				}, nil
 			}
 		}
-		if strings.Contains(lowerNew, "dog") && !strings.Contains(userTurn, "[cards]") {
+		if strings.Contains(lowerNew, "dog") && !strings.Contains(userTurn, "[svg]") {
 			return agent.Response{
 				ToolCalls: []agent.ToolCall{{
 					ID:   "sim_topic",

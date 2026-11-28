@@ -1,0 +1,63 @@
+# transcript-sim
+
+Runs a conversation through a session's real agent loop (`agent.Loop` + MCP tools + canvas engine)
+without the mic / WebSocket path. Three inputs:
+
+| Mode | Command (from `server/`) | What it does |
+| --- | --- | --- |
+| Script | `go run ./cmd/transcript-sim -script cmd/transcript-sim/testdata/dogs.txt [-fast]` | Plays a timed transcript, prints every canvas event as JSON |
+| Audio | `go run ./cmd/transcript-sim -audio talk.wav [-lang en]` | Live Gradium STT on a WAV file (`GRADIUM_API_KEY`) |
+| **Test bench** | `go run ./cmd/transcript-sim -serve :8090` | Browser page: new session, type/play lines, watch the agent work |
+
+## Test bench (`-serve`)
+
+```bash
+cd server
+set -a; . ../.env; set +a                       # API keys (GEMINI_API_KEY, F13_API_KEY, TAVILY_API_KEY)
+MONGO_URI= STORAGE_DRIVER=local ASSETS_DIR=/tmp/dc-assets \
+  go run ./cmd/transcript-sim -serve :8090
+open http://localhost:8090/
+```
+
+The overrides keep the bench self-contained: `MONGO_URI=` → in-memory store (sessions vanish when the
+process exits; drop the override to use Mongo), `STORAGE_DRIVER=local` because `r2` isn't implemented yet.
+
+Backends are picked per key; anything unset falls back to an offline fake, so it also runs with no keys:
+
+| Env var | Set | Unset |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | Gemini (`AGENT_MODEL`, default `gemini-3.8-flash`) | offline scripted model (reacts to the *Dogs* script) |
+| `F13_API_KEY` | real SVGs (+ Gemini planner for comparisons) | `svggen.Mock` placeholder SVGs |
+| `TAVILY_API_KEY` | Tavily search | `research.Mock` (example.org results) |
+| `MONGO_URI` | MongoDB | in-memory store |
+
+### Using the page
+
+1. **New session**: optional title + seed context → `POST /api/sessions`.
+2. **Conversation**: type a line, <kbd>Enter</kbd> sends it (<kbd>Tab</kbd> switches speaker). Each line is
+   appended as a *final* transcript segment and handed to `Loop.OnSegment`, exactly like an STT
+   segment. The loop fires after 2.5 s of quiet or 25 words; **Flush turn now** fires it immediately.
+3. **Play a script**: pick a preset (dogs, Japan trip, laptop comparison, topic hopping, smoke test,
+   small talk) or paste your own — one line each, optional `[+2s] A:` prefix (same format as `-script`).
+4. **Watch**:
+   - *Canvas* — SVGs via `content_url`; agent focus is highlighted; click a viz to send user focus.
+   - *Agent* tab — per turn: the full turn input, each model step (text output, latency), every tool
+     call with args and its result/error.
+   - *Timeline* — transcript interleaved with `>> canvas:` changes and tool calls.
+   - *Topics* and raw *Events* (with seq-gap detection). **Replay** reconnects from seq 0.
+
+### Endpoints (dev only, not the real API)
+
+| | |
+| --- | --- |
+| `POST /api/sessions` `{title?, context?: {text, urls}}` | create session + loop |
+| `POST /api/sessions/{id}/lines` `{speaker?, text}` | append a final segment, trigger the loop |
+| `POST /api/sessions/{id}/flush` | run the pending turn now |
+| `POST /api/sessions/{id}/focus` `{viz_id\|null}` | user focus (`Loop.OnUserFocus`) |
+| `GET /api/sessions/{id}/events?after_seq=N` | SSE: canvas `ServerEvent`s + `event: trace` agent steps |
+| `GET /api/sessions/{id}/trace` | all recorded agent steps |
+| `GET /api/sessions/{id}/assets/{assetId}/content` | SVG bytes (real `api` handler) |
+
+Agent steps are captured by wrapping the `agent.Model` (`trace.go`), so the loop itself is unchanged.
+The results of a turn's last tool calls only show up if the model is called again (i.e. not when a
+turn hits `MaxSteps`).

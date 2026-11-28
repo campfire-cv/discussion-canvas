@@ -47,7 +47,7 @@ type Config struct {
 func Load() (Config, error) {
 	cfg := Config{
 		GeminiAPIKey:      envOr("GEMINI_API_KEY", ""),
-		AgentModel:        envOr("AGENT_MODEL", "gemini-3-pro"),
+		AgentModel:        envOr("AGENT_MODEL", "gemini-3.8-flash"),
 		TavilyAPIKey:      envOr("TAVILY_API_KEY", ""),
 		F13APIKey:         envOr("F13_API_KEY", ""),
 		F13BaseURL:        envOr("F13_BASE_URL", "https://ls-espresso-openai-yezmxbhcwq-ew.a.run.app/v1"),

@@ -19,8 +19,8 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if cfg.AgentModel != "gemini-3-pro" {
-		t.Errorf("AgentModel = %q, want gemini-3-pro", cfg.AgentModel)
+	if cfg.AgentModel != "gemini-3.8-flash" {
+		t.Errorf("AgentModel = %q, want gemini-3.8-flash", cfg.AgentModel)
 	}
 	if cfg.Port != "8080" {
 		t.Errorf("Port = %q, want 8080", cfg.Port)

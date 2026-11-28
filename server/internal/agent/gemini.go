@@ -13,7 +13,7 @@ import (
 	"github.com/yoavschneider/discussion-canvas/server/internal/mcp"
 )
 
-const DefaultModelName = "gemini-3-pro"
+const DefaultModelName = "gemini-3.8-flash"
 
 // GeminiOptions configures the Gemini LLM client.
 type GeminiOptions struct {

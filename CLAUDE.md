@@ -240,7 +240,7 @@ The FE decides where viz go; the server stores and shares it per session.
   changes, so it updates without remounting.
 - Shared protocol types: keep Go structs and `web/src/ws/protocol.ts` in sync; change both in the same commit.
 - Secrets only via env (`.env`, see `.env.example`). Never log API keys or raw audio.
-- Model id comes from `AGENT_MODEL` (default `gemini-3-pro`).
+- Model id comes from `AGENT_MODEL` (default `gemini-3.8-flash`; client uses Gemini API v1, so preview-only models 404).
 
 ## Commands (fill in once scaffolded)
 
@@ -262,6 +262,7 @@ go run ./server/cmd/server     # backend on :$PORT
 go test ./server/...
 # from server/: run a conversation through the agent loop and print canvas events
 go run ./cmd/transcript-sim -script cmd/transcript-sim/testdata/dogs.txt   # -fast skips delays; or -audio talk.wav (Gradium)
+go run ./cmd/transcript-sim -serve :8090   # browser test bench: new session, type/play lines, see tool calls + canvas
 go run ./cmd/stt -o talk.txt talk.wav                                       # audio → transcript file
 npm --prefix web install
 npm --prefix web run dev       # frontend (Vite)
