@@ -133,6 +133,7 @@ func newLive(ctx context.Context, cfg config.Config, st store.Store, blobs blob.
 		SVGGenerator:       generator,
 		HTMLPlanner:        htmlPlanner,
 		InfographicPlanner: infographicPlanner,
+		Geocoder:           cfg.Geocoder(),
 		ImageGenerator:     rawGenerator,
 		Blobs:              blobs,
 		Assets:             st,

@@ -89,6 +89,7 @@ export type InfographicItem = {
   facts?: InfographicFact[]
   lat?: number
   lon?: number
+  address?: string
   date?: string
   parent_id?: string
   icon_id?: string

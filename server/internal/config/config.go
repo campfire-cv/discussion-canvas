@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"github.com/yoavschneider/discussion-canvas/server/internal/geocode"
 	"log/slog"
 	"os"
 	"strconv"
@@ -16,6 +17,8 @@ type Config struct {
 	AgentModel    string
 	AgentThinking string // AGENT_THINKING: low (default) | medium | high | minimal | default (= the model's own)
 	TavilyAPIKey  string
+	// GeocoderURL is the Nominatim server for map addresses; "off" disables geocoding.
+	GeocoderURL   string
 	F13APIKey     string
 	F13BaseURL    string
 	GradiumAPIKey string
@@ -53,6 +56,7 @@ func Load() (Config, error) {
 		AgentModel:        envOr("AGENT_MODEL", "gemini-3.8-flash"),
 		AgentThinking:     envOr("AGENT_THINKING", "low"),
 		TavilyAPIKey:      envOr("TAVILY_API_KEY", ""),
+		GeocoderURL:       envOr("GEOCODER_URL", "https://nominatim.openstreetmap.org"),
 		F13APIKey:         envOr("F13_API_KEY", ""),
 		F13BaseURL:        envOr("F13_BASE_URL", "https://ls-espresso-openai-yezmxbhcwq-ew.a.run.app/v1"),
 		GradiumAPIKey:     envOr("GRADIUM_API_KEY", ""),
@@ -164,4 +168,12 @@ func splitList(s string) []string {
 		}
 	}
 	return out
+}
+
+// Geocoder returns the configured address geocoder, or nil when GEOCODER_URL is "off".
+func (c Config) Geocoder() geocode.Geocoder {
+	if strings.EqualFold(strings.TrimSpace(c.GeocoderURL), "off") {
+		return nil
+	}
+	return geocode.NewNominatim(c.GeocoderURL)
 }

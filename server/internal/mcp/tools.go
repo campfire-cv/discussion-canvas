@@ -9,6 +9,7 @@ import (
 
 	"github.com/yoavschneider/discussion-canvas/server/internal/blob"
 	"github.com/yoavschneider/discussion-canvas/server/internal/canvas"
+	"github.com/yoavschneider/discussion-canvas/server/internal/geocode"
 	"github.com/yoavschneider/discussion-canvas/server/internal/htmlgen"
 	"github.com/yoavschneider/discussion-canvas/server/internal/infographic"
 	"github.com/yoavschneider/discussion-canvas/server/internal/research"
@@ -31,10 +32,12 @@ type Deps struct {
 	SVGGenerator       svggen.Generator
 	HTMLPlanner        htmlgen.Planner
 	InfographicPlanner infographic.Planner
-	ImageGenerator     svggen.Generator // raw F13 (or mock) generator for individual images; falls back to SVGGenerator
-	Blobs              blob.BlobStore
-	Assets             AssetStore
-	MaxAssetBytes      int64
+	// Geocoder pins map infographic items to their street addresses; nil keeps the planner's coordinates.
+	Geocoder       geocode.Geocoder
+	ImageGenerator svggen.Generator // raw F13 (or mock) generator for individual images; falls back to SVGGenerator
+	Blobs          blob.BlobStore
+	Assets         AssetStore
+	MaxAssetBytes  int64
 	// BackgroundContext bounds generation jobs. With it, tools return a pending viz
 	// and draw in the background. Without it, generation tools block until done.
 	BackgroundContext context.Context

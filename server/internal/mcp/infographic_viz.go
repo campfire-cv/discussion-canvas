@@ -137,6 +137,19 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 	if err := plan.Validate(); err != nil {
 		return fail("validation", err)
 	}
+	if plan.Layout == "map" {
+		// Pin each place to its researched street address rather than the model's guess.
+		notes, err := infographic.Locate(ctx, d.Geocoder, &plan.Spec)
+		if len(notes) > 0 {
+			log.Info("infographic map located", "notes", notes)
+		}
+		if err != nil {
+			return fail("location", err)
+		}
+		if err := plan.Validate(); err != nil {
+			return fail("validation", err)
+		}
+	}
 	planMs := time.Since(jobStart).Milliseconds()
 
 	icons := make([]htmlgen.ImageState, 0, len(plan.Icons))

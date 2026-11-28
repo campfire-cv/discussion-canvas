@@ -28,8 +28,9 @@ field can carry them. Use the `design_brief` to steer layout and illustration st
 - `hierarchy` — parts of a whole; one root, every other item has `parent_id`.
 - `quadrant` — exactly four groups (e.g. SWOT), ordered TL, TR, BL, BR.
 - `map` — places on a real street map (OpenStreetMap): shops, venues, stops on a walk, sites in a
-  city or a country. Give every item its real `lat` and `lon` and a short description (what it
-  is, why go). Set `route: true` when the items form a walk or trip, in visiting order. Only map
+  city or a country. Give every item its full street `address` from the findings (street and
+  number, postcode, city) so the server can pin it exactly, plus your best `lat` and `lon`, and a
+  short description (what it is, why go). Set `route: true` when the items form a walk or trip, in visiting order. Only map
   places named in the findings or the request, or famous landmarks whose location you know;
   never invent a place, a name or a coordinate. If the findings name no real places, choose
   another layout instead. Give each place a small drawing of its character (storefront, roaster,

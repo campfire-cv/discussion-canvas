@@ -338,6 +338,7 @@ func newDeps(ctx context.Context, cfg config.Config, logger *slog.Logger) (*simD
 		SVGGenerator:       generator,
 		HTMLPlanner:        htmlPlanner,
 		InfographicPlanner: infographicPlanner,
+		Geocoder:           cfg.Geocoder(),
 		ImageGenerator:     rawGenerator,
 		Blobs:              blobs,
 		Assets:             d.st,

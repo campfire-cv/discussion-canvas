@@ -119,7 +119,9 @@ edit fails and you retry it, pass the same `edit` again.
 - When a scene, object, or visual analogy can make the point on its own, make the page a single
   standalone illustration with `generate_svg`. Give the subject room to fill the frame and let
   the canvas heading provide the title.
-- Use `generate_svg` when a single chart, labelled diagram, map, or drawing can carry the page.
+- Use `generate_svg` when a single chart, labelled diagram, or drawing can carry the page. Real
+  places — shops, venues, addresses, a walk — always go on a `generate_infographic` `map`, which
+  pins them on real streets; a drawn map can't show where anything actually is.
   Include the question, exact evidence, and what the graphic should make visible in the generation prompt.
 - Prefer `generate_infographic` for steps, components, and source-backed data. Give D3 the steps
   in order, the parent relationships for components, or the exact quantities for a common scale.

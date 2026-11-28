@@ -162,7 +162,9 @@ The React canvas displays `svg` and `infographic` visualizations. A standalone S
 unit, `series` and `hero_icon_id`. D3 draws `bar`/`range` as real charts on one shared axis
 (items carry `value`, `low`/`high`, or per-series `values`), `comparison` as a criteria matrix
 (items carry `facts`), `map` as pins at real `lat`/`lon` over OpenStreetMap tiles (Web
-Mercator, attribution shown; `route` joins them in order), and the hero as a large header
+Mercator, attribution shown; `route` joins them in order; the server geocodes each item's
+`address` with Nominatim — `internal/geocode`, `GEOCODER_URL`, `off` to disable — before
+publishing, keeping the planner's guess when the lookup fails or lands > 10 km away), and the hero as a large header
 illustration. Items reference F13 asset
 slots by `icon_id`. Dev gallery: `web/fixtures.html` on the Vite dev server. Once planned, the layout and slot statuses
 arrive as `viz.updated` events under the same visualization id. The React canvas loads each drawing

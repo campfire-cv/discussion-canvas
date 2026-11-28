@@ -98,6 +98,7 @@ var infographicPlannerTools = []mcp.Tool{
 							"date": {"type": "string", "description": "Date or period for a timeline item."},
 							"lat": {"type": "number", "description": "Map only: the place's real latitude (WGS84)."},
 							"lon": {"type": "number", "description": "Map only: the place's real longitude (WGS84)."},
+							"address": {"type": "string", "description": "Map only: the full street address from the findings, with postcode and city (e.g. Weserstraße 166, 12045 Berlin). The server geocodes it to place the pin exactly."},
 							"parent_id": {"type": "string", "description": "Hierarchy only. Omit for the single root."},
 							"icon_id": {"type": "string", "description": "Matches a slot in icons, e.g. img_1."}
 						}

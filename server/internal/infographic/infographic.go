@@ -61,9 +61,11 @@ type Item struct {
 	// Values holds one measurement per Spec.Series entry (bar and range layouts).
 	Values []SeriesValue `json:"values,omitempty"`
 	Facts  []Fact        `json:"facts,omitempty"` // comparison: one short value per criterion
-	// Lat and Lon place a map item at its real location (WGS84 degrees).
+	// Lat and Lon place a map item at its real location (WGS84 degrees). With an Address
+	// the server geocodes it and overwrites them (see Locate).
 	Lat      *float64 `json:"lat,omitempty"`
 	Lon      *float64 `json:"lon,omitempty"`
+	Address  string   `json:"address,omitempty"`
 	Date     string   `json:"date,omitempty"`
 	ParentID string   `json:"parent_id,omitempty"`
 	IconID   string   `json:"icon_id,omitempty"`
@@ -160,8 +162,12 @@ func (l Spec) Validate() error {
 			roots++
 		}
 		if l.Layout == "map" {
-			if item.Lat == nil || item.Lon == nil || *item.Lat < -90 || *item.Lat > 90 || *item.Lon < -180 || *item.Lon > 180 {
-				return fmt.Errorf("infographic: map item %q needs a real lat and lon", item.ID)
+			hasCoords := item.Lat != nil && item.Lon != nil
+			if hasCoords && (*item.Lat < -90 || *item.Lat > 90 || *item.Lon < -180 || *item.Lon > 180) {
+				return fmt.Errorf("infographic: map item %q has an impossible lat/lon", item.ID)
+			}
+			if !hasCoords && strings.TrimSpace(item.Address) == "" {
+				return fmt.Errorf("infographic: map item %q needs an address or a real lat and lon", item.ID)
 			}
 		}
 		if len(item.Facts) > MaxFacts {
@@ -377,6 +383,13 @@ func (d Data) Validate() error {
 			return fmt.Errorf("infographic: invalid icon status %q", icon.Status)
 		}
 		slots[icon.ID] = true
+	}
+	if d.Layout == "map" {
+		for _, item := range d.Items {
+			if item.Lat == nil || item.Lon == nil {
+				return fmt.Errorf("infographic: map item %q has no coordinates", item.ID)
+			}
+		}
 	}
 	if d.HeroIconID != "" && !slots[d.HeroIconID] {
 		return fmt.Errorf("infographic: hero references unknown icon slot %q", d.HeroIconID)
