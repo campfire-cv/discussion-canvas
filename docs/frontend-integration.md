@@ -52,7 +52,7 @@ on a jump, send `{"type":"snapshot.request"}`. After a disconnect, reconnect wit
 
 | Message | When |
 | --- | --- |
-| `{"type":"audio.start","sample_rate":24000,"encoding":"pcm16le","channels":1,"language":"en"}` | Mic on. One mic per session; others get `audio_busy`. |
+| `{"type":"audio.start","sample_rate":24000,"encoding":"pcm16le","channels":1,"language":"en","mic_id":"m_…"}` | Mic on. One mic per session; others get `audio_busy`. Same `mic_id` after a reconnect = take the mic back. |
 | binary frames | Mic audio between start and stop (below). |
 | `{"type":"audio.stop"}` | Mic off / mute. Last transcript lines still arrive after it. |
 | `{"type":"user.focus","viz_id":"v_…"}` (or `null`) | User is looking at a viz. |
@@ -65,10 +65,18 @@ on a jump, send `{"type":"snapshot.request"}`. After a disconnect, reconnect wit
 Use `web/src/audio/mic.ts` (`MicStreamer`) with its worklet `web/src/audio/pcm-worklet.js`:
 
 ```ts
-const mic = new MicStreamer(ws);            // ws = the open session WebSocket
-await mic.start({ language: 'en', onLevel, onBacklog }); // permission prompt, then audio.start
+const mic = new MicStreamer(ws);            // ws = the session WebSocket
+await mic.start({ language: 'en', onLevel, onBacklog, onState }); // permission prompt, then audio.start
+mic.attach(newWs);                          // after you reconnect (with ?after_seq): the mic resumes
 mic.stop();                                 // audio.stop; the last lines still arrive
 ```
+
+**Reconnects.** The mic survives a dropped socket: it keeps capturing and buffers up to 10 s
+(`maxBufferMs`); pass the new socket to `mic.attach()` as soon as you create it. On open it
+re-sends `audio.start` with the same `mic_id` and flushes the buffer, so nothing said during the
+drop is lost (beyond 10 s the oldest audio is dropped; `onState('live', { droppedMs })` says how
+much). `onState` reports `live` / `buffering` / `idle` for a "reconnecting…" badge. The sentence
+cut by the drop arrives as two transcript lines; times continue.
 
 What it does (if you write your own):
 - `getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } })`.
@@ -78,6 +86,8 @@ What it does (if you write your own):
 - Sends **1920 samples (3840 bytes, 80 ms) per binary frame**, through silence too: the server uses
   pauses to end sentences. Mute = `audio.stop`, not "stop sending".
 - Warns when `ws.bufferedAmount` keeps growing (connection too slow). About 48 KB/s upload.
+- On a socket drop: buffers frames, then on the new socket sends `audio.start` with the same
+  `mic_id` and the buffered frames before live ones.
 - Needs a secure context: `http://localhost` works; any other host needs https.
 
 Try it before the app exists: open **`/dev/mic`** on the server (e.g. `http://localhost:8080/dev/mic`).

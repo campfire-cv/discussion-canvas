@@ -54,6 +54,7 @@ type ClientMessage struct {
 	Encoding   string  `json:"encoding,omitempty"`
 	Channels   int     `json:"channels,omitempty"`
 	Language   string  `json:"language,omitempty"`
+	MicID      string  `json:"mic_id,omitempty"` // audio.start: stable per mic, lets a reconnect take over its own stream
 	VizID      *string `json:"viz_id,omitempty"`
 }
 

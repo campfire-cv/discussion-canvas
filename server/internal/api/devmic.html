@@ -72,6 +72,10 @@ registerProcessor('pcm-capture', PcmCapture);`;
 
 const $ = (id) => document.getElementById(id);
 let ws, session, lastSeq = 0, audio = null;
+// While the socket is down the mic keeps running and frames wait here (≤ 10 s);
+// on reconnect audio.start is re-sent with the same mic_id and they are flushed.
+let micId = '', queue = [], dropped = 0, micLive = false;
+const MAX_QUEUE = 125; // frames of 80 ms
 const viz = new Map();
 
 function log(msg, bad) {
@@ -105,10 +109,10 @@ function connect(afterSeq) {
   const q = afterSeq ? `?after_seq=${afterSeq}` : '';
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${session.ws_url}${q}`);
   ws.binaryType = 'arraybuffer';
-  ws.onopen = () => { log('websocket open'); $('start').disabled = false; };
+  ws.onopen = () => { log('websocket open'); $('start').disabled = !!audio; if (audio) resumeMic(); };
   ws.onclose = () => {
-    log('websocket closed; reconnecting in 1 s', true);
-    stopMic(false);
+    log(audio ? 'websocket closed; buffering mic audio, reconnecting in 1 s' : 'websocket closed; reconnecting in 1 s', true);
+    micLive = false;
     $('start').disabled = true;
     setTimeout(() => connect(lastSeq), 1000); // resume: only missed events
   };
@@ -176,16 +180,21 @@ async function startMic() {
     const ctx = new AudioContext();
     await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' })));
     const node = new AudioWorkletNode(ctx, 'pcm-capture');
-    ws.send(JSON.stringify({ type: 'audio.start', sample_rate: 24000, encoding: 'pcm16le', channels: 1, language: $('lang').value }));
     node.port.onmessage = (e) => {
-      if (ws.readyState !== WebSocket.OPEN) return;
-      ws.send(e.data);
       const f = new Int16Array(e.data); let sum = 0; for (const s of f) sum += s * s;
       $('level').firstElementChild.style.width = `${Math.min(100, Math.sqrt(sum / f.length) / 0x8000 * 400)}%`;
+      if (!micLive || ws.readyState !== WebSocket.OPEN) {
+        queue.push(e.data);
+        if (queue.length > MAX_QUEUE) { queue.shift(); dropped++; }
+        return;
+      }
+      ws.send(e.data);
       if (ws.bufferedAmount > 96000) log(`network backing up: ${ws.bufferedAmount} bytes queued`, true);
     };
     ctx.createMediaStreamSource(stream).connect(node);
     audio = { ctx, stream, node };
+    micId = 'm_' + crypto.randomUUID(); queue = []; dropped = 0;
+    if (ws.readyState === WebSocket.OPEN) resumeMic();
     $('start').disabled = true; $('stop').disabled = false;
     log(`mic on (${ctx.sampleRate} Hz → 24000 Hz)`);
   } catch (err) {
@@ -193,9 +202,18 @@ async function startMic() {
   }
 }
 
+// audio.start on the current socket, then the frames buffered while it was down.
+function resumeMic() {
+  ws.send(JSON.stringify({ type: 'audio.start', sample_rate: 24000, encoding: 'pcm16le', channels: 1, language: $('lang').value, mic_id: micId }));
+  if (queue.length) log(`mic resumed: sent ${queue.length * 80} ms buffered` + (dropped ? `, lost ${dropped * 80} ms` : ''), dropped > 0);
+  for (const f of queue) ws.send(f);
+  queue = []; dropped = 0; micLive = true;
+}
+
 function stopMic(sendStop = true) {
   if (!audio) return;
-  if (sendStop && ws.readyState === WebSocket.OPEN) ws.send('{"type":"audio.stop"}');
+  if (sendStop && micLive && ws.readyState === WebSocket.OPEN) ws.send('{"type":"audio.stop"}');
+  micLive = false; queue = [];
   audio.node.port.close(); audio.node.disconnect();
   audio.stream.getTracks().forEach((t) => t.stop());
   audio.ctx.close();

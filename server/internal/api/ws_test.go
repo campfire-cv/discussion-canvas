@@ -438,3 +438,38 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+func TestMicReconnectTakesOverItsStream(t *testing.T) {
+	rec := &recorder{}
+	h := newHarness(t, nil, rec)
+	old := h.dial(t, "") // stays open, like a socket the server hasn't noticed is dead
+	old.next()
+	old.sendJSON(`{"type":"audio.start","mic_id":"m_1"}`)
+	old.sendAudio(make([]byte, 480))
+	waitFor(t, func() bool { return rec.count() == 1 })
+
+	other := h.dial(t, "")
+	other.next()
+	other.sendJSON(`{"type":"audio.start","mic_id":"m_2"}`) // a different mic is still busy
+	other.expectError(codeAudioBusy)
+
+	fresh := h.dial(t, "")
+	fresh.next()
+	fresh.sendJSON(`{"type":"audio.start","mic_id":"m_1"}`)
+	fresh.sendAudio(make([]byte, 960))
+	waitFor(t, func() bool { return rec.count() == 2 })
+	if segs := h.eng.RecentSegments(0); len(segs) != 1 || segs[0].Text != "heard 480 bytes about dog breeds" {
+		t.Fatalf("old stream's final = %+v", segs)
+	}
+	if off := rec.streams[1].opts.OffsetMs; off != 1000 {
+		t.Errorf("new stream offset = %d, want 1000 (continues after the old final)", off)
+	}
+
+	old.sendAudio(make([]byte, 480)) // the stale socket no longer owns the mic
+	old.expectError(codeAudioNotStarted)
+	fresh.sendJSON(`{"type":"audio.stop"}`)
+	waitFor(t, func() bool { return len(h.eng.RecentSegments(0)) == 2 })
+	if got := h.eng.RecentSegments(0)[1].Text; got != "heard 960 bytes about dog breeds" {
+		t.Errorf("new stream final = %q", got)
+	}
+}

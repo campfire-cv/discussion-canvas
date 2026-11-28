@@ -28,8 +28,9 @@ visualization has a stable id so the agent can later focus, update, replace or r
   - `blob` — `BlobStore` interface for SVG bytes; `local` (disk), `r2` (Cloudflare R2 via S3-compatible API), and `mem` drivers
   - `api` — REST handlers implementing `api/openapi.yaml`; `Live` (`ws.go`) serves
     `WS /ws/sessions/{id}`: snapshot or `after_seq` replay, event fan-out, one agent `Loop` per
-    session (kept 60 s after the last client leaves), one mic owner per session, audio →
-    `Loop.StartListening`.
+    session (kept 60 s after the last client leaves), one mic owner per session (a reconnect with
+    the same `audio.start` `mic_id` takes its stream over), audio → `Loop.StartListening`.
+    Browser side: `web/src/audio/mic.ts` buffers ≤ 10 s while the socket is down; `attach(newWs)` resumes.
 - `web/` — React + TypeScript + Vite. No charting library: visualizations arrive as SVG from the
   viz API and are displayed via `<img>`. `src/viz/` holds that display component.
 - `api/openapi.yaml` — **the FE↔server contract** (REST + WebSocket message schemas). Change it first,

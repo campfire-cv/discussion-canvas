@@ -1020,6 +1020,15 @@ components:
         encoding: { type: string, const: pcm16le, default: pcm16le }
         channels: { type: integer, const: 1, default: 1 }
         language: { type: string, default: en, description: "Gradium STT language: en, fr, de, es, pt, ar, hi, ko, ja, pl, sv, fi, no, it, nl, any, or a comma list such as en,fr" }
+        mic_id:
+          type: string
+          maxLength: 64
+          description: >-
+            Random id chosen once per mic session (e.g. `m_` + UUID) and re-sent unchanged after a
+            reconnect. An `audio.start` from a new connection with the same `mic_id` as the
+            session's current stream takes that stream over (its last finals are published first)
+            instead of failing with `audio_busy`, so a mic can resume before the server notices the
+            old socket is gone.
     AudioStopMessage:
       type: object
       required: [type]

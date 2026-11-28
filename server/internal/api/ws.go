@@ -91,9 +91,11 @@ type liveSession struct {
 
 type audioStream struct {
 	owner   string // client id
+	micID   string // client-chosen mic id from audio.start ("" = none)
 	stream  speech.Stream
 	closing bool          // audio.stop/disconnect seen; waiting for the last finals
 	done    chan struct{} // closed once the stream is fully closed
+	heard   chan struct{} // closed once the listener has published the stream's last result
 	once    sync.Once
 }
 
@@ -418,7 +420,7 @@ func (c *client) onAudioStart(ctx context.Context, m canvas.ClientMessage) {
 		c.fail(ctx, codeSTTUnavailable, "speech recognition is not configured on the server")
 		return
 	}
-	if err := c.sess.startAudio(c.live.ctx, c.id, c.live.deps.Transcriber, m.Language); err != nil {
+	if err := c.sess.startAudio(c.live.ctx, c.id, m.MicID, c.live.deps.Transcriber, m.Language); err != nil {
 		code := codeSTTUnavailable
 		if errors.Is(err, errAudioBusy) {
 			code = codeAudioBusy
@@ -441,16 +443,28 @@ func (s *liveSession) audioFor(clientID string) speech.Stream {
 // startAudio opens an STT stream owned by clientID. A repeated audio.start
 // from the owner is a no-op. If the session's previous stream is still
 // finishing, it waits so the new stream's times start after its finals.
-func (s *liveSession) startAudio(ctx context.Context, clientID string, tr speech.Transcriber, lang string) error {
+//
+// A start with the same non-empty micID as the current stream, from another
+// connection, is the same mic reconnecting (the old socket may not have timed
+// out yet): the old stream is closed, its finals published, and this
+// connection takes over.
+func (s *liveSession) startAudio(ctx context.Context, clientID, micID string, tr speech.Transcriber, lang string) error {
 	s.mu.Lock()
 	for s.audio != nil {
 		a := s.audio
 		if !a.closing {
 			s.mu.Unlock()
-			if a.owner == clientID {
+			switch {
+			case a.owner == clientID:
 				return nil // already streaming
+			case micID != "" && a.micID == micID:
+				s.log.Info("mic reconnected; taking over its stream", "old_client_id", a.owner, "client_id", clientID)
+				s.stopAudio(a.owner)
+				s.mu.Lock()
+				continue
+			default:
+				return errAudioBusy
 			}
-			return errAudioBusy
 		}
 		// The previous stream is finishing: wait, so this one's times start
 		// after its last finals.
@@ -465,7 +479,7 @@ func (s *liveSession) startAudio(ctx context.Context, clientID string, tr speech
 		s.mu.Lock()
 	}
 	// Reserve the slot before the (slow) STT connect.
-	a := &audioStream{owner: clientID, done: make(chan struct{})}
+	a := &audioStream{owner: clientID, micID: micID, done: make(chan struct{}), heard: make(chan struct{})}
 	s.audio = a
 	s.mu.Unlock()
 
@@ -474,17 +488,26 @@ func (s *liveSession) startAudio(ctx context.Context, clientID string, tr speech
 		s.mu.Lock()
 		s.audio = nil
 		s.mu.Unlock()
+		close(a.heard)
 		a.finish()
 		return err
 	}
 	s.mu.Lock()
 	a.stream = stream
+	stale := a.closing // stopped (disconnect or takeover) while connecting
 	s.mu.Unlock()
 	go func() {
+		defer close(a.heard)
 		if err := <-listened; err != nil {
 			s.log.Warn("transcript stream ended with error", "error", err)
 		}
 	}()
+	if stale {
+		if err := stream.Close(); err != nil {
+			s.log.Warn("close transcript stream", "error", err)
+		}
+		return errors.New("audio stream was stopped while starting")
+	}
 	s.log.Info("audio started", "client_id", clientID, "language", lang)
 	return nil
 }
@@ -509,6 +532,14 @@ func (s *liveSession) stopAudio(clientID string) {
 	if stream != nil {
 		if err := stream.Close(); err != nil {
 			s.log.Warn("close transcript stream", "error", err)
+		}
+		// Close returns once STT is done; the listener may still be appending
+		// the last finals. Wait for it so a following stream's offset
+		// (TranscriptEndMs) comes after them.
+		select {
+		case <-a.heard:
+		case <-time.After(audioStopWaitTimeout):
+			s.log.Warn("transcript listener did not finish after close")
 		}
 	}
 	s.mu.Lock()
