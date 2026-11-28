@@ -2,7 +2,7 @@
 
 A live, voice-driven canvas. Start a discussion (with or without seed context), talk, and an
 agent listens in, figures out what you're discussing, researches it, and keeps a canvas of
-D3 visualizations in sync with the conversation.
+live-generated SVG visualizations in sync with the conversation.
 
 > Status: empty scaffold. Only docs and config exist so far — see [CLAUDE.md](CLAUDE.md) for the
 > architecture and conventions to build against, and [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md)
@@ -11,7 +11,7 @@ D3 visualizations in sync with the conversation.
 ## How it works
 
 ```
- Browser (React + D3)                         Go server
+ Browser (React)                              Go server
  ┌──────────────────────┐   mic audio (WS)   ┌───────────────────────────────────────────┐
  │ Mic capture          │ ─────────────────▶ │ Gradium STT  ──▶ transcript segments       │
  │                      │                    │                        │                   │
@@ -41,7 +41,7 @@ D3 visualizations in sync with the conversation.
 
 | Layer | Tech |
 | --- | --- |
-| Frontend | React + TypeScript (Vite), D3 for all visualizations |
+| Frontend | React + TypeScript (Vite); renders SVG returned by the viz API |
 | Backend | Go — HTTP + WebSocket server, agent loop, in-process MCP tool server |
 | LLM | Google Gemini (function calling) |
 | Research | [Tavily](https://tavily.com) search API |
@@ -68,7 +68,7 @@ server/            Go module
   internal/research/ Tavily client
 web/               React + Vite app
   src/canvas/      canvas layout, focus handling
-  src/viz/         one D3 renderer per viz kind
+  src/viz/         SVG viz display (asset_id → content_url)
   src/ws/          WebSocket client + protocol types
 ```
 
