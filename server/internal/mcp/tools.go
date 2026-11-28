@@ -23,6 +23,7 @@ type AssetStore interface {
 
 // Deps provides the dependencies needed by the standard canvas MCP tools.
 type Deps struct {
+<<<<<<< Updated upstream
 	Engines        *canvas.Manager
 	Searcher       research.Searcher
 	SVGGenerator   svggen.Generator
@@ -35,6 +36,20 @@ type Deps struct {
 	// return at once with a pending viz and draw in the background (bounded by this context),
 	// so the agent turn ends and the loop keeps listening. When nil, they block until done
 	// (tests, one-shot tools).
+=======
+	Engines  *canvas.Manager
+	Searcher research.Searcher
+	// Extractor backs read_url (Tavily /extract); the tool is only offered when set.
+	Extractor     research.Extractor
+	SVGGenerator  svggen.Generator
+	Blobs         blob.BlobStore
+	Assets        AssetStore
+	MaxAssetBytes int64
+	// BackgroundContext is the server/host lifetime. When set, generate_svg returns at
+	// once with a pending viz and draws it in the background (bounded by this context),
+	// so the agent turn ends and the loop keeps listening. When nil, generate_svg blocks
+	// until the SVG is stored (tests, one-shot tools).
+>>>>>>> Stashed changes
 	BackgroundContext context.Context
 }
 
@@ -115,14 +130,17 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 
 	r.Register(Tool{
 		Name:        "research",
-		Description: "Search the web for factual information about a topic. Stores findings on the topic and returns condensed findings and source URLs.",
+		Description: "Search the web (Tavily) for factual information about a topic. Stores findings on the topic and returns condensed findings and source URLs.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"required": ["query", "topic_id"],
 			"properties": {
 				"query": {"type": "string", "description": "Web search query"},
 				"topic_id": {"type": "string", "description": "Topic id to attach findings to"},
-				"max_results": {"type": "integer", "minimum": 1, "maximum": 20}
+				"max_results": {"type": "integer", "minimum": 1, "maximum": 20},
+				"recency": {"type": "string", "enum": ["day", "week", "month", "year"], "description": "Only results from this recent period. Use for current events, prices, releases, 'latest' questions; omit for timeless facts"},
+				"news": {"type": "boolean", "description": "Search news sources instead of the general web (current events)"},
+				"deep": {"type": "boolean", "description": "Slower, more thorough search (costs more). Only when a normal search came back thin"}
 			}
 		}`),
 		Handler: func(ctx context.Context, sessionID string, args json.RawMessage) (json.RawMessage, error) {
@@ -130,6 +148,9 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 				Query      string `json:"query"`
 				TopicID    string `json:"topic_id"`
 				MaxResults int    `json:"max_results"`
+				Recency    string `json:"recency"`
+				News       bool   `json:"news"`
+				Deep       bool   `json:"deep"`
 			}
 			if err := json.Unmarshal(args, &in); err != nil {
 				return nil, fmt.Errorf("invalid arguments: %w", err)
@@ -141,10 +162,17 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 			if err != nil {
 				return nil, err
 			}
-			res, err := d.Searcher.Search(ctx, research.SearchRequest{
-				Query:      in.Query,
-				MaxResults: in.MaxResults,
-			})
+			req := research.SearchRequest{Query: in.Query, MaxResults: in.MaxResults, TimeRange: in.Recency}
+			if in.News {
+				req.Topic = "news"
+			}
+			if in.Deep {
+				req.SearchDepth = "advanced"
+			}
+			if !eng.HasTopic(in.TopicID) { // check before paying for the search
+				return nil, fmt.Errorf("%w: %q", canvas.ErrTopicNotFound, in.TopicID)
+			}
+			res, err := d.Searcher.Search(ctx, req)
 			if err != nil {
 				return nil, err
 			}
@@ -171,6 +199,10 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 			})
 		},
 	})
+
+	if d.Extractor != nil {
+		registerReadURL(r, d, getEngine)
+	}
 
 	r.Register(Tool{
 		Name:        "get_topic_context",

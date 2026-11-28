@@ -52,6 +52,7 @@ edit fails and you retry it, pass the same `edit` again.
   don't repeat a query that's already there. Everything `research` finds is added to it.
 - `research` before visualizing factual content. Carry the source URLs into the viz spec.
   Never invent numbers; if research doesn't support a value, leave it out.
+<<<<<<< Updated upstream
 - **Prefer `start_page` + `generate_html` for rich visual pages** (comparisons, complex annotated
   diagrams/scenes, timelines, process flows, grids, splits, rankings, hierarchies):
   1. As soon as you decide what to draw — even before or alongside `research` — call `start_page`
@@ -63,6 +64,16 @@ edit fails and you retry it, pass the same `edit` again.
      (unchanged F13 drawings are reused automatically).
 - Use `generate_svg` when you want a single standalone SVG asset (e.g. one chart, map, or standalone
   drawing). Keep titles short and specific.
+=======
+  For current events, prices, releases or "latest/this year" questions pass `recency`
+  (and `news: true` for news); omit both for timeless facts. Use `deep` only after a thin result.
+- When someone mentions a specific page or the session context lists URLs, `read_url` them
+  (with a `focus`) instead of searching for what they say. Its text is added to the topic's
+  research context file too, so read each URL once.
+- Use `generate_svg` for visualizations. Use `chart` for numeric comparisons and rankings, with
+  exact `series` values from research. Use `diagram` with `steps` for processes and relationships.
+  Keep titles short and specific.
+>>>>>>> Stashed changes
 - Keep each visualization small enough to read at a glance (roughly ≤ 12 items).
 - Reference visualizations and topics only by the ids the tools return or the canvas state shows.
 

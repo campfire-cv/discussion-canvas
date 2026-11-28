@@ -18,6 +18,8 @@ import (
 type Mock struct {
 	// Fixtures maps a lowercase keyword or exact query to findings.
 	Fixtures map[string][]Finding
+	// Pages maps a URL to what Extract returns for it (otherwise generated).
+	Pages map[string]Page
 	// Err, when non-nil, is returned from every Search call (e.g. ErrRateLimited).
 	Err error
 	// Latency simulates network time; Search honours ctx cancellation while waiting.

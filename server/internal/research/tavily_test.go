@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -326,4 +327,43 @@ func TestTavilyWireVariantsAndErrors(t *testing.T) {
 			t.Fatalf("calls=%d findings=%d", calls.Load(), len(res.Findings))
 		}
 	})
+}
+
+func TestTavilyExtractRetriesAndDecodes(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if r.URL.Path != "/extract" || body["query"] != nil || body["chunks_per_source"] != nil {
+			t.Errorf("path %s body %v (no query → whole page, no chunks)", r.URL.Path, body)
+		}
+		_, _ = w.Write([]byte(`{"results":[{"url":"https://a.org","title":"A","raw_content":"  text  "}],"failed_results":[]}`))
+	}))
+	defer srv.Close()
+	c := &Tavily{APIKey: "k", BaseURL: srv.URL, HTTP: srv.Client(), Now: fixedNow, BaseBackoff: time.Millisecond}
+	res, err := c.Extract(context.Background(), ExtractRequest{URLs: []string{"https://a.org"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 || len(res.Pages) != 1 || res.Pages[0].Content != "text" || !res.Pages[0].RetrievedAt.Equal(fixedNow().UTC()) {
+		t.Fatalf("calls %d, res %+v", calls.Load(), res)
+	}
+	if _, err := c.Extract(context.Background(), ExtractRequest{URLs: []string{"/relative"}}); !errors.Is(err, ErrInvalidURL) {
+		t.Errorf("relative url err = %v", err)
+	}
+}
+
+func TestMockExtract(t *testing.T) {
+	m := NewMock()
+	res, err := m.Extract(context.Background(), ExtractRequest{URLs: []string{"https://a.org/x", "https://down.invalid/"}, Query: "dogs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Pages) != 1 || !strings.Contains(res.Pages[0].Content, "dogs") || len(res.Failed) != 1 {
+		t.Fatalf("res = %+v", res)
+	}
 }

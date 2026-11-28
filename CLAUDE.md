@@ -22,7 +22,7 @@ visualization has a stable id so the agent can later focus, update, replace or r
   - `speech` — STT: `Transcriber` → `Stream` (`Write` audio, `Results()` partial/final `Segment`s, `Close`).
     `Gradium` (live) and `Script` (replays a transcript file). No speaker attribution.
     `go run ./cmd/stt -o talk.txt talk.wav` (from `server/`) turns audio into a transcript file.
-  - `research` — Tavily client (`Searcher` interface; `Mock` + `FakeTavilyServer` for tests/offline)
+  - `research` — Tavily client (`Searcher` = /search, `Extractor` = /extract; `Mock` + `FakeTavilyServer` for tests/offline). Spec: `docs/tavily-api.md`
   - `svggen` — F13 SVG generation (`Generator` interface; deterministic `Mock`; `CheckSafe` sanitizer check)
   - `store` — MongoDB persistence (sessions, topics, visualizations, transcript, asset metadata)
   - `blob` — `BlobStore` interface for SVG bytes; `local` (disk), `r2` (Cloudflare R2 via S3-compatible API), and `mem` drivers
@@ -61,7 +61,8 @@ visualization has a stable id so the agent can later focus, update, replace or r
 | --- | --- |
 | `set_topic(title, summary, parent_id?)` | Create or switch the active topic (reuses one with the same title); returns `topic_id` |
 | `list_topics()` | Topics discussed so far, status, linked viz ids |
-| `research(query, topic_id, max_results?)` | Tavily search; stores results on the topic (dedup by URL); returns condensed findings + source URLs |
+| `research(query, topic_id, max_results?, recency?, news?, deep?)` | Tavily search (`recency` = day/week/month/year, `news` = news sources, `deep` = advanced depth); stores results on the topic (dedup by URL); returns condensed findings + source URLs |
+| `read_url(urls, topic_id, focus?)` | Tavily extract of known pages (user-mentioned or seed-context URLs); with `focus` only the relevant passages; stored on the topic like findings. Offered only when `mcp.Deps.Extractor` is set |
 | `get_topic_context(topic_id)` | The topic's research context file (Markdown) — for topics not already in the turn input |
 | `create_viz(topic_id, kind, title, data, options?)` | Validate spec, assign `viz_id`, broadcast `viz.created` |
 | `update_viz(viz_id, patch)` | Partial update (data/title/options) — same id |

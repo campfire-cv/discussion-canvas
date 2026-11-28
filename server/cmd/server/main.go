@@ -120,8 +120,11 @@ func newLive(ctx context.Context, cfg config.Config, st store.Store, blobs blob.
 			generator = agent.NewSVGComposer(planner, rawGenerator)
 		}
 	}
+	searcher := research.New(cfg) // Tavily, or the mock without TAVILY_API_KEY
+	extractor, _ := searcher.(research.Extractor)
 	tools := mcp.NewRegistry()
 	mcp.RegisterCanvasTools(tools, mcp.Deps{
+<<<<<<< Updated upstream
 		Engines:        engines,
 		Searcher:       research.New(cfg),
 		SVGGenerator:   generator,
@@ -131,6 +134,16 @@ func newLive(ctx context.Context, cfg config.Config, st store.Store, blobs blob.
 		Assets:         st,
 		MaxAssetBytes:  cfg.AssetMaxBytes,
 		// generate_svg and generate_html draw in the background so agent turns stay short.
+=======
+		Engines:       engines,
+		Searcher:      searcher,
+		Extractor:     extractor,
+		SVGGenerator:  generator,
+		Blobs:         blobs,
+		Assets:        st,
+		MaxAssetBytes: cfg.AssetMaxBytes,
+		// generate_svg draws in the background so agent turns stay short.
+>>>>>>> Stashed changes
 		BackgroundContext: ctx,
 	})
 

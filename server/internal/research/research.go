@@ -1,6 +1,8 @@
-// Package research wraps web research for the agent's `research` MCP tool.
+// Package research wraps web research for the agent's `research` and
+// `read_url` MCP tools.
 //
-// The agent depends on the Searcher interface only. Implementations:
+// The agent depends on the Searcher and Extractor interfaces only. Implementations:
+//   - Tavily (tavily.go): the real client (POST /search, POST /extract).
 //   - Mock (mock.go): canned, deterministic findings for tests and offline dev.
 //   - FakeTavilyServer (fake_server.go): an httptest server speaking Tavily's
 //     REST shape, for testing the real HTTP client once it exists.
@@ -25,6 +27,7 @@ type SearchRequest struct {
 	MaxResults     int    // 0 means DefaultMaxResults; Tavily allows 0..20
 	SearchDepth    string // "basic" | "advanced"; empty means "basic"
 	Topic          string // "general" | "news"; empty means "general"
+	TimeRange      string // "" | "day" | "week" | "month" | "year": only results from that period
 	IncludeAnswer  bool
 	IncludeDomains []string
 	ExcludeDomains []string
@@ -59,6 +62,7 @@ var (
 	ErrInvalidLimit   = errors.New("research: max_results must be between 0 and 20")
 	ErrInvalidDepth   = errors.New("research: search_depth must be basic or advanced")
 	ErrInvalidTopic   = errors.New("research: topic must be general or news")
+	ErrInvalidRange   = errors.New("research: time_range must be day, week, month or year")
 	ErrTooManyDomains = errors.New("research: too many domain filters")
 	ErrUnauthorized   = errors.New("research: unauthorized (check TAVILY_API_KEY)")
 	ErrRateLimited    = errors.New("research: rate limited")
@@ -81,6 +85,11 @@ func (r SearchRequest) Validate() error {
 	case "", "general", "news":
 	default:
 		return fmt.Errorf("%w: %q", ErrInvalidTopic, r.Topic)
+	}
+	switch r.TimeRange {
+	case "", "day", "week", "month", "year":
+	default:
+		return fmt.Errorf("%w: %q", ErrInvalidRange, r.TimeRange)
 	}
 	if len(r.IncludeDomains) > MaxIncludeDomains {
 		return fmt.Errorf("%w: include_domains has %d (max %d)", ErrTooManyDomains, len(r.IncludeDomains), MaxIncludeDomains)
@@ -129,6 +138,7 @@ type TavilyRequest struct {
 	SearchDepth    string   `json:"search_depth,omitempty"`
 	Topic          string   `json:"topic,omitempty"`
 	MaxResults     int      `json:"max_results,omitempty"`
+	TimeRange      string   `json:"time_range,omitempty"`
 	IncludeAnswer  bool     `json:"include_answer,omitempty"`
 	IncludeDomains []string `json:"include_domains,omitempty"`
 	ExcludeDomains []string `json:"exclude_domains,omitempty"`
@@ -160,6 +170,7 @@ func (r SearchRequest) ToTavily() TavilyRequest {
 		SearchDepth:    r.searchDepth(),
 		Topic:          r.topic(),
 		MaxResults:     r.limit(),
+		TimeRange:      r.TimeRange,
 		IncludeAnswer:  r.IncludeAnswer,
 		IncludeDomains: r.IncludeDomains,
 		ExcludeDomains: r.ExcludeDomains,

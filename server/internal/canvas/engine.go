@@ -433,6 +433,14 @@ func (e *Engine) SetTopic(ctx context.Context, title, summary, parentID string) 
 
 // TopicContext renders the research context file for one topic of this session
 // (see Topic.ContextFile).
+// HasTopic reports whether topicID exists in this session.
+func (e *Engine) HasTopic(topicID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	_, ok := e.topicIdx[topicID]
+	return ok
+}
+
 func (e *Engine) TopicContext(topicID string, maxBytes int) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()

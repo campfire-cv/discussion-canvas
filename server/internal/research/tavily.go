@@ -50,7 +50,10 @@ type Tavily struct {
 	Logger      *slog.Logger
 }
 
-var _ Searcher = (*Tavily)(nil)
+var (
+	_ Searcher  = (*Tavily)(nil)
+	_ Extractor = (*Tavily)(nil)
+)
 
 // New selects Tavily when TAVILY_API_KEY is configured, or Mock otherwise.
 func New(cfg config.Config) Searcher {
@@ -70,14 +73,57 @@ func (t *Tavily) Search(ctx context.Context, req SearchRequest) (SearchResult, e
 	if err := req.Validate(); err != nil {
 		return SearchResult{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		return SearchResult{}, fmt.Errorf("research: %w", err)
-	}
-
-	wireReq := req.ToTavily()
-	bodyBytes, err := json.Marshal(wireReq)
+	raw, err := t.post(ctx, "/search", req.ToTavily())
 	if err != nil {
-		return SearchResult{}, fmt.Errorf("research: encode request: %w", err)
+		return SearchResult{}, err
+	}
+	var wire tavilyWireResponse
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.logger().Warn("tavily invalid response body", "endpoint", "/search")
+		return SearchResult{}, fmt.Errorf("research: decode response: %w", err)
+	}
+	tr := TavilyResponse{Query: wire.Query, Results: wire.Results, RequestID: wire.RequestID}
+	if req.IncludeAnswer && wire.Answer != nil {
+		tr.Answer = *wire.Answer
+	}
+	return FromTavily(tr, t.now().UTC()), nil
+}
+
+// Extract executes POST {BaseURL}/extract: the readable text of each URL, or
+// with a Query only the passages most relevant to it.
+func (t *Tavily) Extract(ctx context.Context, req ExtractRequest) (ExtractResult, error) {
+	if err := req.Validate(); err != nil {
+		return ExtractResult{}, err
+	}
+	raw, err := t.post(ctx, "/extract", req.toTavily())
+	if err != nil {
+		return ExtractResult{}, err
+	}
+	var wire tavilyExtractResponse
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.logger().Warn("tavily invalid response body", "endpoint", "/extract")
+		return ExtractResult{}, fmt.Errorf("research: decode extract response: %w", err)
+	}
+	at := t.now().UTC()
+	out := ExtractResult{Query: req.Query}
+	for _, r := range wire.Results {
+		out.Pages = append(out.Pages, Page{URL: r.URL, Title: r.Title, Content: strings.TrimSpace(r.RawContent), RetrievedAt: at})
+	}
+	for _, f := range wire.FailedResults {
+		out.Failed = append(out.Failed, FailedURL{URL: f.URL, Error: f.Error})
+	}
+	return out, nil
+}
+
+// post sends body as JSON to {BaseURL}{path} and returns the 200 response
+// body. It retries 429/5xx (honouring Retry-After) within t.Timeout.
+func (t *Tavily) post(ctx context.Context, path string, body any) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("research: %w", err)
+	}
+	bodyBytes, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("research: encode request: %w", err)
 	}
 
 	budget := t.Timeout
@@ -87,19 +133,19 @@ func (t *Tavily) Search(ctx context.Context, req SearchRequest) (SearchResult, e
 	budgetCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 
-	endpoint := strings.TrimRight(t.baseURL(), "/") + "/search"
+	endpoint := strings.TrimRight(t.baseURL(), "/") + path
 	client := t.httpClient()
 	logger := t.logger()
 
 	var lastErr error
 	for attempt := 0; attempt <= tavilyMaxRetries; attempt++ {
 		if err := ctx.Err(); err != nil {
-			return SearchResult{}, fmt.Errorf("research: %w", err)
+			return nil, fmt.Errorf("research: %w", err)
 		}
 
 		httpReq, err := http.NewRequestWithContext(budgetCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
 		if err != nil {
-			return SearchResult{}, fmt.Errorf("research: build request: %w", err)
+			return nil, fmt.Errorf("research: build request: %w", err)
 		}
 		httpReq.Header.Set("Content-Type", "application/json")
 		httpReq.Header.Set("Authorization", "Bearer "+t.APIKey)
@@ -107,8 +153,9 @@ func (t *Tavily) Search(ctx context.Context, req SearchRequest) (SearchResult, e
 		resp, err := client.Do(httpReq)
 		if err != nil {
 			if ctx.Err() != nil {
-				return SearchResult{}, fmt.Errorf("research: %w", ctx.Err())
+				return nil, fmt.Errorf("research: %w", ctx.Err())
 			}
+<<<<<<< Updated upstream
 			lastErr = fmt.Errorf("research: transport error: %w", err)
 			if budgetCtx.Err() != nil || attempt == tavilyMaxRetries {
 				return SearchResult{}, lastErr
@@ -126,16 +173,19 @@ func (t *Tavily) Search(ctx context.Context, req SearchRequest) (SearchResult, e
 				return SearchResult{}, lastErr
 			}
 			continue
+=======
+			return nil, fmt.Errorf("research: transport error: %w", err)
+>>>>>>> Stashed changes
 		}
 
-		res, retryable, retryAfter, statusErr := t.handleResponse(resp, req.IncludeAnswer, logger, attempt)
+		raw, retryable, retryAfter, statusErr := t.handleResponse(resp, path, logger, attempt)
 		if statusErr == nil {
-			return res, nil
+			return raw, nil
 		}
 		lastErr = statusErr
 
 		if !retryable || attempt == tavilyMaxRetries {
-			return SearchResult{}, lastErr
+			return nil, lastErr
 		}
 
 		wait := retryAfter
@@ -143,15 +193,33 @@ func (t *Tavily) Search(ctx context.Context, req SearchRequest) (SearchResult, e
 			wait = retry.Backoff(attempt, t.baseBackoff(), 0)
 		}
 
+<<<<<<< Updated upstream
 		if !retry.Sleep(budgetCtx, wait) {
 			if ctx.Err() != nil {
 				return SearchResult{}, fmt.Errorf("research: %w", ctx.Err())
 			}
 			return SearchResult{}, lastErr
+=======
+		if deadline, ok := budgetCtx.Deadline(); ok {
+			if remaining := time.Until(deadline); remaining <= wait {
+				return nil, lastErr
+			}
+		}
+
+		timer := time.NewTimer(wait)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, fmt.Errorf("research: %w", ctx.Err())
+		case <-budgetCtx.Done():
+			timer.Stop()
+			return nil, lastErr
+>>>>>>> Stashed changes
 		}
 	}
 
-	return SearchResult{}, lastErr
+	return nil, lastErr
 }
 
 // tavilyWireResponse tolerates absent/null answer, numeric or string
@@ -165,44 +233,46 @@ type tavilyWireResponse struct {
 	RequestID    string          `json:"request_id"`
 }
 
-func (t *Tavily) handleResponse(resp *http.Response, includeAnswer bool, logger *slog.Logger, attempt int) (SearchResult, bool, time.Duration, error) {
+type tavilyExtractResponse struct {
+	Results []struct {
+		URL        string `json:"url"`
+		Title      string `json:"title"`
+		RawContent string `json:"raw_content"`
+	} `json:"results"`
+	FailedResults []struct {
+		URL   string `json:"url"`
+		Error string `json:"error"`
+	} `json:"failed_results"`
+}
+
+// handleResponse returns the body of a 200, or the error for any other status
+// and whether it is worth retrying.
+func (t *Tavily) handleResponse(resp *http.Response, path string, logger *slog.Logger, attempt int) ([]byte, bool, time.Duration, error) {
 	defer resp.Body.Close()
 
 	limited := io.LimitReader(resp.Body, tavilyMaxRespBytes+1)
 	raw, err := io.ReadAll(limited)
 	if err != nil {
+<<<<<<< Updated upstream
 		return SearchResult{}, true, 0, fmt.Errorf("research: read response: %w", err)
+=======
+		return nil, false, 0, fmt.Errorf("research: read response: %w", err)
+>>>>>>> Stashed changes
 	}
 	if int64(len(raw)) > tavilyMaxRespBytes {
-		return SearchResult{}, false, 0, fmt.Errorf("research: response exceeds %d bytes", tavilyMaxRespBytes)
+		return nil, false, 0, fmt.Errorf("research: response exceeds %d bytes", tavilyMaxRespBytes)
 	}
 
 	reqID := resp.Header.Get("X-Request-Id")
 
 	if resp.StatusCode == http.StatusOK {
-		var wire tavilyWireResponse
-		if err := json.Unmarshal(raw, &wire); err != nil {
-			logger.Warn("tavily invalid response body", "status", resp.StatusCode, "request_id", reqID)
-			return SearchResult{}, false, 0, fmt.Errorf("research: decode response: %w", err)
-		}
-		tr := TavilyResponse{
-			Query:     wire.Query,
-			Results:   wire.Results,
-			RequestID: wire.RequestID,
-		}
-		if includeAnswer && wire.Answer != nil {
-			tr.Answer = *wire.Answer
-		}
-		res := FromTavily(tr, t.now().UTC())
-		if !includeAnswer {
-			res.Answer = ""
-		}
-		return res, false, 0, nil
+		return raw, false, 0, nil
 	}
 
 	retryAfter := retry.ParseRetryAfter(resp.Header.Get("Retry-After"), t.now())
 
 	logger.Warn("tavily non-200 response",
+		"endpoint", path,
 		"status", resp.StatusCode,
 		"request_id", reqID,
 		"attempt", attempt+1,
@@ -210,13 +280,19 @@ func (t *Tavily) handleResponse(resp *http.Response, includeAnswer bool, logger 
 
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:
-		return SearchResult{}, false, 0, ErrUnauthorized
+		return nil, false, 0, ErrUnauthorized
 	case resp.StatusCode == http.StatusTooManyRequests:
+<<<<<<< Updated upstream
 		return SearchResult{}, true, retryAfter, ErrRateLimited
 	case retry.IsRetryableStatus(resp.StatusCode):
 		return SearchResult{}, true, retryAfter, &UpstreamError{StatusCode: resp.StatusCode, RequestID: reqID}
+=======
+		return nil, true, retryAfter, ErrRateLimited
+	case resp.StatusCode >= 500 && resp.StatusCode <= 599:
+		return nil, true, retryAfter, &UpstreamError{StatusCode: resp.StatusCode, RequestID: reqID}
+>>>>>>> Stashed changes
 	default:
-		return SearchResult{}, false, 0, &UpstreamError{StatusCode: resp.StatusCode, RequestID: reqID}
+		return nil, false, 0, &UpstreamError{StatusCode: resp.StatusCode, RequestID: reqID}
 	}
 }
 
