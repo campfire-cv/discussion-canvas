@@ -81,8 +81,15 @@ cp .env.example .env   # fill in GEMINI_API_KEY, TAVILY_API_KEY, GRADIUM_API_KEY
 ### Run with Docker Compose
 
 ```bash
-docker compose up --build
+./run-local.sh        # starts Docker/colima if needed, builds, waits for /api/health
+./run-local.sh -s     # server + mongo only
+./run-local.sh -l     # start, then follow logs
+./run-local.sh -d     # stop (-w also wipes the mongo + assets volumes)
 ```
+
+It creates `.env` from `.env.example` on first run, skips `web` until `web/package.json` exists,
+and moves to the next free host port if one is busy (e.g. 8080 → 8081). Plain
+`docker compose up --build` works too.
 
 - Server: http://localhost:8080 (`SERVER_PORT`) — gets all secrets from `.env`.
 - MongoDB: `mongodb://localhost:27017` (`MONGO_PORT`, bound to localhost); data in the `mongo-data` volume.
@@ -90,8 +97,7 @@ docker compose up --build
 - Web (Vite dev server, live reload from `./web`): http://localhost:5173 (`WEB_PORT`) — gets no secrets;
   proxies `/api` and `/ws` to the server via `VITE_PROXY_TARGET`.
 
-> The Dockerfiles expect the planned layout (`server/cmd/server`, `web/package.json` with a `dev` script),
-> so `up --build` will work once that code exists.
+> The web Dockerfile expects `web/package.json` with a `dev` script; until then only server + mongo run.
 
 ### Run without Docker
 

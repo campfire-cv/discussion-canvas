@@ -48,9 +48,10 @@ func TestRenderTurn(t *testing.T) {
 
 func TestRenderSVGGen(t *testing.T) {
 	tests := []struct {
-		name string
-		in   SVGGen
-		want []string
+		name      string
+		in        SVGGen
+		want      []string
+		wantExact string
 	}{
 		{
 			name: "chart with series and unit",
@@ -75,14 +76,23 @@ func TestRenderSVGGen(t *testing.T) {
 			want: []string{"flow diagram titled Adoption process", "1. Apply", "2. Home visit", "3. Adopt"},
 		},
 		{
-			name: "card with findings",
+			name: "short drawing prompt",
+			in: SVGGen{
+				Style:  "card",
+				Title:  "Red bicycle",
+				Prompt: "A red bicycle in side profile.",
+			},
+			wantExact: "A red bicycle in side profile.",
+		},
+		{
+			name: "drawing with findings",
 			in: SVGGen{
 				Style:    "card",
-				Title:    "Choosing a dog",
-				Prompt:   "family apartment dog",
-				Findings: []SVGGenFinding{{Title: "Poodle", Snippet: "Low shedding"}},
+				Title:    "Lighthouse",
+				Prompt:   "A lighthouse in side profile.",
+				Findings: []SVGGenFinding{{Title: "Signal lights", Snippet: "Maritime navigation"}},
 			},
-			want: []string{"compact illustration titled Choosing a dog", "family apartment dog", "Poodle: Low shedding"},
+			want: []string{"A lighthouse in side profile.", "Signal lights: Maritime navigation"},
 		},
 	}
 	for _, tt := range tests {
@@ -90,6 +100,9 @@ func TestRenderSVGGen(t *testing.T) {
 			got, err := RenderSVGGen(tt.in)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if tt.wantExact != "" && got != tt.wantExact {
+				t.Errorf("rendered prompt = %q, want %q", got, tt.wantExact)
 			}
 			for _, w := range tt.want {
 				if !strings.Contains(got, w) {

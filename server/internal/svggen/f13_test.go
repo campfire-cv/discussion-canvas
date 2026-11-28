@@ -1,0 +1,362 @@
+package svggen
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/yoavschneider/discussion-canvas/server/internal/config"
+	"github.com/yoavschneider/discussion-canvas/server/internal/research"
+)
+
+const sampleEspressoSVG = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect x="10" y="10" width="84" height="12"/><rect x="10" y="30" width="36" height="12"/></svg>`
+
+func TestNewSelectsMockOrF13(t *testing.T) {
+	if _, ok := New(config.Config{}).(*Mock); !ok {
+		t.Fatal("expected *Mock when F13_API_KEY is empty")
+	}
+	g := New(config.Config{
+		F13APIKey:     "esp-key",
+		F13BaseURL:    DefaultF13BaseURL,
+		AssetMaxBytes: 1024 * 1024,
+	})
+	f, ok := g.(*F13)
+	if !ok {
+		t.Fatalf("expected *F13, got %T", g)
+	}
+	if f.APIKey != "esp-key" || f.MaxAssetBytes != 1024*1024 {
+		t.Fatalf("unexpected F13 config: %+v", f)
+	}
+}
+
+func TestF13RequestEncodingAndRawOrFencedSVG(t *testing.T) {
+	tests := []struct {
+		name            string
+		req             Request
+		content         string
+		wantPromptParts []string
+		wantW, wantH    int
+	}{
+		{
+			name: "raw svg for chart keeps values and excludes ids",
+			req: Request{
+				SessionID: "s_secret_local",
+				TopicID:   "t_secret_local",
+				Title:     "Survey votes",
+				Prompt:    "show poll results",
+				Style:     StyleChart,
+				Unit:      "votes",
+				Series:    []Point{{Label: "Yes", Value: 42}, {Label: "No", Value: 18}},
+				Findings: []research.Finding{
+					{Title: "Poll", URL: "https://poll.example/1", Snippet: "Sample size 60."},
+				},
+			},
+			content:         sampleEspressoSVG,
+			wantPromptParts: []string{"Survey votes", "Yes: 42 votes", "No: 18 votes", "Sample size 60."},
+			wantW:           120,
+			wantH:           80,
+		},
+		{
+			name: "fenced svg for diagram keeps ordered steps",
+			req: Request{
+				Title: "Adoption process",
+				Style: StyleDiagram,
+				Steps: []string{"Apply", "Home visit", "Adopt"},
+			},
+			content:         "```svg\n" + sampleEspressoSVG + "\n```",
+			wantPromptParts: []string{"Adoption process", "1. Apply", "2. Home visit", "3. Adopt"},
+			wantW:           120,
+			wantH:           80,
+		},
+		{
+			name: "unsafe svg gets sanitized before returning",
+			req: Request{
+				Title: "Unsafe reply",
+			},
+			content: `<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)" viewBox="0 0 200 100"><script>alert(2)</script><rect width="50" height="50"/></svg>`,
+			wantW:   200,
+			wantH:   100,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" {
+					t.Errorf("unexpected endpoint: %s %s", r.Method, r.URL.Path)
+				}
+				if r.Header.Get("Authorization") != "Bearer esp-test" {
+					t.Errorf("unexpected auth header: %q", r.Header.Get("Authorization"))
+				}
+				if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+					t.Errorf("unexpected content-type: %q", r.Header.Get("Content-Type"))
+				}
+
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Fatalf("decode body: %v", err)
+				}
+				if body["model"] != "espresso" {
+					t.Errorf("model = %v, want espresso", body["model"])
+				}
+				for _, omitted := range []string{"labels", "language", "photo", "temperature", "max_tokens", "stream"} {
+					if _, exists := body[omitted]; exists {
+						t.Errorf("unexpected field %q in request", omitted)
+					}
+				}
+				msgs := body["messages"].([]any)
+				if len(msgs) != 1 {
+					t.Fatalf("messages len = %d, want 1", len(msgs))
+				}
+				msg := msgs[0].(map[string]any)
+				if msg["role"] != "user" {
+					t.Errorf("role = %v, want user", msg["role"])
+				}
+				prompt := msg["content"].(string)
+				if utf8.RuneCountInString(prompt) > MaxF13PromptChars {
+					t.Errorf("prompt exceeds limit: %d chars", utf8.RuneCountInString(prompt))
+				}
+				if strings.Contains(prompt, "s_secret_local") || strings.Contains(prompt, "t_secret_local") {
+					t.Errorf("prompt leaked local session/topic IDs: %s", prompt)
+				}
+				for _, part := range tt.wantPromptParts {
+					if !strings.Contains(prompt, part) {
+						t.Errorf("prompt missing %q:\n%s", part, prompt)
+					}
+				}
+
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"object": "chat.completion",
+					"model":  "espresso",
+					"choices": []map[string]any{
+						{
+							"index": 0,
+							"message": map[string]any{
+								"role":            "assistant",
+								"content":         tt.content,
+								"refusal":         nil,
+								"generated_image": "ignored-field",
+							},
+							"finish_reason": "stop",
+						},
+					},
+				})
+			}))
+			defer srv.Close()
+
+			gen := &F13{APIKey: "esp-test", BaseURL: srv.URL + "/v1", HTTP: srv.Client()}
+			res, err := gen.Generate(context.Background(), tt.req)
+			if err != nil {
+				t.Fatalf("Generate error = %v", err)
+			}
+			if calls.Load() != 1 {
+				t.Fatalf("calls = %d, want 1", calls.Load())
+			}
+			if err := CheckSafe(res.SVG); err != nil {
+				t.Fatalf("returned SVG failed CheckSafe: %v", err)
+			}
+			if res.Width != tt.wantW || res.Height != tt.wantH {
+				t.Errorf("dims = %dx%d, want %dx%d", res.Width, res.Height, tt.wantW, tt.wantH)
+			}
+			if !strings.HasSuffix(res.Name, ".svg") || res.Alt == "" {
+				t.Errorf("bad metadata: name=%q alt=%q", res.Name, res.Alt)
+			}
+			if len(res.Sources) != len(tt.req.Findings) {
+				t.Errorf("sources = %v, want %d", res.Sources, len(tt.req.Findings))
+			}
+		})
+	}
+}
+
+func TestF13PromptCondensationAndLimit(t *testing.T) {
+	// Long optional findings are condensed to stay <= 8000 chars while keeping chart data intact.
+	req := Request{
+		Title:  "Big context chart",
+		Style:  StyleChart,
+		Series: []Point{{Label: "Alpha", Value: 99}},
+		Findings: []research.Finding{
+			{Title: "Huge finding", URL: "https://example.org/huge", Snippet: strings.Repeat("word ", 3000)},
+		},
+	}
+	prompt, err := buildF13Prompt(req)
+	if err != nil {
+		t.Fatalf("buildF13Prompt error = %v", err)
+	}
+	if utf8.RuneCountInString(prompt) > MaxF13PromptChars {
+		t.Fatalf("prompt length = %d, want <= %d", utf8.RuneCountInString(prompt), MaxF13PromptChars)
+	}
+	if !strings.Contains(prompt, "Alpha: 99") {
+		t.Fatalf("required chart point lost during condensation")
+	}
+
+	// Required text alone exceeding 8000 chars returns ErrPromptTooLong.
+	tooLong := Request{
+		Title:  "Oversized prompt",
+		Prompt: strings.Repeat("x", MaxF13PromptChars+100),
+	}
+	if _, err := buildF13Prompt(tooLong); !errors.Is(err, ErrPromptTooLong) {
+		t.Fatalf("err = %v, want ErrPromptTooLong", err)
+	}
+}
+
+func TestF13FallbackOnUnusable200Completion(t *testing.T) {
+	tests := []struct {
+		name    string
+		body    string
+		maxSize int64
+	}{
+		{
+			name: "extra prose around svg",
+			body: `{"choices":[{"message":{"content":"Here is your chart:\n<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"}}]}`,
+		},
+		{
+			name: "multiple svg documents",
+			body: `{"choices":[{"message":{"content":"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg><svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"}}]}`,
+		},
+		{
+			name: "refusal",
+			body: `{"choices":[{"message":{"content":"","refusal":"cannot draw"}}]}`,
+		},
+		{
+			name: "malformed xml",
+			body: `{"choices":[{"message":{"content":"<svg><rect></svg>"}}]}`,
+		},
+		{
+			name:    "oversized svg",
+			body:    `{"choices":[{"message":{"content":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><text>` + strings.Repeat("a", 2000) + `</text></svg>"}}]}`,
+			maxSize: 1500,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer srv.Close()
+
+			fb := NewMock()
+			gen := &F13{
+				APIKey:        "esp-test",
+				BaseURL:       srv.URL,
+				HTTP:          srv.Client(),
+				MaxAssetBytes: tt.maxSize,
+				Fallback:      fb,
+			}
+			res, err := gen.Generate(context.Background(), Request{Title: "Fallback test"})
+			if err != nil {
+				t.Fatalf("expected fallback to succeed, got err = %v", err)
+			}
+			if calls.Load() != 1 {
+				t.Fatalf("provider calls = %d, want 1", calls.Load())
+			}
+			if len(fb.Calls()) != 1 {
+				t.Fatalf("fallback calls = %d, want 1", len(fb.Calls()))
+			}
+			if err := CheckSafe(res.SVG); err != nil {
+				t.Fatalf("fallback SVG failed CheckSafe: %v", err)
+			}
+		})
+	}
+}
+
+func TestF13ProviderErrorsAndNoRetry(t *testing.T) {
+	tests := []struct {
+		name           string
+		status         int
+		code           string
+		retryAfter     string
+		wantRetryAfter time.Duration
+	}{
+		{"401 invalid key", http.StatusUnauthorized, "invalid_api_key", "", 0},
+		{"422 unsupported", http.StatusUnprocessableEntity, "unsupported_request", "", 0},
+		{"429 rate limit", http.StatusTooManyRequests, "rate_limit_exceeded", "12", 12 * time.Second},
+		{"502 generation failed", http.StatusBadGateway, "generation_failed", "", 0},
+		{"504 timeout", http.StatusGatewayTimeout, "timeout", "", 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if tt.retryAfter != "" {
+					w.Header().Set("Retry-After", tt.retryAfter)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tt.status)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"error": map[string]any{
+						"message": "provider detail",
+						"type":    "api_error",
+						"code":    tt.code,
+					},
+				})
+			}))
+			defer srv.Close()
+
+			fb := NewMock()
+			gen := &F13{APIKey: "esp-test", BaseURL: srv.URL, HTTP: srv.Client(), Fallback: fb}
+			_, err := gen.Generate(context.Background(), Request{Title: "Error case"})
+			if err == nil {
+				t.Fatal("expected error, got nil")
+			}
+			var pe *ProviderError
+			if !errors.As(err, &pe) {
+				t.Fatalf("err = %T (%v), want *ProviderError", err, err)
+			}
+			if pe.StatusCode != tt.status || pe.Code != tt.code || pe.RetryAfter != tt.wantRetryAfter {
+				t.Errorf("ProviderError = %+v, want status=%d code=%q retryAfter=%v", pe, tt.status, tt.code, tt.wantRetryAfter)
+			}
+			if calls.Load() != 1 {
+				t.Errorf("calls = %d, want 1 (zero automatic retries)", calls.Load())
+			}
+			if len(fb.Calls()) != 0 {
+				t.Errorf("fallback should not run on provider HTTP errors, got %d calls", len(fb.Calls()))
+			}
+		})
+	}
+}
+
+func TestF13CallerCancellation(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-started
+		cancel()
+	}()
+
+	fb := NewMock()
+	gen := &F13{APIKey: "esp-test", BaseURL: srv.URL, HTTP: srv.Client(), Fallback: fb}
+	_, err := gen.Generate(ctx, Request{Title: "Cancelled"})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if len(fb.Calls()) != 0 {
+		t.Fatalf("fallback should not run after cancellation")
+	}
+}

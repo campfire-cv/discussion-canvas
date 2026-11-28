@@ -1,0 +1,83 @@
+#!/bin/bash
+# Everything, locally, via docker compose: server + mongo + web.
+#
+#   ./run-local.sh        # build and start the whole stack, then wait for the server
+#   ./run-local.sh -s     # server + mongo only (no web)
+#   ./run-local.sh -l     # start, then follow the logs
+#   ./run-local.sh -d     # stop the stack (data volumes are kept)
+#   ./run-local.sh -w     # stop the stack and wipe mongo + asset volumes
+#
+# Secrets come from .env (copied from .env.example on first run).
+set -e
+cd "$(dirname "$0")"
+
+if ! docker info >/dev/null 2>&1; then
+  if command -v colima >/dev/null; then
+    echo "→ starting colima"
+    colima start
+    docker context use colima >/dev/null 2>&1 || true
+  else
+    printf "→ starting Docker Desktop "
+    open -a Docker 2>/dev/null || { echo "— start your Docker daemon and re-run"; exit 1; }
+    for _ in $(seq 1 90); do docker info >/dev/null 2>&1 && break; printf "."; sleep 2; done
+    echo
+  fi
+  docker info >/dev/null 2>&1 || { echo "Docker daemon is not reachable"; exit 1; }
+fi
+
+ARG="${1:-}"
+case "$ARG" in
+  -d) docker compose down; exit 0 ;;
+  -w) docker compose down -v; exit 0 ;;
+esac
+SERVER_ONLY=; [[ $ARG == -*s* ]] && SERVER_ONLY=1
+LOGS=;        [[ $ARG == -*l* ]] && LOGS=1
+
+if [ ! -f .env ]; then
+  cp .env.example .env
+  echo "→ created .env from .env.example; fill in API keys, then re-run"
+fi
+set -a; . ./.env; set +a
+
+# If a host port is taken (another project's stack), use the next free one.
+free_port() {
+  local p=$1
+  while lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1; do p=$((p + 1)); done
+  echo "$p"
+}
+for var in SERVER_PORT:8080 WEB_PORT:5173 MONGO_PORT:27017; do
+  name=${var%%:*}; want=${!name:-${var#*:}}; got=$(free_port "$want")
+  [ "$got" != "$want" ] && echo "→ port $want busy; $name=$got"
+  export "$name=$got"
+done
+
+SERVICES=(server mongo)
+if [ -z "$SERVER_ONLY" ]; then
+  if [ -f web/package.json ]; then
+    SERVICES+=(web)
+  else
+    echo "→ web/package.json not found yet; starting server + mongo only"
+  fi
+fi
+
+echo "→ docker compose up: ${SERVICES[*]}"
+docker compose up -d --build "${SERVICES[@]}"
+
+SERVER_URL="http://localhost:${SERVER_PORT:-8080}"
+printf "→ waiting for %s/api/health " "$SERVER_URL"
+for _ in $(seq 1 60); do
+  if curl -fsS "$SERVER_URL/api/health" >/dev/null 2>&1; then
+    echo "ok"; break
+  fi
+  printf "."; sleep 1
+done
+curl -fsS "$SERVER_URL/api/health" >/dev/null 2>&1 || {
+  echo " server did not come up; last logs:"; docker compose logs --tail 50 server; exit 1; }
+
+echo "  server  $SERVER_URL"
+echo "  mongo   mongodb://127.0.0.1:${MONGO_PORT:-27017}"
+[[ " ${SERVICES[*]} " == *" web "* ]] && echo "  web     http://localhost:${WEB_PORT:-5173}"
+echo "  stop:   ./run-local.sh -d"
+
+[ -n "$LOGS" ] && docker compose logs -f "${SERVICES[@]}"
+exit 0

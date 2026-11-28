@@ -19,11 +19,14 @@ import (
 	"time"
 
 	"github.com/yoavschneider/discussion-canvas/server/internal/agent"
+	"github.com/yoavschneider/discussion-canvas/server/internal/blob"
 	"github.com/yoavschneider/discussion-canvas/server/internal/canvas"
+	"github.com/yoavschneider/discussion-canvas/server/internal/config"
 	"github.com/yoavschneider/discussion-canvas/server/internal/ids"
 	"github.com/yoavschneider/discussion-canvas/server/internal/mcp"
 	"github.com/yoavschneider/discussion-canvas/server/internal/research"
 	"github.com/yoavschneider/discussion-canvas/server/internal/store"
+	"github.com/yoavschneider/discussion-canvas/server/internal/svggen"
 )
 
 func main() {
@@ -111,9 +114,21 @@ func run(ctx context.Context, scriptPath string, fast bool, out io.Writer, logge
 	mgr.Register(eng)
 
 	reg := mcp.NewRegistry()
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	blobs, err := blob.New(cfg)
+	if err != nil {
+		return err
+	}
 	mcp.RegisterCanvasTools(reg, mcp.Deps{
-		Engines:  mgr,
-		Searcher: searcher,
+		Engines:       mgr,
+		Searcher:      searcher,
+		SVGGenerator:  svggen.New(cfg),
+		Blobs:         blobs,
+		Assets:        st,
+		MaxAssetBytes: cfg.AssetMaxBytes,
 	})
 
 	evCh, unsub, err := eng.Subscribe(ctx, 0)

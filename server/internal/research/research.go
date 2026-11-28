@@ -9,6 +9,8 @@ package research
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 )
 
@@ -48,22 +50,43 @@ type Finding struct {
 const (
 	DefaultMaxResults = 5
 	MaxMaxResults     = 20
+	MaxIncludeDomains = 300
+	MaxExcludeDomains = 150
 )
 
 var (
-	ErrEmptyQuery   = errors.New("research: empty query")
-	ErrInvalidLimit = errors.New("research: max_results must be between 0 and 20")
-	ErrUnauthorized = errors.New("research: unauthorized (check TAVILY_API_KEY)")
-	ErrRateLimited  = errors.New("research: rate limited")
+	ErrEmptyQuery     = errors.New("research: empty query")
+	ErrInvalidLimit   = errors.New("research: max_results must be between 0 and 20")
+	ErrInvalidDepth   = errors.New("research: search_depth must be basic or advanced")
+	ErrInvalidTopic   = errors.New("research: topic must be general or news")
+	ErrTooManyDomains = errors.New("research: too many domain filters")
+	ErrUnauthorized   = errors.New("research: unauthorized (check TAVILY_API_KEY)")
+	ErrRateLimited    = errors.New("research: rate limited")
 )
 
 // Validate applies Tavily's constraints so mocks reject what the real API would.
 func (r SearchRequest) Validate() error {
-	if r.Query == "" {
+	if strings.TrimSpace(r.Query) == "" {
 		return ErrEmptyQuery
 	}
 	if r.MaxResults < 0 || r.MaxResults > MaxMaxResults {
 		return ErrInvalidLimit
+	}
+	switch r.SearchDepth {
+	case "", "basic", "advanced":
+	default:
+		return fmt.Errorf("%w: %q", ErrInvalidDepth, r.SearchDepth)
+	}
+	switch r.Topic {
+	case "", "general", "news":
+	default:
+		return fmt.Errorf("%w: %q", ErrInvalidTopic, r.Topic)
+	}
+	if len(r.IncludeDomains) > MaxIncludeDomains {
+		return fmt.Errorf("%w: include_domains has %d (max %d)", ErrTooManyDomains, len(r.IncludeDomains), MaxIncludeDomains)
+	}
+	if len(r.ExcludeDomains) > MaxExcludeDomains {
+		return fmt.Errorf("%w: exclude_domains has %d (max %d)", ErrTooManyDomains, len(r.ExcludeDomains), MaxExcludeDomains)
 	}
 	return nil
 }
@@ -73,6 +96,20 @@ func (r SearchRequest) limit() int {
 		return DefaultMaxResults
 	}
 	return r.MaxResults
+}
+
+func (r SearchRequest) searchDepth() string {
+	if r.SearchDepth == "" {
+		return "basic"
+	}
+	return r.SearchDepth
+}
+
+func (r SearchRequest) topic() string {
+	if r.Topic == "" {
+		return "general"
+	}
+	return r.Topic
 }
 
 // Sources returns the finding URLs in order, for Viz.Sources.
@@ -115,13 +152,14 @@ type TavilyResult struct {
 	Score   float64 `json:"score"`
 }
 
-// ToTavily converts a SearchRequest to the wire body.
+// ToTavily converts a SearchRequest to the wire body with defaults resolved
+// explicitly (max_results=5, search_depth="basic", topic="general").
 func (r SearchRequest) ToTavily() TavilyRequest {
 	return TavilyRequest{
-		Query:          r.Query,
-		SearchDepth:    r.SearchDepth,
-		Topic:          r.Topic,
-		MaxResults:     r.MaxResults,
+		Query:          strings.TrimSpace(r.Query),
+		SearchDepth:    r.searchDepth(),
+		Topic:          r.topic(),
+		MaxResults:     r.limit(),
 		IncludeAnswer:  r.IncludeAnswer,
 		IncludeDomains: r.IncludeDomains,
 		ExcludeDomains: r.ExcludeDomains,

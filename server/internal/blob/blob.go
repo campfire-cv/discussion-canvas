@@ -1,5 +1,5 @@
 // Package blob stores SVG asset bytes. Callers use BlobStore only; drivers
-// are `local` (disk, not yet written), `r2` (later) and MemStore (tests).
+// are `local` (disk) and MemStore (tests).
 package blob
 
 import (

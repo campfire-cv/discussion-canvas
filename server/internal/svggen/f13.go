@@ -1,0 +1,572 @@
+package svggen
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/yoavschneider/discussion-canvas/server/internal/config"
+	"github.com/yoavschneider/discussion-canvas/server/internal/svgsafe"
+	"github.com/yoavschneider/discussion-canvas/server/prompts"
+)
+
+const (
+	DefaultF13BaseURL = "https://ls-espresso-openai-yezmxbhcwq-ew.a.run.app/v1"
+	DefaultF13Model   = "espresso"
+	DefaultF13Timeout = 300 * time.Second
+	MaxF13PromptChars = 8000
+)
+
+var (
+	// ErrPromptTooLong is returned when the required prompt text exceeds Espresso's 8,000-character limit.
+	ErrPromptTooLong = errors.New("svggen: prompt exceeds 8000 character limit")
+)
+
+// ProviderError represents a classified HTTP error returned by the F13 Espresso endpoint.
+type ProviderError struct {
+	StatusCode int
+	Code       string
+	RetryAfter time.Duration
+	Action     string
+}
+
+func (e *ProviderError) Error() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "svggen: f13 status %d", e.StatusCode)
+	if e.Code != "" {
+		fmt.Fprintf(&b, " (%s)", e.Code)
+	}
+	if e.RetryAfter > 0 {
+		fmt.Fprintf(&b, " [retry_after=%s]", e.RetryAfter)
+	}
+	if e.Action != "" {
+		fmt.Fprintf(&b, ": %s", e.Action)
+	}
+	return b.String()
+}
+
+// F13 implements Generator against the F13 Espresso OpenAI-compatible chat
+// completions endpoint (POST {BaseURL}/chat/completions).
+type F13 struct {
+	APIKey        string
+	BaseURL       string
+	HTTP          *http.Client
+	Timeout       time.Duration // ceiling; defaults to DefaultF13Timeout (300s)
+	MaxAssetBytes int64         // defaults to svgsafe.DefaultMaxBytes
+	Fallback      Generator     // defaults to NewMock()
+	Logger        *slog.Logger
+}
+
+var _ Generator = (*F13)(nil)
+
+// New selects F13 when F13_API_KEY is configured, or Mock otherwise.
+func New(cfg config.Config) Generator {
+	if strings.TrimSpace(cfg.F13APIKey) == "" {
+		slog.Warn("F13_API_KEY is unset; svggen will use mock generator")
+		return NewMock()
+	}
+	return &F13{
+		APIKey:        cfg.F13APIKey,
+		BaseURL:       cfg.F13BaseURL,
+		MaxAssetBytes: cfg.AssetMaxBytes,
+	}
+}
+
+type f13Request struct {
+	Model    string       `json:"model"`
+	Messages []f13Message `json:"messages"`
+}
+
+type f13Message struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type f13Response struct {
+	Choices []f13Choice `json:"choices"`
+}
+
+type f13Choice struct {
+	Message f13AssistantMessage `json:"message"`
+}
+
+type f13AssistantMessage struct {
+	Content string  `json:"content"`
+	Refusal *string `json:"refusal"`
+}
+
+type f13ErrorEnvelope struct {
+	Error struct {
+		Message string `json:"message"`
+		Type    string `json:"type"`
+		Param   string `json:"param"`
+		Code    string `json:"code"`
+	} `json:"error"`
+}
+
+// Generate sends one non-streaming completion request to Espresso, validates
+// and sanitizes the returned SVG, and falls back once to the local mock
+// generator only if an HTTP 200 completion produces unusable SVG.
+func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
+	if err := req.Validate(); err != nil {
+		return Result{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, fmt.Errorf("svggen: %w", err)
+	}
+
+	userPrompt, err := buildF13Prompt(req)
+	if err != nil {
+		return Result{}, err
+	}
+
+	bodyBytes, err := json.Marshal(f13Request{
+		Model: DefaultF13Model,
+		Messages: []f13Message{
+			{Role: "user", Content: userPrompt},
+		},
+	})
+	if err != nil {
+		return Result{}, fmt.Errorf("svggen: encode request: %w", err)
+	}
+
+	timeout := f.Timeout
+	if timeout <= 0 {
+		timeout = DefaultF13Timeout
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	endpoint := strings.TrimRight(f.baseURL(), "/") + "/chat/completions"
+	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return Result{}, fmt.Errorf("svggen: build request: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Authorization", "Bearer "+f.APIKey)
+
+	start := time.Now()
+	resp, err := f.httpClient().Do(httpReq)
+	elapsed := time.Since(start)
+	if err != nil {
+		f.logger().Warn("f13 transport error", "duration_ms", elapsed.Milliseconds())
+		if ctx.Err() != nil {
+			return Result{}, fmt.Errorf("svggen: %w", ctx.Err())
+		}
+		return Result{}, fmt.Errorf("svggen: f13 transport error: %w", err)
+	}
+	defer resp.Body.Close()
+
+	maxAsset := f.maxAssetBytes()
+	maxHTTPBody := maxAsset*2 + 64*1024
+	rawBody, readErr := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBody+1))
+	if readErr != nil {
+		f.logger().Warn("f13 read body error", "status", resp.StatusCode, "duration_ms", elapsed.Milliseconds())
+		if ctx.Err() != nil {
+			return Result{}, fmt.Errorf("svggen: %w", ctx.Err())
+		}
+		return Result{}, fmt.Errorf("svggen: read response: %w", readErr)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		pe := classifyF13Error(resp.StatusCode, resp.Header.Get("Retry-After"), rawBody)
+		f.logger().Warn("f13 provider error",
+			"status", pe.StatusCode,
+			"code", pe.Code,
+			"duration_ms", elapsed.Milliseconds(),
+		)
+		return Result{}, pe
+	}
+
+	if int64(len(rawBody)) > maxHTTPBody {
+		f.logger().Warn("f13 response body too large; falling back to local mock",
+			"status", resp.StatusCode,
+			"duration_ms", elapsed.Milliseconds(),
+		)
+		return f.fallbackResult(ctx, req, userPrompt, maxAsset)
+	}
+
+	var parsed f13Response
+	if err := json.Unmarshal(rawBody, &parsed); err != nil {
+		f.logger().Warn("f13 malformed completion json; falling back to local mock",
+			"status", resp.StatusCode,
+			"duration_ms", elapsed.Milliseconds(),
+		)
+		return f.fallbackResult(ctx, req, userPrompt, maxAsset)
+	}
+
+	rawSVG, err := extractCompletionSVG(parsed)
+	if err != nil {
+		f.logger().Warn("f13 unusable completion; falling back to local mock",
+			"status", resp.StatusCode,
+			"reason", err.Error(),
+			"duration_ms", elapsed.Milliseconds(),
+		)
+		return f.fallbackResult(ctx, req, userPrompt, maxAsset)
+	}
+
+	sanitized, info, err := validateAndSanitizeSVG(rawSVG, maxAsset)
+	if err != nil {
+		f.logger().Warn("f13 svg failed safety/size check; falling back to local mock",
+			"status", resp.StatusCode,
+			"reason", err.Error(),
+			"duration_ms", elapsed.Milliseconds(),
+		)
+		return f.fallbackResult(ctx, req, userPrompt, maxAsset)
+	}
+
+	f.logger().Info("f13 svg generated",
+		"status", resp.StatusCode,
+		"bytes", len(sanitized),
+		"duration_ms", elapsed.Milliseconds(),
+	)
+
+	return buildResult(req, userPrompt, sanitized, info), nil
+}
+
+func (f *F13) fallbackResult(ctx context.Context, req Request, prompt string, maxAsset int64) (Result, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, fmt.Errorf("svggen: %w", err)
+	}
+	fb := f.Fallback
+	if fb == nil {
+		fb = NewMock()
+	}
+	res, err := fb.Generate(ctx, req)
+	if err != nil {
+		return Result{}, fmt.Errorf("svggen: local fallback failed: %w", err)
+	}
+	sanitized, info, err := validateAndSanitizeSVG(res.SVG, maxAsset)
+	if err != nil {
+		return Result{}, fmt.Errorf("svggen: local fallback svg failed checks: %w", err)
+	}
+	out := buildResult(req, prompt, sanitized, info)
+	if res.Alt != "" {
+		out.Alt = res.Alt
+	}
+	if out.Width <= 0 {
+		out.Width = res.Width
+	}
+	if out.Height <= 0 {
+		out.Height = res.Height
+	}
+	return out, nil
+}
+
+func validateAndSanitizeSVG(raw []byte, maxAsset int64) ([]byte, svgsafe.Info, error) {
+	if int64(len(raw)) > maxAsset {
+		return nil, svgsafe.Info{}, fmt.Errorf("%w: %d bytes (limit %d)", svgsafe.ErrTooLarge, len(raw), maxAsset)
+	}
+	sanitized, info, err := svgsafe.SanitizeWithLimit(raw, maxAsset)
+	if err != nil {
+		return nil, svgsafe.Info{}, err
+	}
+	if err := CheckSafe(sanitized); err != nil {
+		return nil, svgsafe.Info{}, err
+	}
+	return sanitized, info, nil
+}
+
+func extractCompletionSVG(resp f13Response) ([]byte, error) {
+	if len(resp.Choices) == 0 {
+		return nil, errors.New("missing choices")
+	}
+	msg := resp.Choices[0].Message
+	if msg.Refusal != nil && strings.TrimSpace(*msg.Refusal) != "" {
+		return nil, errors.New("model refusal")
+	}
+	return extractSingleSVG(msg.Content)
+}
+
+// extractSingleSVG accepts either a raw SVG document or a single Markdown
+// ```svg ... ``` fence containing only that document, rejecting extra prose
+// and multiple documents.
+func extractSingleSVG(content string) ([]byte, error) {
+	s := strings.TrimSpace(content)
+	if s == "" {
+		return nil, errors.New("empty content")
+	}
+
+	if strings.HasPrefix(s, "```") {
+		nl := strings.IndexByte(s, '\n')
+		if nl < 0 {
+			return nil, errors.New("unclosed markdown fence")
+		}
+		header := strings.TrimSpace(s[3:nl])
+		if !strings.EqualFold(header, "svg") {
+			return nil, fmt.Errorf("unexpected markdown fence %q", header)
+		}
+		rest := s[nl+1:]
+		closeIdx := strings.Index(rest, "```")
+		if closeIdx < 0 {
+			return nil, errors.New("missing closing markdown fence")
+		}
+		if strings.TrimSpace(rest[closeIdx+3:]) != "" {
+			return nil, errors.New("extra content after markdown fence")
+		}
+		s = strings.TrimSpace(rest[:closeIdx])
+	}
+
+	lower := strings.ToLower(s)
+	if !strings.HasPrefix(lower, "<svg") || !strings.HasSuffix(lower, "</svg>") {
+		return nil, errors.New("content is not a standalone svg document")
+	}
+	// Reject multiple concatenated <svg> documents.
+	if strings.Count(lower, "</svg>") != 1 {
+		return nil, errors.New("multiple svg documents")
+	}
+	return []byte(s), nil
+}
+
+func buildF13Prompt(req Request) (string, error) {
+	style := resolveStyle(req)
+
+	data := prompts.SVGGen{
+		Style:       string(style),
+		Title:       strings.TrimSpace(req.Title),
+		Prompt:      strings.TrimSpace(req.Prompt),
+		DesignBrief: strings.TrimSpace(req.DesignBrief),
+		Unit:        strings.TrimSpace(req.Unit),
+		Width:       req.Width,
+		Height:      req.Height,
+	}
+
+	if style == StyleChart || len(req.Series) > 0 {
+		data.Series = make([]prompts.SVGGenPoint, len(req.Series))
+		for i, p := range req.Series {
+			data.Series[i] = prompts.SVGGenPoint{
+				Label: strings.TrimSpace(p.Label),
+				Value: num(p.Value),
+			}
+		}
+	}
+
+	if style == StyleDiagram {
+		if len(req.Steps) > 0 {
+			data.Steps = append([]string(nil), req.Steps...)
+		} else {
+			for _, f := range req.Findings {
+				if t := strings.TrimSpace(f.Title); t != "" {
+					data.Steps = append(data.Steps, t)
+				}
+			}
+		}
+	}
+
+	// Render required text first and ensure it fits the 8,000-char limit.
+	baseText, err := prompts.RenderSVGGen(data)
+	if err != nil {
+		return "", fmt.Errorf("svggen: render prompt: %w", err)
+	}
+	if utf8.RuneCountInString(baseText) > MaxF13PromptChars {
+		return "", fmt.Errorf("%w: required prompt is %d chars", ErrPromptTooLong, utf8.RuneCountInString(baseText))
+	}
+
+	if len(req.Findings) == 0 {
+		return baseText, nil
+	}
+
+	// Progressively add optional finding context while keeping total <= 8,000 chars.
+	best := baseText
+	for _, fd := range req.Findings {
+		title := strings.TrimSpace(fd.Title)
+		snippet := strings.TrimSpace(fd.Snippet)
+		if title == "" && snippet == "" {
+			continue
+		}
+		candidate := append(data.Findings, prompts.SVGGenFinding{
+			Title:   title,
+			Snippet: snippet,
+		})
+		data.Findings = candidate
+		rendered, err := prompts.RenderSVGGen(data)
+		if err != nil {
+			return "", fmt.Errorf("svggen: render prompt: %w", err)
+		}
+		if utf8.RuneCountInString(rendered) <= MaxF13PromptChars {
+			best = rendered
+			continue
+		}
+
+		// Try shortening only the snippet to fit remaining space.
+		over := utf8.RuneCountInString(rendered) - MaxF13PromptChars
+		snipRunes := []rune(snippet)
+		if len(snipRunes) > over+1 {
+			short := strings.TrimSpace(string(snipRunes[:len(snipRunes)-over-1])) + "…"
+			data.Findings[len(data.Findings)-1].Snippet = short
+			if r2, err := prompts.RenderSVGGen(data); err == nil && utf8.RuneCountInString(r2) <= MaxF13PromptChars {
+				best = r2
+				break
+			}
+		}
+
+		// Try title-only finding.
+		if title != "" {
+			data.Findings[len(data.Findings)-1].Snippet = ""
+			if r3, err := prompts.RenderSVGGen(data); err == nil && utf8.RuneCountInString(r3) <= MaxF13PromptChars {
+				best = r3
+			}
+		}
+		break
+	}
+
+	return best, nil
+}
+
+func resolveStyle(req Request) Style {
+	if req.Style != StyleAuto {
+		return req.Style
+	}
+	if len(req.Series) > 0 {
+		return StyleChart
+	}
+	return StyleCard
+}
+
+func buildResult(req Request, prompt string, sanitized []byte, info svgsafe.Info) Result {
+	w, h := info.Width, info.Height
+	if w <= 0 && req.Width > 0 {
+		w = req.Width
+	}
+	if h <= 0 && req.Height > 0 {
+		h = req.Height
+	}
+	sources := make([]string, 0, len(req.Findings))
+	for _, fd := range req.Findings {
+		if fd.URL != "" {
+			sources = append(sources, fd.URL)
+		}
+	}
+	return Result{
+		SVG:     sanitized,
+		Name:    slug(req.Title) + ".svg",
+		Width:   w,
+		Height:  h,
+		Alt:     buildAlt(req),
+		Sources: sources,
+		Prompt:  prompt,
+	}
+}
+
+func buildAlt(req Request) string {
+	title := strings.TrimSpace(req.Title)
+	prompt := strings.TrimSpace(req.Prompt)
+	switch resolveStyle(req) {
+	case StyleChart:
+		labels := make([]string, len(req.Series))
+		for i, p := range req.Series {
+			labels[i] = p.Label + " " + num(p.Value) + unitSuffix(req.Unit)
+		}
+		if len(labels) > 0 {
+			return fmt.Sprintf("Bar chart of %s: %s.", title, strings.Join(labels, ", "))
+		}
+		return fmt.Sprintf("Chart of %s.", title)
+	case StyleDiagram:
+		steps := req.Steps
+		if len(steps) == 0 {
+			for _, f := range req.Findings {
+				if f.Title != "" {
+					steps = append(steps, f.Title)
+				}
+			}
+		}
+		if len(steps) > 0 {
+			return fmt.Sprintf("Diagram of %s: %s.", title, strings.Join(steps, " → "))
+		}
+		return fmt.Sprintf("Diagram of %s.", title)
+	default:
+		if prompt != "" {
+			return fmt.Sprintf("Illustration of %s: %s.", title, prompt)
+		}
+		return fmt.Sprintf("Illustration of %s.", title)
+	}
+}
+
+func classifyF13Error(status int, retryAfterHdr string, body []byte) *ProviderError {
+	var env f13ErrorEnvelope
+	_ = json.Unmarshal(body, &env)
+	code := strings.TrimSpace(env.Error.Code)
+	retryAfter := parseF13RetryAfter(retryAfterHdr)
+
+	action := ""
+	switch status {
+	case http.StatusBadRequest:
+		action = "fix the request or adapter encoding"
+	case http.StatusUnauthorized:
+		action = "replace the invalid or expired F13_API_KEY"
+	case http.StatusNotFound:
+		action = "check the espresso model name and F13_BASE_URL"
+	case http.StatusRequestEntityTooLarge:
+		action = "shorten the SVG generation request"
+	case http.StatusUnsupportedMediaType:
+		action = "send Content-Type: application/json"
+	case http.StatusUnprocessableEntity:
+		action = "ask for a drawable subject or rephrase the request"
+	case http.StatusTooManyRequests:
+		action = "rate limit exceeded; wait before retrying"
+	case http.StatusBadGateway, http.StatusGatewayTimeout:
+		action = "upstream generation failure; caller may retry"
+	default:
+		action = "upstream provider error"
+	}
+
+	return &ProviderError{
+		StatusCode: status,
+		Code:       code,
+		RetryAfter: retryAfter,
+		Action:     action,
+	}
+}
+
+func parseF13RetryAfter(val string) time.Duration {
+	val = strings.TrimSpace(val)
+	if val == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(val); err == nil && secs > 0 {
+		return time.Duration(secs) * time.Second
+	}
+	if when, err := http.ParseTime(val); err == nil {
+		if d := time.Until(when); d > 0 {
+			return d
+		}
+	}
+	return 0
+}
+
+func (f *F13) baseURL() string {
+	if strings.TrimSpace(f.BaseURL) == "" {
+		return DefaultF13BaseURL
+	}
+	return f.BaseURL
+}
+
+func (f *F13) httpClient() *http.Client {
+	if f.HTTP != nil {
+		return f.HTTP
+	}
+	return http.DefaultClient
+}
+
+func (f *F13) maxAssetBytes() int64 {
+	if f.MaxAssetBytes > 0 {
+		return f.MaxAssetBytes
+	}
+	return svgsafe.DefaultMaxBytes
+}
+
+func (f *F13) logger() *slog.Logger {
+	if f.Logger != nil {
+		return f.Logger
+	}
+	return slog.Default()
+}
