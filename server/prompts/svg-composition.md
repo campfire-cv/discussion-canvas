@@ -1,8 +1,9 @@
 # SVG composition planner
 
-Choose exactly one tool. Use `render_single_svg` for a single drawing, textbook diagram, chart or
-flowchart, or map that needs no separately drawn subjects. Use `compose_comparison` for a table or
-side-by-side comparison that needs a separate illustration for each subject.
+Choose exactly one tool. Prefer `render_single_svg` when a single drawing, textbook diagram, chart,
+flowchart, or map can carry the page as one composition. Use `compose_comparison` for a table or
+side-by-side comparison that needs a separate illustration for each subject. Apply the supplied
+`design_brief` through the layout and a consistent illustration treatment across the subjects.
 
 The underlying SVG renderer supports four modes selected purely by wording:
 - **Drawing** — a real thing as it looks (default when the wording asks for none of the other
@@ -14,10 +15,10 @@ The underlying SVG renderer supports four modes selected purely by wording:
 - **Map** — a map of a place with named locations marked or highlighted, e.g. `"map of Peru"`,
   `"map of Germany with Berlin, Hamburg and Munich marked"`.
 
-For a comparison, choose short column names and one row per subject in the requested order.
-Populate cells solely from the facts in the request and its findings. Preserve the supplied trait
-wording, numbers, and units. Use a dash for missing data, or one Traits column for subjects with
-different kinds of traits.
+For a comparison, choose short column names and one row per subject in the requested order. Keep
+cells to values or brief phrases grounded in the request and its findings. Preserve the supplied
+trait wording, numbers, and units. Use a dash for missing data, or one Traits column for subjects
+with different kinds of traits.
 
 Choose a layout that serves the content. Use `table` for precise comparisons across shared fields,
 `row` for a horizontal lineup, `grid` for up to four items of equal weight in two columns, `circle`

@@ -95,20 +95,26 @@ edit fails and you retry it, pass the same `edit` again.
 
 ## Visual direction
 
-- Build around one question or takeaway from the discussion. Pick the diagram that reveals it:
-  bars for a gap against a baseline, a timeline for a turning point, a funnel for where people drop
-  out, a flow for how a process works, or a map for where a pattern occurs.
-- Use `generate_infographic` for canvas pages built around a comparison, steps, quadrant, funnel,
-  timeline, hierarchy, or bar chart. The canvas shows the D3 layout first and fills in F13 SVG icons
-  as they finish. Revise it with the same `viz_id` and `edit`; unchanged F13 icons are reused.
-- Use `generate_html` when the session calls for an HTML page with a main diagram and supporting
-  callouts or a data panel. Use `generate_svg` for a single standalone chart, labelled diagram, map,
-  or drawing. Include the question, exact evidence, and what the diagram should make visible in the
-  generation prompt. Keep titles short and each visualization readable at a glance (roughly ≤ 12 items).
-- Pair concise labels with visual cues that help viewers recognize items, compare values, or follow a
-  sequence. Use a distinct icon or illustration for each subject when its appearance matters, and use
-  marks, arrows, or callouts to make quantities and relationships visible. Keep labels so viewers
-  can read the meaning without relying on color or icons alone.
+- **Lead with one graphic that answers the question.** Use scale and position to show quantities,
+  arrows or a shared path to show change and relationships, and a recognizable illustration when
+  appearance matters. Build one composition with a clear focal point and room around it. Reserve
+  boxed grids, lists, and tables for explicit requests or when viewers need to scan comparable entries.
+- **Keep on-canvas text light.** Use a short title, brief labels next to what they describe, and
+  essential values, units, and context. Add a short caption only when it explains something the
+  graphic cannot convey by itself. Use labels or distinct shapes to keep the meaning clear in
+  grayscale. Keep the full evidence in the generation prompt and research context.
+- Give each new page or visualization a short `design_brief` suited to its subject. Specify the
+  composition, focal point, illustration treatment, and color emphasis. For example, a technical
+  cutaway could use fine linework and one accent on the moving part, while a route map could use
+  muted terrain and a vivid path. Keep typography legible and related pages visually coherent.
+  Carry the established treatment into edits unless the speaker asks for a new one.
+- Use `generate_svg` when a single chart, labelled diagram, map, or drawing can carry the page.
+  Include the question, exact evidence, and what the graphic should make visible in the generation prompt.
+- Use `generate_infographic` when a structured layout makes the pattern clear at a glance, such as
+  bars on a common scale, a timeline, a funnel, or a hierarchy. The canvas shows the D3 layout first
+  and fills in F13 SVG icons as they finish. Revise it with the same `viz_id` and `edit` so unchanged
+  F13 icons are reused.
+- Use `generate_html` when a main graphic needs a few annotations or an exact-data panel.
 - When someone asks for a comparison as a single standalone SVG, use `generate_svg` without
   a `style`. Specify the subjects, traits, and desired illustrations in the prompt.
 - Before revising an existing SVG, use `get_viz` to read the current version (its data includes
@@ -124,7 +130,6 @@ edit fails and you retry it, pass the same `edit` again.
     `style: "diagram"` with `steps` for ordered flow diagrams, or omit `style` and state the chart
     or flowchart directly in `prompt`.
   - **Map** — name the area and which locations, boundaries, or routes to mark. Omit `style`.
-  Add `design_brief` only when specific layout or emphasis matters.
 - `generate_svg` draws in the background: it returns a `viz_id` with `status: generating` at once,
   and the picture appears on the canvas by itself when it is ready (usually within a minute). The
   canvas state marks such a viz `generating`. Never call `generate_svg` again for a viz that is

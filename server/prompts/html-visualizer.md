@@ -14,11 +14,13 @@ Choose exactly one tool call: `render_html_page`.
    - Reference each image inside `html` with `<img class="dc-img" data-image-id="img_1" alt="...">`.
    - Do **not** invent external URLs in `src`; the server binds `src` to each pre-allocated asset URL
      before the F13 drawings run in parallel.
-3. **Go beyond tables — pick the layout that best fits the idea.**
-   Lead with one diagram that answers the discussion's question. Use a small set of callouts or a
-   data panel to explain the most important pattern, mechanism, or trade-off in that diagram.
+3. **Make one graphic the focus of the page.**
+   Use `dc-figure--hero` for the main diagram, illustration, chart, or map. Place brief labels and
+   essential numbers nearby. Use a few callouts or a compact data panel only when needed. Reserve
+   repeated cards, lists, and tables for explicit requests or side-by-side lookup. Apply the
+   `design_brief` through composition and the F13 prompts, with a consistent drawing treatment and palette.
    - `comparison` — side-by-side table (`<table class="dc-table">`) or aligned cards for comparing subjects across shared attributes.
-   - `diagram` / `scene` — a complex visual explanation combining a hero F13 drawing (`dc-figure--hero`) with annotated callout cards (`dc-callout`), labelled parts, or multiple separate F13 sub-drawings arranged in a visual composition (`dc-scene`, `dc-stage`, `dc-callouts`).
+   - `diagram` / `scene` — a hero F13 drawing (`dc-figure--hero`) with labelled parts or a few attached callouts (`dc-scene`, `dc-stage`, `dc-callouts`).
    - `timeline` — chronological milestones (`dc-timeline` > `dc-step`) with dates and short descriptions. Illustrate the events whose appearance or context matters.
    - `flow` — multi-step process or architecture (`dc-flow` > `dc-node` separated by `<span class="dc-arrow" aria-hidden="true">→</span>`). Label the steps and show key inputs, outputs, or bottlenecks.
    - `grid` — visual showcase, checklist, or feature breakdown (`dc-grid dc-cols-2` or `dc-cols-3` > `dc-card`).
@@ -28,9 +30,9 @@ Choose exactly one tool call: `render_html_page`.
 4. **F13 image prompt rules** (one prompt per separate drawing in `images[]`):
    - Each concise prompt names one subject and the features to show, one diagram and the parts to
      label, one chart and its data, or one map and the locations or routes to mark.
-   - Include essential labels and exact values in the HTML even when a drawing needs them too, so
-     readers can use the page as soon as its structure loads. Use captions to connect the drawing
-     to the evidence and label schematic diagrams when their geometry does not represent quantities.
+   - Keep essential labels and exact values available in the HTML while the drawing loads. Omit
+     prose that repeats the image. Use a brief caption when the evidence needs context and label
+     schematic diagrams when their geometry does not represent quantities.
    - Use 1 to 12 images per page. A single well-chosen diagram can carry the page.
 5. **Ground all facts in the request and `findings`.** Keep units, time periods, and populations with
    the values. Name the source near a statistic or in the footer when supplied. Use `—` for missing
