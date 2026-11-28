@@ -52,12 +52,15 @@ drawing prompts. It can choose a table, row, 2×2 grid, circle, or triangle and 
 heading. The composer runs the row requests concurrently, spacing their starts to respect Espresso's
 request rate. The renderer embeds the icons and places the facts as SVG text.
 
-For rows planned as photos, the tool returns the vector preview with `picture_pending: true` and
-requests the optional PNGs in the background. If pictures arrive, the backend emits `viz.replaced`
-with the same `viz.id`, a higher `viz.version`, and a new `viz.data.content_url`. The client can
-preload the new URL and then replace the image in the existing slot. Snapshot and event replay use
-the usual visualization versions. If the user edits or removes the preview first, the picture
-job leaves the newer canvas state in place.
+`generate_svg` runs in the background: it creates (or marks) the visualization with
+`status: "generating"`, returns `{viz_id, version, status: "generating"}` immediately, and emits
+`viz.replaced` with `status: "ready"` when the SVG is stored (or `viz.updated` with `status: "failed"`
+and `status_detail` on error). For rows planned as photos, the background job first publishes the
+vector preview via `viz.replaced` and then requests the optional PNGs. If pictures arrive, the
+backend emits a second `viz.replaced` with the same `viz.id`, a higher `viz.version`, and a new
+`viz.data.content_url`. The client can preload the new URL and then replace the image in the
+existing slot. Snapshot and event replay use the usual visualization versions. If the user edits or
+removes the preview first, the picture job leaves the newer canvas state in place.
 
 The transcript simulator enables the composer with `GEMINI_API_KEY` and `F13_API_KEY`, using
 `gemini-3.6-flash` for composition. Explicit charts and diagrams with structured data continue to

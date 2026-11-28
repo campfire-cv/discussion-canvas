@@ -459,11 +459,13 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 				VizIDs []string `json:"viz_ids"`
 			}
 			type compactViz struct {
-				ID      string `json:"id"`
-				TopicID string `json:"topic_id"`
-				Kind    string `json:"kind"`
-				Title   string `json:"title"`
-				Version int    `json:"version"`
+				ID           string `json:"id"`
+				TopicID      string `json:"topic_id"`
+				Kind         string `json:"kind"`
+				Title        string `json:"title"`
+				Version      int    `json:"version"`
+				Status       string `json:"status,omitempty"`
+				StatusDetail string `json:"status_detail,omitempty"`
 			}
 			topics := make([]compactTopic, len(snap.Topics))
 			for i, t := range snap.Topics {
@@ -471,7 +473,7 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 			}
 			vizs := make([]compactViz, len(snap.Visualizations))
 			for i, v := range snap.Visualizations {
-				vizs[i] = compactViz{ID: v.ID, TopicID: v.TopicID, Kind: v.Kind, Title: v.Title, Version: v.Version}
+				vizs[i] = compactViz{ID: v.ID, TopicID: v.TopicID, Kind: v.Kind, Title: v.Title, Version: v.Version, Status: v.Status, StatusDetail: v.StatusDetail}
 			}
 			return json.Marshal(map[string]any{
 				"active_topic_id": snap.ActiveTopicID,

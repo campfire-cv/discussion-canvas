@@ -713,6 +713,7 @@ func (e *Engine) setVizStatus(ctx context.Context, vizID string, expectedVersion
 	if err != nil {
 		return Viz{}, fmt.Errorf("next seq for viz.updated: %w", err)
 	}
+	v.UpdatedSeq = seq
 	if err := e.store.UpsertViz(ctx, &v); err != nil {
 		return Viz{}, fmt.Errorf("upsert viz status: %w", err)
 	}

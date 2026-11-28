@@ -130,6 +130,10 @@ func TestGenerateSVGReturnsPendingVizAndPublishesWhenReady(t *testing.T) {
 	if err != nil || !pending.Pending() {
 		t.Fatalf("viz should be generating on the canvas: %+v, %v", pending, err)
 	}
+	rawState, err := f.reg.Call(f.ctx, f.eng.Session().ID, "get_canvas_state", json.RawMessage(`{}`))
+	if err != nil || !strings.Contains(string(rawState), `"status":"generating"`) {
+		t.Fatalf("get_canvas_state should report generating status: %s, %v", rawState, err)
+	}
 
 	// A repeated call for the same title doesn't start a second job.
 	again := f.generate(t, "")
