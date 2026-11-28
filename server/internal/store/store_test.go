@@ -1,0 +1,250 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/yoavschneider/discussion-canvas/server/internal/canvas"
+	"github.com/yoavschneider/discussion-canvas/server/internal/ids"
+	"github.com/yoavschneider/discussion-canvas/server/internal/research"
+)
+
+func TestMemConformance(t *testing.T) {
+	runConformance(t, func(t *testing.T) Store {
+		return NewMem()
+	})
+}
+
+func TestMongoConformance(t *testing.T) {
+	uri := os.Getenv("MONGO_TEST_URI")
+	if uri == "" {
+		t.Skip("MONGO_TEST_URI not set")
+	}
+	runConformance(t, func(t *testing.T) Store {
+		dbName := "dc_test_" + ids.NewSession()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		m, client, err := ConnectMongo(ctx, uri, dbName)
+		if err != nil {
+			t.Fatalf("ConnectMongo: %v", err)
+		}
+		t.Cleanup(func() {
+			cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cleanCancel()
+			_ = client.Database(dbName).Drop(cleanCtx)
+			_ = client.Disconnect(cleanCtx)
+		})
+		return m
+	})
+}
+
+func runConformance(t *testing.T, newStore func(t *testing.T) Store) {
+	ctx := context.Background()
+	base := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+
+	t.Run("sessions CRUD and cursor pagination", func(t *testing.T) {
+		st := newStore(t)
+		s1 := &canvas.Session{ID: ids.NewSession(), Title: "First", Status: canvas.SessionIdle, CreatedAt: base, UpdatedAt: base, Context: []canvas.ContextEntry{}, WSURL: "/ws/sessions/1"}
+		s2 := &canvas.Session{ID: ids.NewSession(), Title: "Second", Status: canvas.SessionIdle, CreatedAt: base.Add(time.Second), UpdatedAt: base.Add(time.Second), Context: []canvas.ContextEntry{}, WSURL: "/ws/sessions/2"}
+		s3 := &canvas.Session{ID: ids.NewSession(), Title: "Third", Status: canvas.SessionIdle, CreatedAt: base.Add(2 * time.Second), UpdatedAt: base.Add(2 * time.Second), Context: []canvas.ContextEntry{}, WSURL: "/ws/sessions/3"}
+
+		for _, s := range []*canvas.Session{s1, s2, s3} {
+			if err := st.CreateSession(ctx, s); err != nil {
+				t.Fatalf("CreateSession: %v", err)
+			}
+		}
+		if err := st.CreateSession(ctx, s1); !errors.Is(err, ErrAlreadyExists) {
+			t.Fatalf("duplicate CreateSession err = %v, want ErrAlreadyExists", err)
+		}
+
+		got, err := st.GetSession(ctx, s2.ID)
+		if err != nil || got.Title != "Second" {
+			t.Fatalf("GetSession = %+v, err=%v", got, err)
+		}
+		if _, err := st.GetSession(ctx, "s_missing"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("missing GetSession err = %v, want ErrNotFound", err)
+		}
+
+		page1, cur1, err := st.ListSessions(ctx, 2, "")
+		if err != nil || len(page1) != 2 || cur1 == "" {
+			t.Fatalf("page1 = %d, cur=%q, err=%v", len(page1), cur1, err)
+		}
+		if page1[0].ID != s3.ID || page1[1].ID != s2.ID {
+			t.Fatalf("unexpected page1 order: %v, %v", page1[0].ID, page1[1].ID)
+		}
+		page2, cur2, err := st.ListSessions(ctx, 2, cur1)
+		if err != nil || len(page2) != 1 || cur2 != "" || page2[0].ID != s1.ID {
+			t.Fatalf("page2 = %+v, cur=%q, err=%v", page2, cur2, err)
+		}
+
+		s2.Title = "Renamed"
+		s2.Status = canvas.SessionEnded
+		s2.UpdatedAt = base.Add(time.Minute)
+		if err := st.UpdateSession(ctx, s2); err != nil {
+			t.Fatalf("UpdateSession: %v", err)
+		}
+		got, _ = st.GetSession(ctx, s2.ID)
+		if got.Title != "Renamed" || got.Status != canvas.SessionEnded {
+			t.Fatalf("updated session = %+v", got)
+		}
+	})
+
+	t.Run("topics, viz optimistic locking, segments, assets, events, cascade delete", func(t *testing.T) {
+		st := newStore(t)
+		sid := ids.NewSession()
+		if err := st.CreateSession(ctx, &canvas.Session{
+			ID: sid, Title: "Dogs", Status: canvas.SessionIdle,
+			CreatedAt: base, UpdatedAt: base, Context: []canvas.ContextEntry{}, WSURL: "/ws/sessions/" + sid,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Topics
+		t1 := &canvas.Topic{
+			ID: ids.NewTopic(), SessionID: sid, Title: "Breeds", Summary: "Low shedding",
+			Status: canvas.TopicActive, VizIDs: []string{}, CreatedAt: base,
+			Research: []research.Finding{{Query: "dog breed", Title: "Poodle", URL: "https://akc.org", Snippet: "Smart"}},
+		}
+		t2 := &canvas.Topic{
+			ID: ids.NewTopic(), SessionID: sid, Title: "Costs", Summary: "Annual cost",
+			Status: canvas.TopicActive, VizIDs: []string{}, CreatedAt: base.Add(time.Second),
+		}
+		if err := st.UpsertTopic(ctx, t2); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.UpsertTopic(ctx, t1); err != nil {
+			t.Fatal(err)
+		}
+		topics, err := st.ListTopics(ctx, sid)
+		if err != nil || len(topics) != 2 || topics[0].ID != t1.ID || len(topics[0].Research) != 1 {
+			t.Fatalf("ListTopics = %+v, err=%v", topics, err)
+		}
+
+		// Viz optimistic version check
+		v1 := &canvas.Viz{
+			ID: ids.NewViz(), SessionID: sid, TopicID: t1.ID, Kind: canvas.KindCards, Title: "Breeds",
+			Version: 1, Sources: []canvas.Source{{URL: "https://akc.org"}},
+			Data: json.RawMessage(`{"items":[{"id":"poodle","title":"Poodle"}]}`),
+			Position: 0, CreatedAt: base, UpdatedAt: base,
+		}
+		if err := st.UpsertViz(ctx, v1); err != nil {
+			t.Fatal(err)
+		}
+		v1.Version = 2
+		v1.Title = "Updated Breeds"
+		if err := st.UpsertViz(ctx, v1); err != nil {
+			t.Fatal(err)
+		}
+		stale := *v1
+		stale.Version = 1
+		if err := st.UpsertViz(ctx, &stale); !errors.Is(err, ErrConflict) {
+			t.Fatalf("stale UpsertViz err = %v, want ErrConflict", err)
+		}
+
+		vRemoved := &canvas.Viz{
+			ID: ids.NewViz(), SessionID: sid, TopicID: t1.ID, Kind: canvas.KindBar, Title: "Removed",
+			Version: 1, Sources: []canvas.Source{}, Data: json.RawMessage(`{"series":[]}`),
+			Removed: true, Position: 1, CreatedAt: base.Add(time.Second), UpdatedAt: base.Add(time.Second),
+		}
+		if err := st.UpsertViz(ctx, vRemoved); err != nil {
+			t.Fatal(err)
+		}
+		activeViz, err := st.ListViz(ctx, sid, false)
+		if err != nil || len(activeViz) != 1 || activeViz[0].Title != "Updated Breeds" {
+			t.Fatalf("ListViz(false) = %+v, err=%v", activeViz, err)
+		}
+		allViz, err := st.ListViz(ctx, sid, true)
+		if err != nil || len(allViz) != 2 {
+			t.Fatalf("ListViz(true) = %d, err=%v", len(allViz), err)
+		}
+
+		// Segments
+		sp := "A"
+		if err := st.AppendSegment(ctx, &canvas.TranscriptSegment{ID: "seg_1", SessionID: sid, Seq: 1, Speaker: &sp, Text: "hello", StartMs: 0, EndMs: 500, Final: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.AppendSegment(ctx, &canvas.TranscriptSegment{ID: "seg_2", SessionID: sid, Seq: 2, Speaker: &sp, Text: "dogs", StartMs: 500, EndMs: 1000, Final: true}); err != nil {
+			t.Fatal(err)
+		}
+		segs, err := st.ListSegments(ctx, sid, 1)
+		if err != nil || len(segs) != 1 || segs[0].ID != "seg_2" {
+			t.Fatalf("ListSegments(1) = %+v, err=%v", segs, err)
+		}
+
+		// Assets
+		a1 := &canvas.Asset{ID: ids.NewAsset(), SessionID: sid, Name: "a.svg", ContentType: "image/svg+xml", SizeBytes: 42, Origin: canvas.AssetOriginAgent, ContentURL: "/api/a", CreatedAt: base}
+		if err := st.PutAsset(ctx, a1); err != nil {
+			t.Fatal(err)
+		}
+		gotA, err := st.GetAsset(ctx, sid, a1.ID)
+		if err != nil || gotA.Name != "a.svg" {
+			t.Fatalf("GetAsset = %+v, err=%v", gotA, err)
+		}
+		assets, cur, err := st.ListAssets(ctx, sid, canvas.AssetOriginAgent, 10, "")
+		if err != nil || len(assets) != 1 || cur != "" {
+			t.Fatalf("ListAssets = %+v, err=%v", assets, err)
+		}
+		if err := st.DeleteAsset(ctx, sid, a1.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.GetAsset(ctx, sid, a1.ID); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("deleted GetAsset err = %v", err)
+		}
+
+		// NextSeq concurrency & EventsAfter
+		var wg sync.WaitGroup
+		seqs := make(chan int64, 10)
+		for range 10 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				seq, err := st.NextSeq(ctx, sid)
+				if err != nil {
+					t.Errorf("NextSeq: %v", err)
+					return
+				}
+				seqs <- seq
+				_ = st.AppendEvent(ctx, canvas.Event{
+					Type: canvas.EventAgentStatus, SessionID: sid, Seq: seq, At: base,
+					Payload: json.RawMessage(`{"status":"thinking"}`),
+				})
+			}()
+		}
+		wg.Wait()
+		close(seqs)
+		seen := map[int64]bool{}
+		for seq := range seqs {
+			if seen[seq] {
+				t.Fatalf("duplicate seq %d", seq)
+			}
+			seen[seq] = true
+		}
+		if len(seen) != 10 {
+			t.Fatalf("got %d seqs, want 10", len(seen))
+		}
+		evs, err := st.EventsAfter(ctx, sid, 5, 0)
+		if err != nil || len(evs) != 5 || evs[0].Seq != 6 {
+			t.Fatalf("EventsAfter(5) = %+v, err=%v", evs, err)
+		}
+
+		// Cascade delete
+		if err := st.DeleteSession(ctx, sid); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.GetSession(ctx, sid); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("GetSession after delete = %v", err)
+		}
+		if remTopics, _ := st.ListTopics(ctx, sid); len(remTopics) != 0 {
+			t.Fatalf("expected topics cascaded, got %d", len(remTopics))
+		}
+		if remEvs, _ := st.EventsAfter(ctx, sid, 0, 0); len(remEvs) != 0 {
+			t.Fatalf("expected events cascaded, got %d", len(remEvs))
+		}
+	})
+}

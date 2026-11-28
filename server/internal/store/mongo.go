@@ -1,0 +1,583 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+
+	"github.com/yoavschneider/discussion-canvas/server/internal/canvas"
+	"github.com/yoavschneider/discussion-canvas/server/internal/research"
+)
+
+const (
+	colSessions  = "sessions"
+	colTopics    = "topics"
+	colVizs      = "visualizations"
+	colSegments  = "transcript_segments"
+	colEvents    = "events"
+	colAssets    = "assets"
+)
+
+// Mongo implements Store using MongoDB (mongo-driver/v2).
+type Mongo struct {
+	db *mongo.Database
+}
+
+var _ Store = (*Mongo)(nil)
+
+// ConnectMongo connects to MongoDB, pings the server, and returns a Mongo store.
+func ConnectMongo(ctx context.Context, uri, dbName string) (*Mongo, *mongo.Client, error) {
+	client, err := mongo.Connect(options.Client().ApplyURI(uri))
+	if err != nil {
+		return nil, nil, fmt.Errorf("store mongo connect: %w", err)
+	}
+	if err := client.Ping(ctx, nil); err != nil {
+		_ = client.Disconnect(context.Background())
+		return nil, nil, fmt.Errorf("store mongo ping: %w", err)
+	}
+	m := NewMongo(client.Database(dbName))
+	if err := m.EnsureIndexes(ctx); err != nil {
+		_ = client.Disconnect(context.Background())
+		return nil, nil, err
+	}
+	return m, client, nil
+}
+
+// NewMongo wraps an existing mongo.Database.
+func NewMongo(db *mongo.Database) *Mongo {
+	return &Mongo{db: db}
+}
+
+// EnsureIndexes creates the required collection indexes on startup.
+func (m *Mongo) EnsureIndexes(ctx context.Context) error {
+	specs := []struct {
+		col    string
+		models []mongo.IndexModel
+	}{
+		{
+			col: colSessions,
+			models: []mongo.IndexModel{
+				{Keys: bson.D{{Key: "id", Value: 1}}, Options: options.Index().SetUnique(true)},
+				{Keys: bson.D{{Key: "created_at", Value: -1}, {Key: "id", Value: -1}}},
+			},
+		},
+		{
+			col: colTopics,
+			models: []mongo.IndexModel{
+				{Keys: bson.D{{Key: "session_id", Value: 1}, {Key: "id", Value: 1}}, Options: options.Index().SetUnique(true)},
+				{Keys: bson.D{{Key: "session_id", Value: 1}, {Key: "created_at", Value: 1}, {Key: "id", Value: 1}}},
+			},
+		},
+		{
+			col: colVizs,
+			models: []mongo.IndexModel{
+				{Keys: bson.D{{Key: "session_id", Value: 1}, {Key: "id", Value: 1}}, Options: options.Index().SetUnique(true)},
+				{Keys: bson.D{{Key: "session_id", Value: 1}, {Key: "removed", Value: 1}, {Key: "position", Value: 1}}},
+			},
+		},
+		{
+			col: colSegments,
+			models: []mongo.IndexModel{
+				{Keys: bson.D{{Key: "session_id", Value: 1}, {Key: "id", Value: 1}}, Options: options.Index().SetUnique(true)},
+				{Keys: bson.D{{Key: "session_id", Value: 1}, {Key: "seq", Value: 1}, {Key: "start_ms", Value: 1}}},
+			},
+		},
+		{
+			col: colEvents,
+			models: []mongo.IndexModel{
+				{Keys: bson.D{{Key: "session_id", Value: 1}, {Key: "seq", Value: 1}}, Options: options.Index().SetUnique(true)},
+			},
+		},
+		{
+			col: colAssets,
+			models: []mongo.IndexModel{
+				{Keys: bson.D{{Key: "session_id", Value: 1}, {Key: "id", Value: 1}}, Options: options.Index().SetUnique(true)},
+				{Keys: bson.D{{Key: "session_id", Value: 1}, {Key: "origin", Value: 1}, {Key: "created_at", Value: -1}, {Key: "id", Value: -1}}},
+			},
+		},
+	}
+
+	for _, s := range specs {
+		if _, err := m.db.Collection(s.col).Indexes().CreateMany(ctx, s.models); err != nil {
+			return fmt.Errorf("store ensure indexes (%s): %w", s.col, err)
+		}
+	}
+	return nil
+}
+
+func (m *Mongo) CreateSession(ctx context.Context, s *canvas.Session) error {
+	cp := cloneSession(*s)
+	cp.CreatedAt = cp.CreatedAt.UTC().Truncate(time.Millisecond)
+	cp.UpdatedAt = cp.UpdatedAt.UTC().Truncate(time.Millisecond)
+	if _, err := m.db.Collection(colSessions).InsertOne(ctx, cp); err != nil {
+		if mongo.IsDuplicateKeyError(err) {
+			return ErrAlreadyExists
+		}
+		return fmt.Errorf("store create session: %w", err)
+	}
+	return nil
+}
+
+func (m *Mongo) GetSession(ctx context.Context, id string) (*canvas.Session, error) {
+	var s canvas.Session
+	err := m.db.Collection(colSessions).FindOne(ctx, bson.D{{Key: "id", Value: id}}).Decode(&s)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store get session: %w", err)
+	}
+	if s.Context == nil {
+		s.Context = []canvas.ContextEntry{}
+	}
+	return &s, nil
+}
+
+func (m *Mongo) ListSessions(ctx context.Context, limit int, cursor string) ([]canvas.Session, string, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	filter := bson.D{}
+	if cursor != "" {
+		ts, id, err := decodeCursor(cursor)
+		if err != nil {
+			return nil, "", err
+		}
+		filter = bson.D{{Key: "$or", Value: bson.A{
+			bson.D{{Key: "created_at", Value: bson.D{{Key: "$lt", Value: ts}}}},
+			bson.D{{Key: "created_at", Value: ts}, {Key: "id", Value: bson.D{{Key: "$lt", Value: id}}}},
+		}}}
+	}
+
+	opts := options.Find().
+		SetSort(bson.D{{Key: "created_at", Value: -1}, {Key: "id", Value: -1}}).
+		SetLimit(int64(limit + 1))
+
+	cur, err := m.db.Collection(colSessions).Find(ctx, filter, opts)
+	if err != nil {
+		return nil, "", fmt.Errorf("store list sessions: %w", err)
+	}
+	defer cur.Close(ctx)
+
+	var out []canvas.Session
+	for cur.Next(ctx) {
+		var s canvas.Session
+		if err := cur.Decode(&s); err != nil {
+			return nil, "", fmt.Errorf("store decode session: %w", err)
+		}
+		if s.Context == nil {
+			s.Context = []canvas.ContextEntry{}
+		}
+		out = append(out, s)
+	}
+	if err := cur.Err(); err != nil {
+		return nil, "", fmt.Errorf("store list sessions cursor: %w", err)
+	}
+
+	var nextCursor string
+	if len(out) > limit {
+		out = out[:limit]
+		last := out[len(out)-1]
+		nextCursor = encodeCursor(last.CreatedAt, last.ID)
+	}
+	if out == nil {
+		out = []canvas.Session{}
+	}
+	return out, nextCursor, nil
+}
+
+func (m *Mongo) UpdateSession(ctx context.Context, s *canvas.Session) error {
+	cp := cloneSession(*s)
+	cp.UpdatedAt = cp.UpdatedAt.UTC().Truncate(time.Millisecond)
+	update := bson.D{{Key: "$set", Value: bson.D{
+		{Key: "title", Value: cp.Title},
+		{Key: "status", Value: cp.Status},
+		{Key: "updated_at", Value: cp.UpdatedAt},
+		{Key: "topic_count", Value: cp.TopicCount},
+		{Key: "viz_count", Value: cp.VizCount},
+		{Key: "context", Value: cp.Context},
+		{Key: "ws_url", Value: cp.WSURL},
+	}}}
+	res, err := m.db.Collection(colSessions).UpdateOne(ctx, bson.D{{Key: "id", Value: cp.ID}}, update)
+	if err != nil {
+		return fmt.Errorf("store update session: %w", err)
+	}
+	if res.MatchedCount == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (m *Mongo) DeleteSession(ctx context.Context, id string) error {
+	res, err := m.db.Collection(colSessions).DeleteOne(ctx, bson.D{{Key: "id", Value: id}})
+	if err != nil {
+		return fmt.Errorf("store delete session: %w", err)
+	}
+	if res.DeletedCount == 0 {
+		return ErrNotFound
+	}
+	filter := bson.D{{Key: "session_id", Value: id}}
+	for _, col := range []string{colTopics, colVizs, colSegments, colEvents, colAssets} {
+		if _, err := m.db.Collection(col).DeleteMany(ctx, filter); err != nil {
+			return fmt.Errorf("store delete session %s: %w", col, err)
+		}
+	}
+	return nil
+}
+
+func (m *Mongo) UpsertTopic(ctx context.Context, t *canvas.Topic) error {
+	cp := cloneTopic(*t)
+	cp.CreatedAt = cp.CreatedAt.UTC().Truncate(time.Millisecond)
+	if cp.LastDiscussedAt != nil {
+		ldt := cp.LastDiscussedAt.UTC().Truncate(time.Millisecond)
+		cp.LastDiscussedAt = &ldt
+	}
+	filter := bson.D{{Key: "session_id", Value: cp.SessionID}, {Key: "id", Value: cp.ID}}
+	_, err := m.db.Collection(colTopics).UpdateOne(ctx, filter, bson.D{{Key: "$set", Value: cp}}, options.UpdateOne().SetUpsert(true))
+	if err != nil {
+		return fmt.Errorf("store upsert topic: %w", err)
+	}
+	return nil
+}
+
+func (m *Mongo) ListTopics(ctx context.Context, sessionID string) ([]canvas.Topic, error) {
+	opts := options.Find().SetSort(bson.D{{Key: "created_at", Value: 1}, {Key: "id", Value: 1}})
+	cur, err := m.db.Collection(colTopics).Find(ctx, bson.D{{Key: "session_id", Value: sessionID}}, opts)
+	if err != nil {
+		return nil, fmt.Errorf("store list topics: %w", err)
+	}
+	defer cur.Close(ctx)
+
+	out := make([]canvas.Topic, 0)
+	for cur.Next(ctx) {
+		var t canvas.Topic
+		if err := cur.Decode(&t); err != nil {
+			return nil, fmt.Errorf("store decode topic: %w", err)
+		}
+		if t.VizIDs == nil {
+			t.VizIDs = []string{}
+		}
+		if t.Research == nil {
+			t.Research = []research.Finding{}
+		}
+		out = append(out, t)
+	}
+	if err := cur.Err(); err != nil {
+		return nil, fmt.Errorf("store list topics cursor: %w", err)
+	}
+	return out, nil
+}
+
+type mongoViz struct {
+	ID          string          `bson:"id"`
+	SessionID   string          `bson:"session_id"`
+	TopicID     string          `bson:"topic_id"`
+	Kind        string          `bson:"kind"`
+	Title       string          `bson:"title"`
+	Subtitle    string          `bson:"subtitle,omitempty"`
+	Version     int             `bson:"version"`
+	Sources     []canvas.Source `bson:"sources"`
+	OptionsJSON string          `bson:"options_json,omitempty"`
+	DataJSON    string          `bson:"data_json"`
+	Removed     bool            `bson:"removed"`
+	Position    int             `bson:"position"`
+	CreatedAt   time.Time       `bson:"created_at"`
+	UpdatedAt   time.Time       `bson:"updated_at"`
+}
+
+func (m *Mongo) UpsertViz(ctx context.Context, v *canvas.Viz) error {
+	cp := cloneViz(*v)
+	doc := mongoViz{
+		ID:          cp.ID,
+		SessionID:   cp.SessionID,
+		TopicID:     cp.TopicID,
+		Kind:        cp.Kind,
+		Title:       cp.Title,
+		Subtitle:    cp.Subtitle,
+		Version:     cp.Version,
+		Sources:     cp.Sources,
+		OptionsJSON: string(cp.Options),
+		DataJSON:    string(cp.Data),
+		Removed:     cp.Removed,
+		Position:    cp.Position,
+		CreatedAt:   cp.CreatedAt.UTC().Truncate(time.Millisecond),
+		UpdatedAt:   cp.UpdatedAt.UTC().Truncate(time.Millisecond),
+	}
+	filter := bson.D{
+		{Key: "session_id", Value: doc.SessionID},
+		{Key: "id", Value: doc.ID},
+		{Key: "version", Value: bson.D{{Key: "$lte", Value: doc.Version}}},
+	}
+	_, err := m.db.Collection(colVizs).UpdateOne(ctx, filter, bson.D{{Key: "$set", Value: doc}}, options.UpdateOne().SetUpsert(true))
+	if err != nil {
+		if mongo.IsDuplicateKeyError(err) {
+			return ErrConflict
+		}
+		return fmt.Errorf("store upsert viz: %w", err)
+	}
+	return nil
+}
+
+func (m *Mongo) ListViz(ctx context.Context, sessionID string, includeRemoved bool) ([]canvas.Viz, error) {
+	filter := bson.D{{Key: "session_id", Value: sessionID}}
+	if !includeRemoved {
+		filter = append(filter, bson.E{Key: "removed", Value: false})
+	}
+	opts := options.Find().SetSort(bson.D{{Key: "position", Value: 1}, {Key: "created_at", Value: 1}, {Key: "id", Value: 1}})
+	cur, err := m.db.Collection(colVizs).Find(ctx, filter, opts)
+	if err != nil {
+		return nil, fmt.Errorf("store list viz: %w", err)
+	}
+	defer cur.Close(ctx)
+
+	out := make([]canvas.Viz, 0)
+	for cur.Next(ctx) {
+		var doc mongoViz
+		if err := cur.Decode(&doc); err != nil {
+			return nil, fmt.Errorf("store decode viz: %w", err)
+		}
+		sources := doc.Sources
+		if sources == nil {
+			sources = []canvas.Source{}
+		}
+		var optsRaw json.RawMessage
+		if doc.OptionsJSON != "" {
+			optsRaw = json.RawMessage(doc.OptionsJSON)
+		}
+		out = append(out, canvas.Viz{
+			ID:        doc.ID,
+			SessionID: doc.SessionID,
+			TopicID:   doc.TopicID,
+			Kind:      doc.Kind,
+			Title:     doc.Title,
+			Subtitle:  doc.Subtitle,
+			Version:   doc.Version,
+			Sources:   sources,
+			Options:   optsRaw,
+			Data:      json.RawMessage(doc.DataJSON),
+			Removed:   doc.Removed,
+			Position:  doc.Position,
+			CreatedAt: doc.CreatedAt.UTC(),
+			UpdatedAt: doc.UpdatedAt.UTC(),
+		})
+	}
+	if err := cur.Err(); err != nil {
+		return nil, fmt.Errorf("store list viz cursor: %w", err)
+	}
+	return out, nil
+}
+
+func (m *Mongo) AppendSegment(ctx context.Context, seg *canvas.TranscriptSegment) error {
+	if _, err := m.db.Collection(colSegments).InsertOne(ctx, seg); err != nil {
+		if mongo.IsDuplicateKeyError(err) {
+			return ErrAlreadyExists
+		}
+		return fmt.Errorf("store append segment: %w", err)
+	}
+	return nil
+}
+
+func (m *Mongo) ListSegments(ctx context.Context, sessionID string, sinceSeq int64) ([]canvas.TranscriptSegment, error) {
+	filter := bson.D{{Key: "session_id", Value: sessionID}}
+	if sinceSeq > 0 {
+		filter = append(filter, bson.E{Key: "seq", Value: bson.D{{Key: "$gt", Value: sinceSeq}}})
+	}
+	opts := options.Find().SetSort(bson.D{{Key: "seq", Value: 1}, {Key: "start_ms", Value: 1}})
+	cur, err := m.db.Collection(colSegments).Find(ctx, filter, opts)
+	if err != nil {
+		return nil, fmt.Errorf("store list segments: %w", err)
+	}
+	defer cur.Close(ctx)
+
+	out := make([]canvas.TranscriptSegment, 0)
+	for cur.Next(ctx) {
+		var seg canvas.TranscriptSegment
+		if err := cur.Decode(&seg); err != nil {
+			return nil, fmt.Errorf("store decode segment: %w", err)
+		}
+		out = append(out, seg)
+	}
+	if err := cur.Err(); err != nil {
+		return nil, fmt.Errorf("store list segments cursor: %w", err)
+	}
+	return out, nil
+}
+
+func (m *Mongo) PutAsset(ctx context.Context, a *canvas.Asset) error {
+	cp := cloneAsset(*a)
+	cp.CreatedAt = cp.CreatedAt.UTC().Truncate(time.Millisecond)
+	if !cp.UpdatedAt.IsZero() {
+		cp.UpdatedAt = cp.UpdatedAt.UTC().Truncate(time.Millisecond)
+	}
+	filter := bson.D{{Key: "session_id", Value: cp.SessionID}, {Key: "id", Value: cp.ID}}
+	_, err := m.db.Collection(colAssets).UpdateOne(ctx, filter, bson.D{{Key: "$set", Value: cp}}, options.UpdateOne().SetUpsert(true))
+	if err != nil {
+		return fmt.Errorf("store put asset: %w", err)
+	}
+	return nil
+}
+
+func (m *Mongo) GetAsset(ctx context.Context, sessionID, assetID string) (*canvas.Asset, error) {
+	var a canvas.Asset
+	err := m.db.Collection(colAssets).FindOne(ctx, bson.D{{Key: "session_id", Value: sessionID}, {Key: "id", Value: assetID}}).Decode(&a)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store get asset: %w", err)
+	}
+	return &a, nil
+}
+
+func (m *Mongo) ListAssets(ctx context.Context, sessionID, origin string, limit int, cursor string) ([]canvas.Asset, string, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	filter := bson.D{{Key: "session_id", Value: sessionID}}
+	if origin != "" {
+		filter = append(filter, bson.E{Key: "origin", Value: origin})
+	}
+	if cursor != "" {
+		ts, id, err := decodeCursor(cursor)
+		if err != nil {
+			return nil, "", err
+		}
+		filter = append(filter, bson.E{Key: "$or", Value: bson.A{
+			bson.D{{Key: "created_at", Value: bson.D{{Key: "$lt", Value: ts}}}},
+			bson.D{{Key: "created_at", Value: ts}, {Key: "id", Value: bson.D{{Key: "$lt", Value: id}}}},
+		}})
+	}
+
+	opts := options.Find().
+		SetSort(bson.D{{Key: "created_at", Value: -1}, {Key: "id", Value: -1}}).
+		SetLimit(int64(limit + 1))
+
+	cur, err := m.db.Collection(colAssets).Find(ctx, filter, opts)
+	if err != nil {
+		return nil, "", fmt.Errorf("store list assets: %w", err)
+	}
+	defer cur.Close(ctx)
+
+	out := make([]canvas.Asset, 0)
+	for cur.Next(ctx) {
+		var a canvas.Asset
+		if err := cur.Decode(&a); err != nil {
+			return nil, "", fmt.Errorf("store decode asset: %w", err)
+		}
+		out = append(out, a)
+	}
+	if err := cur.Err(); err != nil {
+		return nil, "", fmt.Errorf("store list assets cursor: %w", err)
+	}
+
+	var nextCursor string
+	if len(out) > limit {
+		out = out[:limit]
+		last := out[len(out)-1]
+		nextCursor = encodeCursor(last.CreatedAt, last.ID)
+	}
+	return out, nextCursor, nil
+}
+
+func (m *Mongo) DeleteAsset(ctx context.Context, sessionID, assetID string) error {
+	res, err := m.db.Collection(colAssets).DeleteOne(ctx, bson.D{{Key: "session_id", Value: sessionID}, {Key: "id", Value: assetID}})
+	if err != nil {
+		return fmt.Errorf("store delete asset: %w", err)
+	}
+	if res.DeletedCount == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (m *Mongo) NextSeq(ctx context.Context, sessionID string) (int64, error) {
+	var res struct {
+		Seq int64 `bson:"seq"`
+	}
+	opts := options.FindOneAndUpdate().
+		SetReturnDocument(options.After).
+		SetProjection(bson.D{{Key: "seq", Value: 1}})
+	err := m.db.Collection(colSessions).FindOneAndUpdate(
+		ctx,
+		bson.D{{Key: "id", Value: sessionID}},
+		bson.D{{Key: "$inc", Value: bson.D{{Key: "seq", Value: 1}}}},
+		opts,
+	).Decode(&res)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("store next seq: %w", err)
+	}
+	return res.Seq, nil
+}
+
+type mongoEvent struct {
+	Type        string    `bson:"type"`
+	SessionID   string    `bson:"session_id"`
+	Seq         int64     `bson:"seq"`
+	At          time.Time `bson:"at"`
+	PayloadJSON string    `bson:"payload_json,omitempty"`
+}
+
+func (m *Mongo) AppendEvent(ctx context.Context, ev canvas.Event) error {
+	doc := mongoEvent{
+		Type:        ev.Type,
+		SessionID:   ev.SessionID,
+		Seq:         ev.Seq,
+		At:          ev.At.UTC().Truncate(time.Millisecond),
+		PayloadJSON: string(ev.Payload),
+	}
+	if _, err := m.db.Collection(colEvents).InsertOne(ctx, doc); err != nil {
+		if mongo.IsDuplicateKeyError(err) {
+			return ErrConflict
+		}
+		return fmt.Errorf("store append event: %w", err)
+	}
+	return nil
+}
+
+func (m *Mongo) EventsAfter(ctx context.Context, sessionID string, afterSeq int64, limit int) ([]canvas.Event, error) {
+	filter := bson.D{
+		{Key: "session_id", Value: sessionID},
+		{Key: "seq", Value: bson.D{{Key: "$gt", Value: afterSeq}}},
+	}
+	opts := options.Find().SetSort(bson.D{{Key: "seq", Value: 1}})
+	if limit > 0 {
+		opts.SetLimit(int64(limit))
+	}
+	cur, err := m.db.Collection(colEvents).Find(ctx, filter, opts)
+	if err != nil {
+		return nil, fmt.Errorf("store events after: %w", err)
+	}
+	defer cur.Close(ctx)
+
+	out := make([]canvas.Event, 0)
+	for cur.Next(ctx) {
+		var doc mongoEvent
+		if err := cur.Decode(&doc); err != nil {
+			return nil, fmt.Errorf("store decode event: %w", err)
+		}
+		var payload json.RawMessage
+		if doc.PayloadJSON != "" {
+			payload = json.RawMessage(doc.PayloadJSON)
+		}
+		out = append(out, canvas.Event{
+			Type:      doc.Type,
+			SessionID: doc.SessionID,
+			Seq:       doc.Seq,
+			At:        doc.At.UTC(),
+			Payload:   payload,
+		})
+	}
+	if err := cur.Err(); err != nil {
+		return nil, fmt.Errorf("store events after cursor: %w", err)
+	}
+	return out, nil
+}
