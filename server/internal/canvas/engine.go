@@ -516,7 +516,14 @@ func (e *Engine) CreatePendingHTMLViz(ctx context.Context, topicID, title, subti
 // structure while images are generating, then as each F13 image finishes, and finally with
 // status ready) only while expectedVersion is still current.
 func (e *Engine) UpdateHTMLVizIfVersion(ctx context.Context, vizID string, expectedVersion int, title, subtitle string, data json.RawMessage, sources []Source, status string) (Viz, error) {
-	if err := ValidateVizData(KindHTML, data); err != nil {
+	return e.UpdateProgressiveVizIfVersion(ctx, KindHTML, vizID, expectedVersion, title, subtitle, data, sources, status)
+}
+
+// UpdateProgressiveVizIfVersion is UpdateHTMLVizIfVersion for any kind whose data fills in
+// over several versions (html pages, infographics): viz.replaced when the kind changes,
+// viz.updated otherwise.
+func (e *Engine) UpdateProgressiveVizIfVersion(ctx context.Context, kind, vizID string, expectedVersion int, title, subtitle string, data json.RawMessage, sources []Source, status string) (Viz, error) {
+	if err := ValidateVizData(kind, data); err != nil {
 		return Viz{}, err
 	}
 	e.mu.Lock()
@@ -531,7 +538,7 @@ func (e *Engine) UpdateHTMLVizIfVersion(ctx context.Context, vizID string, expec
 	}
 
 	prevKind := v.Kind
-	v.Kind = KindHTML
+	v.Kind = kind
 	if strings.TrimSpace(title) != "" {
 		v.Title = title
 	}
@@ -548,15 +555,15 @@ func (e *Engine) UpdateHTMLVizIfVersion(ctx context.Context, vizID string, expec
 	v.UpdatedAt = e.now().UTC().Truncate(time.Millisecond)
 	seq, err := e.store.NextSeq(ctx, e.session.ID)
 	if err != nil {
-		return Viz{}, fmt.Errorf("next seq for html viz update: %w", err)
+		return Viz{}, fmt.Errorf("next seq for %s viz update: %w", kind, err)
 	}
 	v.UpdatedSeq = seq
 	if err := e.store.UpsertViz(ctx, &v); err != nil {
-		return Viz{}, fmt.Errorf("upsert html viz: %w", err)
+		return Viz{}, fmt.Errorf("upsert %s viz: %w", kind, err)
 	}
 	e.vizs[v.ID] = v
 
-	if prevKind != KindHTML {
+	if prevKind != kind {
 		if err := e.emitAtLocked(ctx, seq, EventVizReplaced, VizReplacedPayload{
 			Viz:          v,
 			PreviousKind: prevKind,

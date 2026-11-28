@@ -18,7 +18,7 @@ const (
 // ValidKind reports whether kind is one of the VizKind values in api/openapi.yaml.
 func ValidKind(kind string) bool {
 	switch kind {
-	case KindBar, KindComparisonTable, KindCards, KindTimeline, KindTree, KindNetwork, KindMap, KindScatter, KindSVG, KindHTML:
+	case KindBar, KindComparisonTable, KindCards, KindTimeline, KindTree, KindNetwork, KindMap, KindScatter, KindSVG, KindHTML, KindInfographic:
 		return true
 	default:
 		return false
@@ -29,7 +29,7 @@ func ValidKind(kind string) bool {
 // Error messages are written to be actionable by an LLM fixing a tool call.
 func ValidateVizData(kind string, data json.RawMessage) error {
 	if !ValidKind(kind) {
-		return fmt.Errorf("unknown viz kind %q; expected one of bar, comparison_table, cards, timeline, tree, network, map, scatter, svg, html", kind)
+		return fmt.Errorf("unknown viz kind %q; expected one of bar, comparison_table, cards, timeline, tree, network, map, scatter, svg, html, infographic", kind)
 	}
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
@@ -53,6 +53,8 @@ func ValidateVizData(kind string, data json.RawMessage) error {
 		return validateComparisonTableData(trimmed)
 	case KindHTML:
 		return validateHTMLData(trimmed)
+	case KindInfographic:
+		return validateInfographicData(trimmed)
 	default:
 		return nil
 	}
@@ -67,6 +69,19 @@ func validateHTMLData(data json.RawMessage) error {
 	}
 	if strings.TrimSpace(spec.HTML) == "" {
 		return fmt.Errorf("html data requires non-empty \"html\" string")
+	}
+	return nil
+}
+
+func validateInfographicData(data json.RawMessage) error {
+	var spec struct {
+		DSL string `json:"dsl"`
+	}
+	if err := json.Unmarshal(data, &spec); err != nil {
+		return fmt.Errorf("invalid infographic data: %w", err)
+	}
+	if !strings.HasPrefix(strings.TrimSpace(spec.DSL), "infographic ") {
+		return fmt.Errorf("infographic data requires \"dsl\" starting with \"infographic <template>\"")
 	}
 	return nil
 }

@@ -49,6 +49,7 @@ const (
 	KindScatter         = "scatter"
 	KindSVG             = "svg"
 	KindHTML            = "html"
+	KindInfographic     = "infographic"
 )
 
 // Viz statuses matching VizStatus in api/openapi.yaml.
