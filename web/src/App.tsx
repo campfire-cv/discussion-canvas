@@ -4,6 +4,7 @@ import { itemsAtom, moveItemAtom, pageHeadingAtom, raiseItemAtom } from './canva
 import { InfiniteCanvas } from './canvas/InfiniteCanvas'
 import { useSession } from './session/useSession'
 import { ListeningIndicator } from './ui/ListeningIndicator'
+import { SlideStrip } from './ui/SlideStrip'
 import { TranscriptReplay } from './ui/TranscriptReplay'
 import { Waveform } from './ui/Waveform'
 import { useCanvasEvents } from './ws/useCanvasEvents'
@@ -53,6 +54,7 @@ function App() {
         onMoveItem={moveItem}
         onDragStart={raiseItem}
       />
+      <SlideStrip />
       {replayMode ? <TranscriptReplay socket={socket} /> : (
         <>
           <ListeningIndicator status={micStatus} />

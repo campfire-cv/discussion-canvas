@@ -34,22 +34,26 @@ import { fitTo, type Viewport, type ViewSize } from './viewport'
 export const itemsAtom = atom<CanvasItem[]>([])
 
 export const activeTopicTitleAtom = atom('')
-type CanvasPage = { title: string; style: PageStyle }
-const vizPagesAtom = atom(new Map<string, CanvasPage>())
 
-function nextPageStyle(pages: Map<string, CanvasPage>): PageStyle {
-  const latest = Array.from(pages.values()).at(-1)
-  return latest?.style === 'standard' ? 'editorial' : 'standard'
+/**
+ * Each viz's page treatment, by id, in creation order. Kept outside `itemsAtom`
+ * so a viz keeps the style it was given when it is replaced or re-laid out.
+ */
+const vizPageStylesAtom = atom(new Map<string, PageStyle>())
+
+function nextPageStyle(styles: Map<string, PageStyle>): PageStyle {
+  return Array.from(styles.values()).at(-1) === 'standard' ? 'editorial' : 'standard'
 }
 
 /**
- * The heading in the canvas's top-left corner: the newest page's title, or the
- * active topic until the first visualization names a page.
+ * The heading in the canvas's top-left corner: the title of the discussion
+ * itself — the active topic, as `topic.set` names it.
+ *
+ * Deliberately *not* a visualization's title: every slide prints its own
+ * heading (`positionInfographic` takes `viz.title`, an SVG draws it), so
+ * repeating it in the corner said the same thing twice.
  */
-export const pageHeadingAtom = atom((get) => {
-  const newest = Array.from(get(vizPagesAtom).values()).at(-1)
-  return newest?.title ?? (get(activeTopicTitleAtom) || 'precis')
-})
+export const pageHeadingAtom = atom((get) => get(activeTopicTitleAtom) || 'precis')
 
 /**
  * Pan and zoom. An atom rather than local state in `<InfiniteCanvas>` because
@@ -66,6 +70,13 @@ function viewSize(): ViewSize {
   return { width: window.innerWidth, height: window.innerHeight }
 }
 
+/**
+ * The viz the camera last flew to — the one the user is looking at. Read by
+ * the thumbnail strip to mark the current slide; it is not where the viewport
+ * is, since any pan or zoom moves away from it without changing it.
+ */
+export const focusedVizIdAtom = atom<string | null>(null)
+
 /** Cancels the flight in progress, if any. Module-level: there is only one camera. */
 let cancelFlight: (() => void) | null = null
 
@@ -73,6 +84,7 @@ let cancelFlight: (() => void) | null = null
 export const focusItemAtom = atom(null, (get, set, item: CanvasItem) => {
   const view = viewSize()
   cancelFlight?.()
+  set(focusedVizIdAtom, item.id)
   cancelFlight = flyTo(get(viewportAtom), fitTo(item, view), view, (vp) =>
     set(viewportAtom, vp),
   )
@@ -142,20 +154,21 @@ function picture(viz: Viz): CanvasPicture | null {
  */
 export const applySnapshotAtom = atom(null, (get, set, snap: CanvasSnapshot) => {
   const items: CanvasItem[] = []
-  const previous = get(vizPagesAtom)
-  const pages = new Map<string, CanvasPage>()
+  const previous = get(vizPageStylesAtom)
+  const styles = new Map<string, PageStyle>()
   for (const viz of snap.visualizations) {
     if (viz.removed || (viz.kind !== 'svg' && viz.kind !== 'infographic')) continue
-    const pageStyle = previous.get(viz.id)?.style ?? nextPageStyle(pages)
-    pages.set(viz.id, { title: viz.title, style: pageStyle })
+    const pageStyle = previous.get(viz.id) ?? nextPageStyle(styles)
+    styles.set(viz.id, pageStyle)
     const shown = picture(viz)
     if (!shown) continue
     items.push({ id: viz.id, pageStyle, ...shown, ...placeRightOf(items[items.length - 1], shown) })
   }
   set(activeTopicTitleAtom, snap.topics.find((topic) => topic.id === snap.active_topic_id)?.title ?? '')
-  set(vizPagesAtom, pages)
+  set(vizPageStylesAtom, styles)
   set(itemsAtom, items)
   const newest = items[items.length - 1]
+  set(focusedVizIdAtom, null)
   if (newest) set(focusItemAtom, newest)
 })
 
@@ -174,11 +187,10 @@ export const upsertVizAtom = atom(null, (get, set, viz: Viz) => {
     set(removeVizAtom, viz.id)
     return
   }
-  const pages = get(vizPagesAtom)
-  const page = pages.get(viz.id)
-  const pageStyle = page?.style ?? nextPageStyle(pages)
-  if (page?.title !== viz.title) {
-    set(vizPagesAtom, new Map(pages).set(viz.id, { title: viz.title, style: pageStyle }))
+  const styles = get(vizPageStylesAtom)
+  const pageStyle = styles.get(viz.id) ?? nextPageStyle(styles)
+  if (!styles.has(viz.id)) {
+    set(vizPageStylesAtom, new Map(styles).set(viz.id, pageStyle))
   }
 
   const shown = picture(viz)
@@ -215,16 +227,17 @@ export const upsertVizAtom = atom(null, (get, set, viz: Viz) => {
 
 /** Applies `viz.removed`: off the canvas (the server keeps it in history). */
 export const removeVizAtom = atom(null, (get, set, vizId: string) => {
-  const pages = get(vizPagesAtom)
-  if (pages.has(vizId)) {
-    const remaining = new Map(pages)
+  const styles = get(vizPageStylesAtom)
+  if (styles.has(vizId)) {
+    const remaining = new Map(styles)
     remaining.delete(vizId)
-    set(vizPagesAtom, remaining)
+    set(vizPageStylesAtom, remaining)
   }
   const items = get(itemsAtom)
   if (items.some((item) => item.id === vizId)) {
     set(itemsAtom, items.filter((item) => item.id !== vizId))
   }
+  if (get(focusedVizIdAtom) === vizId) set(focusedVizIdAtom, null)
 })
 
 /** Applies `viz.focus`: the agent asking for a viz to be brought into view. */

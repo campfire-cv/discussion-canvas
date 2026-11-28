@@ -26,9 +26,11 @@
 }
 
 /* Something has arrived from the backend — the canvas is the content now and
-   the waveform steps back to a strip along the bottom. */
+   the waveform steps back to a strip along the bottom. It docks *above* the
+   slide thumbnails, which appear under exactly the same condition (the canvas
+   has at least one viz on it), so the offset can be a constant. */
 .waveform--docked {
-  top: calc(100% - 66px);
+  top: calc(100% - 134px);
   width: min(440px, 56vw);
   height: 44px;
   transform: translate(-50%, -50%);
