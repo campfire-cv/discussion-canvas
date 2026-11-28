@@ -165,7 +165,7 @@ type Viz struct {
 	Status         string `json:"status,omitempty" bson:"status,omitempty"`
 	PendingAssetID string `json:"pending_asset_id,omitempty" bson:"pending_asset_id,omitempty"`
 	StatusDetail   string `json:"status_detail,omitempty" bson:"status_detail,omitempty"`
-	Position     int    `json:"-" bson:"position"`
+	Position       int    `json:"-" bson:"position"`
 	// CreatedSeq / UpdatedSeq are the session event seqs of the viz's creation and its
 	// latest change (update, replace, remove). Transcript segments share the same seq
 	// space, so the agent's conversation timeline can show where each change happened.
