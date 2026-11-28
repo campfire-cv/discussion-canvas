@@ -25,8 +25,8 @@
 .replay-panel:not([open]) { width: max-content; }
 .replay-panel summary { padding: 0.5rem 0.75rem; cursor: pointer; font-weight: 600; }
 .replay-panel summary span { font-weight: 400; }
-.replay-panel form { display: grid; gap: 0.5rem; padding: 0.25rem 0.75rem 0.75rem; }
-.replay-panel form p { margin: 0; }
+.replay-panel .replay-body { display: grid; gap: 0.5rem; padding: 0.25rem 0.75rem 0.75rem; }
+.replay-panel .replay-body p { margin: 0; }
 .replay-panel textarea {
   width: 100%;
   padding: 0.5rem;
@@ -37,15 +37,19 @@
   resize: vertical;
 }
 
+.replay-demos { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .replay-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+.replay-demos button,
 .replay-actions button {
   padding: 0.3rem 0.75rem;
   border: 1px solid var(--btn-border);
   border-radius: 0.35rem;
   cursor: pointer;
 }
+.replay-demos button:disabled,
 .replay-actions button:disabled { opacity: 0.55; cursor: default; }
 .replay-actions a { margin-left: auto; text-decoration: underline; }
+.replay-demos button:enabled:hover,
 .replay-actions button:enabled:hover,
 .replay-entry:hover { background: var(--btn-bg-hover); }
 

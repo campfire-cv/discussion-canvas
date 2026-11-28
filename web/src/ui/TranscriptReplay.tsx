@@ -1,5 +1,6 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState } from 'react'
 import type { ClientMessage, ErrorPayload, ReplayStatusPayload, ServerEvent } from '../ws/protocol'
+import { demoTranscripts } from './demoTranscripts'
 import './replay.css'
 
 const replayErrors = new Set(['replay_invalid', 'replay_busy', 'replay_failed'])
@@ -44,8 +45,7 @@ export function TranscriptReplay({ socket }: { socket: WebSocket | null }) {
     }
   }, [socket])
 
-  function play(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+  function play(script: string) {
     if (!script.trim() || playing || socket?.readyState !== WebSocket.OPEN) return
     const message: ClientMessage = { type: 'transcript.replay.start', script }
     const frame = JSON.stringify(message)
@@ -76,10 +76,22 @@ export function TranscriptReplay({ socket }: { socket: WebSocket | null }) {
       <a className='replay-entry' href='/'>Live canvas</a>
       <details className='replay-panel' open>
         <summary>Transcript replay{playing && <span> · Playing</span>}</summary>
-        <form onSubmit={play}>
-          <label htmlFor='replay-script'>Paste a transcript</label>
+        <div className='replay-body'>
+          <div className='replay-demos'>
+            {demoTranscripts.map((demo) => (
+              <button
+                key={demo.name}
+                type='button'
+                onClick={() => play(demo.script)}
+                disabled={!socket || playing}
+              >
+                {demo.name}
+              </button>
+            ))}
+          </div>
           <textarea
             id='replay-script'
+            aria-label='Transcript'
             value={script}
             onChange={(event) => setScript(event.target.value)}
             readOnly={playing}
@@ -90,13 +102,13 @@ export function TranscriptReplay({ socket }: { socket: WebSocket | null }) {
           />
           <p id='replay-format'>Each line plays after its delay. Untimed lines wait 1.5 seconds.</p>
           <div className='replay-actions'>
-            <button type='submit' disabled={!socket || !script.trim() || playing}>Play</button>
+            <button type='button' onClick={() => play(script)} disabled={!socket || !script.trim() || playing}>Play</button>
             {playing && <button type='button' onClick={stop}>Stop</button>}
             <a href='/?replay=1'>New replay</a>
           </div>
           {status && <p role='status'>{status}</p>}
           {playback.state === 'error' && <p role='alert'>{playback.message}</p>}
-        </form>
+        </div>
       </details>
     </>
   )
