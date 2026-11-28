@@ -50,7 +50,7 @@ button:disabled { opacity: .45; cursor: default; }
 .viz.generating .status { display: block; color: var(--accent); }
 .viz.generating .status::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: currentColor; animation: pulse 1s ease-in-out infinite alternate; }
 .viz.generating.empty-pending img, .viz.generating.empty-pending .html-page, .viz.generating.empty-pending pre.nodata { display: none; }
-.viz.generating.empty-pending .status { min-height: 120px; display: flex; align-items: center; justify-content: center; }
+.viz.generating.empty-pending .status { text-align: center; }
 .viz.failed .status { display: block; color: #c0392b; }
 @keyframes pulse { from { opacity: .25; } to { opacity: 1; } }
 .viz img.svg-img { display: block; width: 100%; background: #fff; min-height: 120px; }
@@ -87,7 +87,8 @@ button:disabled { opacity: .45; cursor: default; }
 #viewer .stage .viewer-html .dc-figure--hero .dc-img { max-height: 420px; }
 .viz pre.nodata { margin: 0; padding: 8px; font: 11px/1.4 var(--mono); color: var(--muted); max-height: 260px; overflow: auto; white-space: pre-wrap; }
 .viz .meta { padding: 6px 8px; font-size: 12px; display: flex; justify-content: space-between; gap: 6px; }
-.viz .meta b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viz .page-title { margin: 0; padding: 8px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.viz.generating.empty-pending .page-title { min-height: 120px; display: grid; place-items: center; text-align: center; font-size: 22px; }
 .empty { color: var(--muted); text-align: center; padding: 40px 12px; }
 .topic { padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); }
 .topic.active { border-color: var(--accent); }
@@ -346,6 +347,7 @@ function onEvent(ev) {
     case 'topic.updated':
       state.topics.set(p.topic.id, p.topic); break;
     case 'page.title':
+      if (state.viz.has(p.viz_id)) state.viz.get(p.viz_id).title = p.title;
       addCanvasLine(`page.title ${p.viz_id} "${p.title}"`); break;
     case 'asset.created':
       addCanvasLine(`asset ready ${p.asset && p.asset.id}`); break;
@@ -462,7 +464,7 @@ function render() {
       if (!el) {
         c.querySelector('.empty')?.remove();
         el = document.createElement('div'); el.className = 'viz'; el.dataset.id = v.id;
-        el.innerHTML = '<img class="svg-img" alt=""><div class="html-page" hidden></div><pre class="nodata" hidden></pre><div class="status"></div><div class="meta"><b></b><span class="row"><span class="pill"></span><button class="expand" title="Show full size">⤢</button></span></div>';
+        el.innerHTML = '<h3 class="page-title"></h3><img class="svg-img" alt=""><div class="html-page" hidden></div><pre class="nodata" hidden></pre><div class="status"></div><div class="meta"><span class="row"><span class="pill"></span><button class="expand" title="Show full size">⤢</button></span></div>';
         el.querySelector('.expand').onclick = (ev) => { ev.stopPropagation(); openViewer(state.viz.get(v.id)); };
         el.ondblclick = () => openViewer(state.viz.get(v.id));
         el.querySelector('img.svg-img').onerror = (ev) => { ev.target.alt = 'SVG failed to load: ' + ev.target.dataset.src; };
@@ -500,19 +502,21 @@ function render() {
       }
       img.hidden = !url;
       const hasContent = !!(url || hasHtml);
+      const hasLayout = v.kind === 'infographic' && v.data?.items?.length;
       const nd = el.querySelector('pre.nodata');
       nd.hidden = hasContent;
       if (!hasContent) nd.textContent = `kind "${v.kind}" — data:\n` + pretty(v.data);
       const st = el.querySelector('.status');
       el.classList.toggle('generating', v.status === 'generating');
-      el.classList.toggle('empty-pending', v.status === 'generating' && !hasContent);
+      el.classList.toggle('empty-pending', v.status === 'generating' && !hasContent && !hasLayout);
       el.classList.toggle('failed', v.status === 'failed');
       st.textContent = v.status === 'generating'
         ? (isHtml ? htmlProgressText(v) : (url ? 'Redrawing' : 'Drawing') + (v.pending_asset_id ? ` (${v.pending_asset_id})` : '') + '…')
         : v.status === 'failed' ? 'Failed: ' + (v.status_detail || 'unknown error') : '';
       const topic = state.topics.get(v.topic_id);
-      el.querySelector('b').textContent = v.title;
-      el.querySelector('b').title = topic ? 'topic: ' + topic.title : '';
+      const title = el.querySelector('.page-title');
+      title.textContent = v.title;
+      title.title = topic ? 'topic: ' + topic.title : '';
       el.querySelector('.pill').textContent = `${v.id} · v${v.version}`;
       el.querySelector('.expand').disabled = !hasContent;
       el.classList.toggle('removed', !!v.removed);

@@ -1,6 +1,6 @@
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useMicStream } from './audio/useMicStream'
-import { itemsAtom, moveItemAtom, raiseItemAtom } from './canvas/atoms'
+import { itemsAtom, moveItemAtom, pageHeadingAtom, raiseItemAtom } from './canvas/atoms'
 import { InfiniteCanvas } from './canvas/InfiniteCanvas'
 import { useSession } from './session/useSession'
 import { ListeningIndicator } from './ui/ListeningIndicator'
@@ -12,6 +12,7 @@ function App() {
   // stable, so the handlers need no `useCallback`. The canvas starts empty and
   // only the server puts anything on it.
   const items = useAtomValue(itemsAtom)
+  const heading = useAtomValue(pageHeadingAtom)
   const moveItem = useSetAtom(moveItemAtom)
   const raiseItem = useSetAtom(raiseItemAtom)
 
@@ -34,7 +35,9 @@ function App() {
 
   return (
     <>
-      <h1 className='absolute z-10 top-0 left-0 pointer-events-none pt-5 pl-8 text-3xl font-medium tracking-wider'>precis</h1>
+      <h1 className='canvas-heading' data-centered={heading.centered} aria-live='polite'>
+        {heading.title}
+      </h1>
       {sessionError && (
         <p
           role='alert'

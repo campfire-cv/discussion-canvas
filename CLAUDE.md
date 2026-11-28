@@ -156,7 +156,10 @@ The React canvas displays `svg` and `infographic` visualizations. A standalone S
 `{asset_id, content_url}`. An infographic uses `{layout, items, icons}` with optional description
 and unit. Items reference F13 asset slots by `icon_id`. Once planned, the layout and slot statuses
 arrive as `viz.updated` events under the same visualization id. The React canvas loads each SVG
-as an SVG `<image>` when its slot is ready. The test bench also supports existing `html` pages.
+as an SVG `<image>` when its slot is ready. The initial topic title appears in the center as soon
+as `topic.set` arrives. A new visualization supplies the heading for its page, and the heading
+moves to the top when the SVG or infographic layout is available. The test bench also supports
+existing `html` pages and displays their titles before the HTML arrives.
 
 ## Persistence & assets
 

@@ -106,8 +106,8 @@ function sizeToBox(canvas: HTMLCanvasElement) {
  * while the permission prompt is up.
  *
  * `centered` is the empty-canvas state: nothing has arrived from the backend
- * yet, so the waveform is the whole screen's content and sits in the middle at
- * 80% width. Once the first viz lands it docks to the bottom edge. Only the
+ * yet, so the waveform sits below the title at 80% width. Once the first viz
+ * lands it docks to the bottom edge. Only the
  * class changes — the resize observer picks the new box up and the audio graph
  * is left alone.
  */

@@ -1,6 +1,7 @@
 import { useSetAtom } from 'jotai'
 import { useEffect } from 'react'
 import {
+  activeTopicTitleAtom,
   applySnapshotAtom,
   focusVizAtom,
   removeVizAtom,
@@ -10,6 +11,7 @@ import type {
   CanvasSnapshot,
   ErrorPayload,
   ServerEvent,
+  TopicSetPayload,
   VizCreatedPayload,
   VizFocusPayload,
   VizRemovedPayload,
@@ -31,6 +33,7 @@ import type {
  */
 export function useCanvasEvents(socket: WebSocket | null): void {
   const applySnapshot = useSetAtom(applySnapshotAtom)
+  const setActiveTopicTitle = useSetAtom(activeTopicTitleAtom)
   const upsertViz = useSetAtom(upsertVizAtom)
   const removeViz = useSetAtom(removeVizAtom)
   const focusViz = useSetAtom(focusVizAtom)
@@ -66,6 +69,9 @@ export function useCanvasEvents(socket: WebSocket | null): void {
           applySnapshot(snap)
           break
         }
+        case 'topic.set':
+          setActiveTopicTitle((event.payload as TopicSetPayload).topic.title)
+          break
         case 'viz.created':
           upsertViz((event.payload as VizCreatedPayload).viz)
           break
@@ -87,7 +93,7 @@ export function useCanvasEvents(socket: WebSocket | null): void {
           break
         }
         default:
-          // transcript, topic.*, layout.updated, agent.*, asset.*, pong:
+          // transcript, topic.updated, layout.updated, agent.*, asset.*, pong:
           // nothing on the canvas depends on them yet.
           break
       }
@@ -95,5 +101,5 @@ export function useCanvasEvents(socket: WebSocket | null): void {
 
     socket.addEventListener('message', onMessage)
     return () => socket.removeEventListener('message', onMessage)
-  }, [socket, applySnapshot, upsertViz, removeViz, focusViz])
+  }, [socket, applySnapshot, setActiveTopicTitle, upsertViz, removeViz, focusViz])
 }

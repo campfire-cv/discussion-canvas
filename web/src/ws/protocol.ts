@@ -145,6 +145,7 @@ export type CanvasSnapshot = {
   agent_status: string
 }
 
+export type TopicSetPayload = { topic: Topic; previous_topic_id: string | null }
 export type VizCreatedPayload = { viz: Viz; near_viz_id?: string }
 export type VizUpdatedPayload = { viz: Viz }
 export type VizReplacedPayload = { viz: Viz; previous_kind: string }

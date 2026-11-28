@@ -33,6 +33,18 @@ import { fitTo, type Viewport, type ViewSize } from './viewport'
  */
 export const itemsAtom = atom<CanvasItem[]>([])
 
+export const activeTopicTitleAtom = atom('')
+const vizTitlesAtom = atom(new Map<string, string>())
+
+/** The newest page's title can arrive before there is a canvas item to draw. */
+export const pageHeadingAtom = atom((get) => {
+  const newest = Array.from(get(vizTitlesAtom)).at(-1)
+  if (!newest) return { title: get(activeTopicTitleAtom) || 'precis', centered: true }
+
+  const [id, title] = newest
+  return { title, centered: !get(itemsAtom).some((item) => item.id === id) }
+})
+
 /**
  * Pan and zoom. An atom rather than local state in `<InfiniteCanvas>` because
  * things outside the canvas need it: auto-placement puts new items where the
@@ -84,6 +96,7 @@ function picture(viz: Viz): CanvasPicture | null {
     const raw = viz.data as Partial<InfographicData> | undefined
     const data = raw?.layout && raw.items?.length && Array.isArray(raw.icons)
       ? raw as InfographicData : undefined
+    if (!data && viz.status === 'generating') return null
     const layout = data && positionInfographic(data)
     return {
       kind: 'infographic',
@@ -95,6 +108,7 @@ function picture(viz: Viz): CanvasPicture | null {
       title: viz.title,
     }
   }
+  if (viz.kind !== 'svg') return null
   const data = (viz.data ?? null) as SvgVizData | null
   if (!data?.content_url) return null
   return {
@@ -117,11 +131,17 @@ function picture(viz: Viz): CanvasPicture | null {
  */
 export const applySnapshotAtom = atom(null, (_get, set, snap: CanvasSnapshot) => {
   const items: CanvasItem[] = []
+  const titles = new Map<string, string>()
   for (const viz of snap.visualizations) {
+    if (!viz.removed && (viz.kind === 'svg' || viz.kind === 'infographic')) {
+      titles.set(viz.id, viz.title)
+    }
     const shown = picture(viz)
     if (!shown) continue
     items.push({ id: viz.id, ...shown, ...placeRightOf(items[items.length - 1], shown) })
   }
+  set(activeTopicTitleAtom, snap.topics.find((topic) => topic.id === snap.active_topic_id)?.title ?? '')
+  set(vizTitlesAtom, titles)
   set(itemsAtom, items)
   const newest = items[items.length - 1]
   if (newest) set(focusItemAtom, newest)
@@ -138,10 +158,20 @@ export const applySnapshotAtom = atom(null, (_get, set, snap: CanvasSnapshot) =>
  */
 export const upsertVizAtom = atom(null, (get, set, viz: Viz) => {
   const items = get(itemsAtom)
+  if (viz.removed || (viz.kind !== 'svg' && viz.kind !== 'infographic')) {
+    set(removeVizAtom, viz.id)
+    return
+  }
+  const titles = get(vizTitlesAtom)
+  if (titles.get(viz.id) !== viz.title) {
+    set(vizTitlesAtom, new Map(titles).set(viz.id, viz.title))
+  }
+
   const shown = picture(viz)
   if (!shown) {
-    // Nothing to display (removed, or still being drawn): drop it if it was.
-    if (items.some((item) => item.id === viz.id)) set(removeVizAtom, viz.id)
+    if (items.some((item) => item.id === viz.id)) {
+      set(itemsAtom, items.filter((item) => item.id !== viz.id))
+    }
     return
   }
 
@@ -170,10 +200,16 @@ export const upsertVizAtom = atom(null, (get, set, viz: Viz) => {
 
 /** Applies `viz.removed`: off the canvas (the server keeps it in history). */
 export const removeVizAtom = atom(null, (get, set, vizId: string) => {
-  set(
-    itemsAtom,
-    get(itemsAtom).filter((item) => item.id !== vizId),
-  )
+  const titles = get(vizTitlesAtom)
+  if (titles.has(vizId)) {
+    const remaining = new Map(titles)
+    remaining.delete(vizId)
+    set(vizTitlesAtom, remaining)
+  }
+  const items = get(itemsAtom)
+  if (items.some((item) => item.id === vizId)) {
+    set(itemsAtom, items.filter((item) => item.id !== vizId))
+  }
 })
 
 /** Applies `viz.focus`: the agent asking for a viz to be brought into view. */

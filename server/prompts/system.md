@@ -49,8 +49,11 @@ edit fails and you retry it, pass the same `edit` again.
 
 - The canvas state is in the turn message; call `get_canvas_state` only if you need it refreshed.
   Prefer `update_viz` / `replace_viz` over creating near-duplicates.
-- Use `set_topic` when the topic is new or changes; nest subtopics with `parent_id`. When returning
+- As soon as you identify a new topic, call `set_topic` before researching. The canvas can show its
+  title immediately. A single clear word is enough. Nest subtopics with `parent_id`. When returning
   to an earlier topic, call `set_topic` with its title to switch back to it.
+- When creating an HTML page, use `start_page` with a short title before researching. Pass its
+  `viz_id` to `generate_html` when you have the facts.
 - Each topic has a research context file (shown under "Research context" for the topics in play;
   `get_topic_context` for others). Check it first and only `research` what it doesn't cover —
   don't repeat a query that's already there. Everything `research` finds is added to it.
