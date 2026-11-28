@@ -1,0 +1,71 @@
+# Discussion Canvas
+
+A live, voice-driven canvas. Start a discussion (with or without seed context), talk, and an
+agent listens in, figures out what you're discussing, researches it, and keeps a canvas of
+D3 visualizations in sync with the conversation.
+
+> Status: empty scaffold. Only docs and config exist so far — see [CLAUDE.md](CLAUDE.md) for the
+> architecture and conventions to build against.
+
+## How it works
+
+```
+ Browser (React + D3)                         Go server
+ ┌──────────────────────┐   mic audio (WS)   ┌───────────────────────────────────────────┐
+ │ Mic capture          │ ─────────────────▶ │ Gradium STT  ──▶ transcript segments       │
+ │                      │                    │                        │                   │
+ │ Canvas               │   canvas events    │                        ▼                   │
+ │  ├─ viz#v_a1 (focus) │ ◀───────────────── │ Agent loop (LLM + MCP tools)               │
+ │  ├─ viz#v_b2         │       (WS)         │  ├─ set_topic / list_topics                │
+ │  └─ viz#v_c3         │                    │  ├─ research          ──▶ Tavily            │
+ │                      │   agent voice      │  ├─ create/replace/update/remove_viz        │
+ │ Topic / history rail │ ◀───────────────── │  ├─ focus_viz                              │
+ └──────────────────────┘  (optional TTS)    │  └─ get_canvas_state                       │
+                                             │ Session store: topics, research, viz specs │
+                                             └───────────────────────────────────────────┘
+```
+
+1. **Start a canvas** — empty, or with context (text, links, a prompt such as "we're choosing a dog breed").
+2. **Listen** — browser streams mic audio to the server; Gradium transcribes it in real time.
+3. **Agent loop** — on each meaningful chunk of transcript the agent decides whether to act, using MCP tools to:
+   1. decide / update the current **topic**
+   2. **research** it with Tavily
+   3. build a **visualization spec** (e.g. breeds of dogs → comparison chart of size, energy, shedding)
+   4. **push** it to the frontend
+   5. as the conversation moves on, pick up **new topics** and add more visualizations
+   6. track **which topics were discussed and what is displayed**
+   7. address every visualization by **id** to **focus**, **update**, **replace** or **remove** it
+
+## Stack
+
+| Layer | Tech |
+| --- | --- |
+| Frontend | React + TypeScript (Vite), D3 for all visualizations |
+| Backend | Go — HTTP + WebSocket server, agent loop, in-process MCP tool server |
+| LLM | Anthropic Claude (tool use) |
+| Research | [Tavily](https://tavily.com) search API |
+| Speech | [Gradium](https://gradium.ai) streaming STT (and optional TTS) |
+
+## Planned layout
+
+```
+server/            Go module
+  cmd/server/      main: HTTP + WS entrypoint
+  internal/agent/  agent loop, prompt, LLM client
+  internal/mcp/    MCP tool definitions + handlers
+  internal/canvas/ session state: topics, viz registry, event log
+  internal/speech/ Gradium STT/TTS clients
+  internal/research/ Tavily client
+web/               React + Vite app
+  src/canvas/      canvas layout, focus handling
+  src/viz/         one D3 renderer per viz kind
+  src/ws/          WebSocket client + protocol types
+```
+
+## Getting started
+
+```bash
+cp .env.example .env   # fill in ANTHROPIC_API_KEY, TAVILY_API_KEY, GRADIUM_API_KEY
+```
+
+Server and web commands will be added once the scaffold exists (`go run ./server/cmd/server`, `npm --prefix web run dev`).
