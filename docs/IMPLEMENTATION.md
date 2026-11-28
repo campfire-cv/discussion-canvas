@@ -274,6 +274,8 @@ new one; debounce and single-flight are covered by tests using a fake clock.
 
 **Owns:** `server/internal/api/`, wiring in `server/cmd/server/main.go`.
 **Uses:** `store`, `canvas.Manager`, `blob`, `svgsafe`, `speech`, `agent`.
+**Status: WebSocket done** (`api/ws.go`, tests in `ws_test.go`; verified with live Gradium through
+the real server). REST is not: sessions, topics and assets endpoints are still missing.
 
 - REST: every operation in `openapi.yaml`, with Go 1.22+ `http.ServeMux` patterns, JSON errors in the
   spec's `Error` shape, request size limits, and a CORS allowlist for `localhost:5173`.

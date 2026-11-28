@@ -573,6 +573,8 @@ paths:
 
         **Client → server**
         - Binary frames: raw mic audio, PCM16 little-endian, mono, 24 kHz (Gradium STT's native rate), ~20–100 ms per frame.
+          Only between `audio.start` and `audio.stop`, and only from the one client that owns the
+          session's mic. Keep sending through silence (pause detection needs it); stop with `audio.stop`.
         - Text frames: `ClientMessage` JSON (`audio.start`, `audio.stop`, `user.focus`,
           `layout.update`, `snapshot.request`, `ping`).
 
@@ -1323,7 +1325,16 @@ components:
               type: object
               required: [code, message]
               properties:
-                code: { type: string, examples: [stt_unavailable, research_failed, invalid_message] }
+                code:
+                  type: string
+                  description: |
+                    Session-wide errors are persisted events (e.g. `agent_failed`). Replies to one
+                    client's message are sent only to that client with `ephemeral: true`:
+                    `invalid_message`, `unknown_viz`, `layout_rejected`, `audio_format`,
+                    `audio_busy` (another client owns the mic), `audio_not_started` (audio frames or
+                    `audio.stop` before `audio.start`; sent once per connection),
+                    `stt_unavailable` (STT off or failed; send `audio.start` to retry).
+                  examples: [stt_unavailable, audio_busy, invalid_message, agent_failed]
                 message: { type: string }
                 retryable: { type: boolean }
 

@@ -12,7 +12,7 @@ import (
 func TestHealthEndpoint(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
 	rec := httptest.NewRecorder()
-	newMux(store.NewMem(), blob.NewMemStore()).ServeHTTP(rec, req)
+	newMux(store.NewMem(), blob.NewMemStore(), nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)

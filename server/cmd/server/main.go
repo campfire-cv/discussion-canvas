@@ -5,16 +5,23 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/yoavschneider/discussion-canvas/server/internal/agent"
 	"github.com/yoavschneider/discussion-canvas/server/internal/api"
 	"github.com/yoavschneider/discussion-canvas/server/internal/blob"
+	"github.com/yoavschneider/discussion-canvas/server/internal/canvas"
 	"github.com/yoavschneider/discussion-canvas/server/internal/config"
+	"github.com/yoavschneider/discussion-canvas/server/internal/mcp"
+	"github.com/yoavschneider/discussion-canvas/server/internal/research"
+	"github.com/yoavschneider/discussion-canvas/server/internal/speech"
 	"github.com/yoavschneider/discussion-canvas/server/internal/store"
+	"github.com/yoavschneider/discussion-canvas/server/internal/svggen"
 )
 
 func main() {
@@ -51,11 +58,21 @@ func main() {
 		os.Exit(1)
 	}
 
-	// TODO(WP8): wire canvas.Manager, speech, agent, and the remaining REST/WS handlers.
+	live, err := newLive(ctx, cfg, st, blobs, logger)
+	if err != nil {
+		logger.Error("failed to set up live sessions", "error", err)
+		os.Exit(1)
+	}
+	defer live.Close()
+
+	// TODO(WP8): the remaining REST handlers (sessions, topics, assets).
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           newMux(st, blobs),
+		Handler:           newMux(st, blobs, live),
 		ReadHeaderTimeout: 10 * time.Second,
+		// Request contexts end on SIGINT/SIGTERM, which closes open WebSockets
+		// (Shutdown does not wait for hijacked connections).
+		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 
 	errCh := make(chan error, 1)
@@ -83,7 +100,55 @@ func main() {
 	}
 }
 
-func newMux(st store.Store, blobs blob.BlobStore) http.Handler {
+// newLive wires the session WebSocket: canvas engines, agent tools, the
+// model and speech-to-text, each falling back to an offline mode without keys.
+func newLive(ctx context.Context, cfg config.Config, st store.Store, blobs blob.BlobStore, logger *slog.Logger) (*api.Live, error) {
+	engines := canvas.NewManager(st)
+	tools := mcp.NewRegistry()
+	mcp.RegisterCanvasTools(tools, mcp.Deps{
+		Engines:       engines,
+		Searcher:      research.New(cfg),
+		SVGGenerator:  svggen.New(cfg),
+		Blobs:         blobs,
+		Assets:        st,
+		MaxAssetBytes: cfg.AssetMaxBytes,
+	})
+
+	var model agent.Model
+	if cfg.GeminiAPIKey != "" {
+		gm, err := agent.NewGemini(ctx, agent.GeminiOptions{APIKey: cfg.GeminiAPIKey, Model: cfg.AgentModel})
+		if err != nil {
+			return nil, err
+		}
+		model = gm
+	} else {
+		logger.Warn("GEMINI_API_KEY is unset: the agent will listen but never act")
+		model = agent.NewScripted() // answers every turn with "nothing to do"
+	}
+
+	var tr speech.Transcriber
+	switch cfg.STTDriver {
+	case "gradium":
+		tr = &speech.Gradium{Client: &speech.Client{APIKey: cfg.GradiumAPIKey, URL: speech.DefaultURL}, Logger: logger}
+	case "script":
+		sc, err := speech.LoadScript(cfg.STTScript)
+		if err != nil {
+			return nil, err
+		}
+		tr = sc
+	}
+
+	return api.NewLive(ctx, api.LiveDeps{
+		Engines:        engines,
+		Tools:          tools,
+		Model:          model,
+		Transcriber:    tr,
+		OriginPatterns: cfg.WSOrigins,
+		Logger:         logger,
+	}), nil
+}
+
+func newMux(st store.Store, blobs blob.BlobStore, live *api.Live) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -91,5 +156,8 @@ func newMux(st store.Store, blobs blob.BlobStore) http.Handler {
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
 	api.RegisterVisualizationRoutes(mux, st, blobs)
+	if live != nil {
+		live.Register(mux)
+	}
 	return mux
 }

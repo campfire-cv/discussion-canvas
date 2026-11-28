@@ -18,6 +18,14 @@ type Config struct {
 	F13APIKey     string
 	F13BaseURL    string
 	GradiumAPIKey string
+	// STTDriver picks speech-to-text for audio.start: "gradium", "script"
+	// (replays STTScript, no mic or key needed) or "off". Empty = gradium if
+	// GRADIUM_API_KEY is set, else off.
+	STTDriver string
+	STTScript string
+	// WSOrigins are extra browser origins allowed to open the session
+	// WebSocket (host patterns, e.g. "localhost:5173").
+	WSOrigins []string
 
 	Port string
 
@@ -44,6 +52,9 @@ func Load() (Config, error) {
 		F13APIKey:         envOr("F13_API_KEY", ""),
 		F13BaseURL:        envOr("F13_BASE_URL", "https://ls-espresso-openai-yezmxbhcwq-ew.a.run.app/v1"),
 		GradiumAPIKey:     envOr("GRADIUM_API_KEY", ""),
+		STTDriver:         envOr("STT_DRIVER", ""),
+		STTScript:         envOr("STT_SCRIPT", ""),
+		WSOrigins:         splitList(envOr("WS_ORIGINS", "localhost:5173,127.0.0.1:5173")),
 		Port:              envOr("PORT", "8080"),
 		MongoURI:          envOr("MONGO_URI", "mongodb://localhost:27017"),
 		MongoDB:           envOr("MONGO_DB", "discussion_canvas"),
@@ -63,6 +74,22 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("config: invalid ASSET_MAX_BYTES %q", raw)
 		}
 		cfg.AssetMaxBytes = v
+	}
+
+	if cfg.STTDriver == "" {
+		cfg.STTDriver = "off"
+		if cfg.GradiumAPIKey != "" {
+			cfg.STTDriver = "gradium"
+		}
+	}
+	switch cfg.STTDriver {
+	case "gradium", "off":
+	case "script":
+		if cfg.STTScript == "" {
+			return Config{}, fmt.Errorf("config: STT_DRIVER=script needs STT_SCRIPT")
+		}
+	default:
+		return Config{}, fmt.Errorf("config: invalid STT_DRIVER %q (gradium, script or off)", cfg.STTDriver)
 	}
 
 	if p, err := strconv.Atoi(cfg.Port); err != nil || p < 1 || p > 65535 {
@@ -85,8 +112,11 @@ func (c Config) Validate() []string {
 	if c.F13APIKey == "" {
 		warnings = append(warnings, "F13_API_KEY is unset; svggen will use mock generator")
 	}
-	if c.GradiumAPIKey == "" {
-		warnings = append(warnings, "GRADIUM_API_KEY is unset; live Gradium STT is unavailable")
+	switch {
+	case c.STTDriver == "gradium" && c.GradiumAPIKey == "":
+		warnings = append(warnings, "STT_DRIVER=gradium but GRADIUM_API_KEY is unset; audio.start will fail")
+	case c.STTDriver == "off":
+		warnings = append(warnings, "speech-to-text is off (no GRADIUM_API_KEY); audio.start answers stt_unavailable")
 	}
 	if c.StorageDriver == "r2" {
 		if c.R2AccountID == "" || c.R2AccessKeyID == "" || c.R2SecretAccessKey == "" || c.R2Bucket == "" {
@@ -104,6 +134,7 @@ func (c Config) LogValue() slog.Value {
 		slog.Bool("has_tavily_key", c.TavilyAPIKey != ""),
 		slog.Bool("has_f13_key", c.F13APIKey != ""),
 		slog.Bool("has_gradium_key", c.GradiumAPIKey != ""),
+		slog.String("stt_driver", c.STTDriver),
 		slog.String("port", c.Port),
 		slog.String("mongo_db", c.MongoDB),
 		slog.String("storage_driver", c.StorageDriver),
@@ -117,4 +148,14 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

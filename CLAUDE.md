@@ -26,7 +26,10 @@ visualization has a stable id so the agent can later focus, update, replace or r
   - `svggen` — F13 SVG generation (`Generator` interface; deterministic `Mock`; `CheckSafe` sanitizer check)
   - `store` — MongoDB persistence (sessions, topics, visualizations, transcript, asset metadata)
   - `blob` — `BlobStore` interface for SVG bytes; `local` (disk) driver now, `r2` driver later
-  - `api` — REST handlers implementing `api/openapi.yaml`
+  - `api` — REST handlers implementing `api/openapi.yaml`; `Live` (`ws.go`) serves
+    `WS /ws/sessions/{id}`: snapshot or `after_seq` replay, event fan-out, one agent `Loop` per
+    session (kept 60 s after the last client leaves), one mic owner per session, audio →
+    `Loop.StartListening`.
 - `web/` — React + TypeScript + Vite. No charting library: visualizations arrive as SVG from the
   viz API and are displayed via `<img>`. `src/viz/` holds that display component.
 - `api/openapi.yaml` — **the FE↔server contract** (REST + WebSocket message schemas). Change it first,
@@ -195,6 +198,9 @@ and must be ignored for gap detection.
   `agent.say`, `error`, `pong`.
 - Client → server: binary PCM16 audio frames, `audio.start`, `audio.stop`, `user.focus {viz_id}`,
   `layout.update {placements, reason, client_id}`, `snapshot.request`, `ping`.
+- Replies meant for one client (`pong`, per-message `error`s such as `audio_busy`,
+  `unknown_viz`, `invalid_message`) are sent only to it, `ephemeral: true`. STT is chosen with
+  `STT_DRIVER` (gradium | script | off); allowed browser origins with `WS_ORIGINS`.
 
 ### Layout (FE → server)
 
