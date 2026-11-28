@@ -1,4 +1,16 @@
+# Host-built dependencies and outputs: never into the image. node_modules
+# especially — its native binaries are compiled for the host, and compose
+# shadows the directory with a volume anyway.
 node_modules/
 dist/
+
+# Local caches: Vite's, and wrangler's miniflare state (its sqlite files).
 .vite/
+.wrangler/
+
+# Secrets stay on the host; the frontend container is given none.
 .env*
+.dev.vars*
+
+.vscode/
+*.log
