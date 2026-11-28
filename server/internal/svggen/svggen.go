@@ -35,17 +35,18 @@ const (
 
 // Request describes what to draw.
 type Request struct {
-	SessionID string
-	TopicID   string
-	Title     string
-	Prompt    string // free-text intent from the agent, e.g. "compare breed weights"
-	Style     Style
-	Unit      string             // label suffix for chart values, e.g. "kg"
-	Series    []Point            // data for StyleChart
-	Steps     []string           // nodes for StyleDiagram; falls back to finding titles
-	Findings  []research.Finding // shown on cards and carried into Sources
-	Width     int                // default 640
-	Height    int                // default derived from content
+	SessionID   string
+	TopicID     string
+	Title       string
+	Prompt      string // short subject and takeaway from the agent
+	DesignBrief string // art direction for the generator
+	Style       Style
+	Unit        string             // label suffix for chart values, e.g. "kg"
+	Series      []Point            // data for StyleChart
+	Steps       []string           // nodes for StyleDiagram; falls back to finding titles
+	Findings    []research.Finding // shown on cards and carried into Sources
+	Width       int                // default 640
+	Height      int                // default derived from content
 }
 
 // Point is one labelled value.
@@ -62,6 +63,7 @@ type Result struct {
 	Height  int
 	Alt     string   // accessible description → SvgData.alt
 	Sources []string // finding URLs → Viz.Sources
+	Prompt  string   // exact prompt sent to the provider, if any
 }
 
 var (

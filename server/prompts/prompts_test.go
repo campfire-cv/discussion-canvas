@@ -18,7 +18,11 @@ func TestRenderTurn(t *testing.T) {
 		want []string
 	}{
 		{"blank canvas", Turn{New: []string{"A: let's pick a dog"}},
-			[]string{"(none — blank canvas)", "Topics: (none)", "A: let's pick a dog"}},
+			[]string{"(none — blank canvas)", "Topics: (none)", "(no topic in play yet)", "A: let's pick a dog"}},
+		{"with research context", Turn{Research: []TopicContext{{TopicID: "t_dogs", File: "# Dogs (t_dogs)\n- AKC — https://akc.org"}}},
+			[]string{`<context_file topic="t_dogs">`, "- AKC — https://akc.org", "get_topic_context"}},
+		{"with recent research context", Turn{Research: []TopicContext{{TopicID: "t_old", File: "# Old", Recent: true}}},
+			[]string{`<context_file topic="t_old" recent="true">`}},
 		{"with state", Turn{
 			Context:        "Small apartment",
 			ActiveTopic:    "t_dogs",
@@ -32,6 +36,73 @@ func TestRenderTurn(t *testing.T) {
 			got, err := RenderTurn(tt.in)
 			if err != nil {
 				t.Fatal(err)
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(got, w) {
+					t.Errorf("missing %q in:\n%s", w, got)
+				}
+			}
+		})
+	}
+}
+
+func TestRenderSVGGen(t *testing.T) {
+	tests := []struct {
+		name      string
+		in        SVGGen
+		want      []string
+		wantExact string
+	}{
+		{
+			name: "chart with series and unit",
+			in: SVGGen{
+				Style:  "chart",
+				Title:  "Survey votes",
+				Prompt: "compare poll responses",
+				Unit:   "votes",
+				Series: []SVGGenPoint{{Label: "Yes", Value: "42"}, {Label: "No", Value: "18"}},
+				Width:  640,
+				Height: 360,
+			},
+			want: []string{"horizontal bar chart titled Survey votes", "compare poll responses", "640x360 pixels", "Yes: 42 votes", "No: 18 votes"},
+		},
+		{
+			name: "diagram with steps",
+			in: SVGGen{
+				Style: "diagram",
+				Title: "Adoption process",
+				Steps: []string{"Apply", "Home visit", "Adopt"},
+			},
+			want: []string{"flow diagram titled Adoption process", "1. Apply", "2. Home visit", "3. Adopt"},
+		},
+		{
+			name: "short drawing prompt",
+			in: SVGGen{
+				Style:  "card",
+				Title:  "Red bicycle",
+				Prompt: "A red bicycle in side profile.",
+			},
+			wantExact: "A red bicycle in side profile.",
+		},
+		{
+			name: "drawing with findings",
+			in: SVGGen{
+				Style:    "card",
+				Title:    "Lighthouse",
+				Prompt:   "A lighthouse in side profile.",
+				Findings: []SVGGenFinding{{Title: "Signal lights", Snippet: "Maritime navigation"}},
+			},
+			want: []string{"A lighthouse in side profile.", "Signal lights: Maritime navigation"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := RenderSVGGen(tt.in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.wantExact != "" && got != tt.wantExact {
+				t.Errorf("rendered prompt = %q, want %q", got, tt.wantExact)
 			}
 			for _, w := range tt.want {
 				if !strings.Contains(got, w) {

@@ -1,64 +1,195 @@
-// Package agent runs the canvas agent: it listens to final transcript
-// segments, decides when to act (debounced, one turn at a time per session),
-// and drives the LLM through the mcp tools.
 package agent
 
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"sync"
 
 	"github.com/yoavschneider/discussion-canvas/server/internal/mcp"
 )
 
-// Role of a message in a turn's history.
+// Message roles in a single turn's conversation history.
 const (
-	RoleUser  = "user"  // the rendered turn prompt
-	RoleModel = "model" // a model response (text and/or tool calls)
-	RoleTool  = "tool"  // results of the model's tool calls
+	RoleUser  = "user"
+	RoleModel = "model"
+	RoleTool  = "tool"
 )
 
-// Message is one entry in a turn's history. History is per turn only: the
-// canvas state, not chat history, is the agent's long-term memory.
+// ToolCall represents a single tool invocation requested by the model.
+type ToolCall struct {
+	ID   string          `json:"id,omitempty"`
+	Name string          `json:"name"`
+	Args json.RawMessage `json:"args"`
+}
+
+// ToolResult represents the output (or error) of executing a ToolCall.
+type ToolResult struct {
+	CallID    string          `json:"call_id,omitempty"`
+	Name      string          `json:"name"`
+	Output    json.RawMessage `json:"output,omitempty"`
+	Error     string          `json:"error,omitempty"`
+	ErrorCode string          `json:"error_code,omitempty"`
+}
+
+// Message is one entry in the current turn's message history.
 type Message struct {
-	Role    string
-	Text    string
-	Calls   []ToolCall   // RoleModel
-	Results []ToolResult // RoleTool
-	// Raw is the provider's own representation of a model message (e.g.
-	// *genai.Content with thought signatures), passed back unchanged.
+	Role        string
+	Text        string
+	ToolCalls   []ToolCall
+	ToolResults []ToolResult
+	// Raw preserves provider-specific model parts (e.g. Gemini thought signatures)
+	// within a multi-step turn.
 	Raw any
 }
 
-// ToolCall is one function call requested by the model.
-type ToolCall struct {
-	ID   string
-	Name string
-	Args json.RawMessage
-}
-
-// ToolResult answers a ToolCall. Exactly one of Output and Error is set.
-type ToolResult struct {
-	CallID string
-	Name   string
-	Output json.RawMessage
-	Error  string
-}
-
-// Response is a model's reply. No Calls means the turn is over.
+// Response is returned by Model.Generate.
 type Response struct {
-	Text  string
-	Calls []ToolCall
-	Raw   any
+	Text      string
+	ToolCalls []ToolCall
+	Raw       any
 }
 
-// Model is an LLM with function calling.
+// Model generates text and/or tool calls from a system prompt, turn history, and tool definitions.
 type Model interface {
 	Generate(ctx context.Context, system string, history []Message, tools []mcp.Tool) (Response, error)
 }
 
-// ModelFunc adapts a function to Model.
-type ModelFunc func(ctx context.Context, system string, history []Message, tools []mcp.Tool) (Response, error)
+// ScriptedCall records one invocation of Scripted.Generate.
+type ScriptedCall struct {
+	System  string
+	History []Message
+	Tools   []mcp.Tool
+}
 
-func (f ModelFunc) Generate(ctx context.Context, system string, history []Message, tools []mcp.Tool) (Response, error) {
-	return f(ctx, system, history, tools)
+// StepFunc computes a scripted Response from the current Generate arguments.
+type StepFunc func(ctx context.Context, system string, history []Message) (Response, error)
+
+// Scripted is a deterministic Model test double that replays queued steps or callbacks.
+type Scripted struct {
+	mu       sync.Mutex
+	steps    []StepFunc
+	fallback StepFunc
+	calls    []ScriptedCall
+}
+
+var _ Model = (*Scripted)(nil)
+
+// NewScripted creates a Scripted model preloaded with static responses.
+func NewScripted(responses ...Response) *Scripted {
+	s := &Scripted{}
+	for _, r := range responses {
+		resp := cloneResponse(r)
+		s.steps = append(s.steps, func(context.Context, string, []Message) (Response, error) {
+			return cloneResponse(resp), nil
+		})
+	}
+	return s
+}
+
+// Enqueue appends static responses to the scripted queue.
+func (s *Scripted) Enqueue(responses ...Response) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range responses {
+		resp := cloneResponse(r)
+		s.steps = append(s.steps, func(context.Context, string, []Message) (Response, error) {
+			return cloneResponse(resp), nil
+		})
+	}
+}
+
+// EnqueueFunc appends a dynamic step callback to the scripted queue.
+func (s *Scripted) EnqueueFunc(fn StepFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.steps = append(s.steps, fn)
+}
+
+// SetFallback sets a handler used when the step queue is empty.
+func (s *Scripted) SetFallback(fn StepFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fallback = fn
+}
+
+func (s *Scripted) Generate(ctx context.Context, system string, history []Message, tools []mcp.Tool) (Response, error) {
+	if err := ctx.Err(); err != nil {
+		return Response{}, err
+	}
+	s.mu.Lock()
+	s.calls = append(s.calls, ScriptedCall{
+		System:  system,
+		History: cloneHistory(history),
+		Tools:   slices.Clone(tools),
+	})
+	var fn StepFunc
+	if len(s.steps) > 0 {
+		fn = s.steps[0]
+		s.steps = s.steps[1:]
+	} else {
+		fn = s.fallback
+	}
+	s.mu.Unlock()
+
+	if fn == nil {
+		return Response{}, nil
+	}
+	return fn(ctx, system, history)
+}
+
+// Calls returns a snapshot of all recorded Generate invocations.
+func (s *Scripted) Calls() []ScriptedCall {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]ScriptedCall, len(s.calls))
+	for i, c := range s.calls {
+		out[i] = ScriptedCall{
+			System:  c.System,
+			History: cloneHistory(c.History),
+			Tools:   slices.Clone(c.Tools),
+		}
+	}
+	return out
+}
+
+func cloneResponse(r Response) Response {
+	cp := Response{Text: r.Text, Raw: r.Raw}
+	if len(r.ToolCalls) > 0 {
+		cp.ToolCalls = make([]ToolCall, len(r.ToolCalls))
+		for i, tc := range r.ToolCalls {
+			cp.ToolCalls[i] = ToolCall{
+				ID:   tc.ID,
+				Name: tc.Name,
+				Args: slices.Clone(tc.Args),
+			}
+		}
+	}
+	return cp
+}
+
+func cloneHistory(h []Message) []Message {
+	out := make([]Message, len(h))
+	for i, m := range h {
+		cp := Message{
+			Role: m.Role,
+			Text: m.Text,
+			Raw:  m.Raw,
+		}
+		if len(m.ToolCalls) > 0 {
+			cp.ToolCalls = make([]ToolCall, len(m.ToolCalls))
+			for j, tc := range m.ToolCalls {
+				cp.ToolCalls[j] = ToolCall{ID: tc.ID, Name: tc.Name, Args: slices.Clone(tc.Args)}
+			}
+		}
+		if len(m.ToolResults) > 0 {
+			cp.ToolResults = make([]ToolResult, len(m.ToolResults))
+			for j, tr := range m.ToolResults {
+				tr.Output = slices.Clone(tr.Output)
+				cp.ToolResults[j] = tr
+			}
+		}
+		out[i] = cp
+	}
+	return out
 }

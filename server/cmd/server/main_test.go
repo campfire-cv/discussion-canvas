@@ -4,12 +4,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/yoavschneider/discussion-canvas/server/internal/blob"
+	"github.com/yoavschneider/discussion-canvas/server/internal/store"
 )
 
 func TestHealthEndpoint(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
 	rec := httptest.NewRecorder()
-	newMux().ServeHTTP(rec, req)
+	newMux(store.NewMem(), blob.NewMemStore()).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)

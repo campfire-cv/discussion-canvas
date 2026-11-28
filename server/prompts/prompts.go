@@ -22,13 +22,21 @@ type Turn struct {
 	Topics         []TopicLine
 	Visualizations []VizLine
 	UserFocus      string
-	Earlier        []string // recent transcript lines already seen
-	New            []string // transcript lines since the last turn
+	Research       []TopicContext // context files for the topics in play (active, user-focused)
+	Earlier        []string       // conversation timeline already seen (transcript + canvas changes)
+	New            []string       // timeline lines since the last turn
 }
 
 type TopicLine struct {
 	ID, Title, Status string
 	VizIDs            []string
+}
+
+// TopicContext is one topic's research context file (Markdown), already rendered.
+type TopicContext struct {
+	TopicID string
+	File    string
+	Recent  bool // a recently researched topic not currently in play (trimmed file)
 }
 
 type VizLine struct {
@@ -48,6 +56,49 @@ func RenderTurn(t Turn) (string, error) {
 		return "", err
 	}
 	return b.String(), nil
+}
+
+// SVGGen is the data rendered into svggen.md for F13 Espresso SVG generation.
+// Session and topic IDs are intentionally omitted so they stay local.
+type SVGGen struct {
+	Style       string // "chart" | "diagram" | "card"
+	Title       string
+	Prompt      string
+	DesignBrief string
+	Unit        string
+	Series      []SVGGenPoint
+	Steps       []string
+	Findings    []SVGGenFinding
+	Width       int
+	Height      int
+}
+
+// SVGGenPoint is one labelled chart value formatted for the prompt.
+type SVGGenPoint struct {
+	Label string
+	Value string
+}
+
+// SVGGenFinding is one condensed research fact (without URLs) for prompt context.
+type SVGGenFinding struct {
+	Title   string
+	Snippet string
+}
+
+var svggenTmpl = template.Must(template.New("svggen.md").
+	Funcs(template.FuncMap{
+		"join": strings.Join,
+		"inc":  func(i int) int { return i + 1 },
+	}).
+	Parse(mustRead("svggen.md")))
+
+// RenderSVGGen renders the single user message for F13 Espresso.
+func RenderSVGGen(in SVGGen) (string, error) {
+	var b bytes.Buffer
+	if err := svggenTmpl.Execute(&b, in); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(b.String()), nil
 }
 
 func mustRead(name string) string {

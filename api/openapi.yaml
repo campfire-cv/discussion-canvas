@@ -275,13 +275,41 @@ paths:
     get:
       tags: [canvas]
       operationId: getVisualization
-      summary: One visualization (current version)
+      summary: One visualization at the latest or requested version
+      parameters:
+        - name: version
+          in: query
+          description: Exact version to preview. Omit for the latest version.
+          schema: { type: integer, minimum: 1 }
       responses:
         "200":
           description: Visualization
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Visualization" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/sessions/{sessionId}/visualizations/{vizId}/versions:
+    parameters:
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/VizId"
+    get:
+      tags: [canvas]
+      operationId: listVisualizationVersions
+      summary: Available versions for a visualization, newest first
+      responses:
+        "200":
+          description: Version numbers for browsing visualization history
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [versions]
+                properties:
+                  versions:
+                    type: array
+                    items: { type: integer, minimum: 1 }
         "404": { $ref: "#/components/responses/NotFound" }
 
   /api/sessions/{sessionId}/focus:

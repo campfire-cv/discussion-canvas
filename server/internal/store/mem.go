@@ -14,13 +14,15 @@ import (
 
 // Mem is a thread-safe in-memory Store for tests and offline development.
 type Mem struct {
-	mu       sync.RWMutex
-	sessions map[string]canvas.Session
-	topics   map[string]map[string]canvas.Topic
-	vizs     map[string]map[string]canvas.Viz
-	segments map[string][]canvas.TranscriptSegment
-	assets   map[string]map[string]canvas.Asset
-	events   map[string][]canvas.Event
+	mu          sync.RWMutex
+	sessions    map[string]canvas.Session
+	topics      map[string]map[string]canvas.Topic
+	vizs        map[string]map[string]canvas.Viz
+	vizVersions map[string]map[string][]canvas.Viz
+	layouts     map[string]canvas.CanvasLayout
+	segments    map[string][]canvas.TranscriptSegment
+	assets      map[string]map[string]canvas.Asset
+	events      map[string][]canvas.Event
 }
 
 var _ Store = (*Mem)(nil)
@@ -28,12 +30,14 @@ var _ Store = (*Mem)(nil)
 // NewMem creates an empty in-memory Store.
 func NewMem() *Mem {
 	return &Mem{
-		sessions: map[string]canvas.Session{},
-		topics:   map[string]map[string]canvas.Topic{},
-		vizs:     map[string]map[string]canvas.Viz{},
-		segments: map[string][]canvas.TranscriptSegment{},
-		assets:   map[string]map[string]canvas.Asset{},
-		events:   map[string][]canvas.Event{},
+		sessions:    map[string]canvas.Session{},
+		topics:      map[string]map[string]canvas.Topic{},
+		vizs:        map[string]map[string]canvas.Viz{},
+		vizVersions: map[string]map[string][]canvas.Viz{},
+		layouts:     map[string]canvas.CanvasLayout{},
+		segments:    map[string][]canvas.TranscriptSegment{},
+		assets:      map[string]map[string]canvas.Asset{},
+		events:      map[string][]canvas.Event{},
 	}
 }
 
@@ -146,6 +150,8 @@ func (m *Mem) DeleteSession(ctx context.Context, id string) error {
 	delete(m.sessions, id)
 	delete(m.topics, id)
 	delete(m.vizs, id)
+	delete(m.vizVersions, id)
+	delete(m.layouts, id)
 	delete(m.segments, id)
 	delete(m.assets, id)
 	delete(m.events, id)
@@ -203,14 +209,62 @@ func (m *Mem) UpsertViz(ctx context.Context, v *canvas.Viz) error {
 	if m.vizs[v.SessionID] == nil {
 		m.vizs[v.SessionID] = map[string]canvas.Viz{}
 	}
-	if prev, exists := m.vizs[v.SessionID][v.ID]; exists && prev.Version > v.Version {
-		return ErrConflict
-	}
 	cp := cloneViz(*v)
 	cp.CreatedAt = cp.CreatedAt.UTC().Truncate(time.Millisecond)
 	cp.UpdatedAt = cp.UpdatedAt.UTC().Truncate(time.Millisecond)
+	if prev, exists := m.vizs[v.SessionID][v.ID]; exists {
+		if err := checkVizWrite(prev, cp); err != nil {
+			return err
+		}
+		if cp.Version > prev.Version {
+			if m.vizVersions[v.SessionID] == nil {
+				m.vizVersions[v.SessionID] = make(map[string][]canvas.Viz)
+			}
+			byID := m.vizVersions[v.SessionID]
+			byID[v.ID] = append(byID[v.ID], prev)
+		}
+	}
 	m.vizs[v.SessionID][v.ID] = cp
 	return nil
+}
+
+func (m *Mem) GetVizVersion(ctx context.Context, sessionID, vizID string, version int) (canvas.Viz, error) {
+	if err := ctx.Err(); err != nil {
+		return canvas.Viz{}, err
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	latest, ok := m.vizs[sessionID][vizID]
+	if !ok {
+		return canvas.Viz{}, ErrNotFound
+	}
+	if version == 0 || version == latest.Version {
+		return cloneViz(latest), nil
+	}
+	for _, v := range m.vizVersions[sessionID][vizID] {
+		if v.Version == version {
+			return cloneViz(v), nil
+		}
+	}
+	return canvas.Viz{}, ErrNotFound
+}
+
+func (m *Mem) ListVizVersions(ctx context.Context, sessionID, vizID string) ([]int, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	latest, ok := m.vizs[sessionID][vizID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	versions := []int{latest.Version}
+	archived := m.vizVersions[sessionID][vizID]
+	for i := len(archived) - 1; i >= 0; i-- {
+		versions = append(versions, archived[i].Version)
+	}
+	return versions, nil
 }
 
 func (m *Mem) ListViz(ctx context.Context, sessionID string, includeRemoved bool) ([]canvas.Viz, error) {
@@ -240,6 +294,35 @@ func (m *Mem) ListViz(ctx context.Context, sessionID string, includeRemoved bool
 		return cmp.Compare(a.ID, b.ID)
 	})
 	return out, nil
+}
+
+func (m *Mem) GetLayout(ctx context.Context, sessionID string) (*canvas.CanvasLayout, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	l, ok := m.layouts[sessionID]
+	if !ok {
+		return &canvas.CanvasLayout{Version: 0, Placements: []canvas.VizPlacement{}}, nil
+	}
+	cp := cloneLayout(l)
+	return &cp, nil
+}
+
+func (m *Mem) PutLayout(ctx context.Context, sessionID string, l *canvas.CanvasLayout) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := cloneLayout(*l)
+	if cp.UpdatedAt != nil {
+		ut := cp.UpdatedAt.UTC().Truncate(time.Millisecond)
+		cp.UpdatedAt = &ut
+	}
+	m.layouts[sessionID] = cp
+	return nil
 }
 
 func (m *Mem) AppendSegment(ctx context.Context, seg *canvas.TranscriptSegment) error {
@@ -495,6 +578,20 @@ func cloneAsset(a canvas.Asset) canvas.Asset {
 	if a.TopicID != nil {
 		tid := *a.TopicID
 		cp.TopicID = &tid
+	}
+	return cp
+}
+
+func cloneLayout(l canvas.CanvasLayout) canvas.CanvasLayout {
+	cp := l
+	if l.Placements == nil {
+		cp.Placements = []canvas.VizPlacement{}
+	} else {
+		cp.Placements = slices.Clone(l.Placements)
+	}
+	if l.UpdatedAt != nil {
+		ut := *l.UpdatedAt
+		cp.UpdatedAt = &ut
 	}
 	return cp
 }

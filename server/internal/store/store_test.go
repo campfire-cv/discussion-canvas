@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -25,7 +26,8 @@ func TestMongoConformance(t *testing.T) {
 	if uri == "" {
 		t.Skip("MONGO_TEST_URI not set")
 	}
-	runConformance(t, func(t *testing.T) Store {
+	newStore := func(t *testing.T) Store {
+		t.Helper()
 		dbName := "dc_test_" + ids.NewSession()
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -41,6 +43,39 @@ func TestMongoConformance(t *testing.T) {
 			_ = client.Disconnect(cleanCtx)
 		})
 		return m
+	}
+	runConformance(t, newStore)
+
+	t.Run("history from existing visualization events", func(t *testing.T) {
+		st := newStore(t)
+		ctx := context.Background()
+		latest := canvas.Viz{
+			ID: ids.NewViz(), SessionID: ids.NewSession(), TopicID: ids.NewTopic(),
+			Kind: canvas.KindCards, Version: 3, Title: "Current", CreatedSeq: 1,
+			Data: json.RawMessage(`{"items":[]}`),
+		}
+		if err := st.UpsertViz(ctx, &latest); err != nil {
+			t.Fatal(err)
+		}
+		first := latest
+		first.Version, first.Title = 1, "First"
+		payload, err := json.Marshal(canvas.VizCreatedPayload{Viz: first})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.AppendEvent(ctx, canvas.Event{
+			SessionID: latest.SessionID, Seq: 1, Type: canvas.EventVizCreated, Payload: payload,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		versions, err := st.ListVizVersions(ctx, latest.SessionID, latest.ID)
+		if err != nil || !slices.Equal(versions, []int{3, 1}) {
+			t.Fatalf("ListVizVersions = %v, %v", versions, err)
+		}
+		got, err := st.GetVizVersion(ctx, latest.SessionID, latest.ID, 1)
+		if err != nil || got.Title != first.Title || got.Version != 1 {
+			t.Fatalf("GetVizVersion(1) = %+v, %v", got, err)
+		}
 	})
 }
 
@@ -130,8 +165,8 @@ func runConformance(t *testing.T, newStore func(t *testing.T) Store) {
 		v1 := &canvas.Viz{
 			ID: ids.NewViz(), SessionID: sid, TopicID: t1.ID, Kind: canvas.KindCards, Title: "Breeds",
 			Version: 1, Sources: []canvas.Source{{URL: "https://akc.org"}},
-			Data: json.RawMessage(`{"items":[{"id":"poodle","title":"Poodle"}]}`),
-			Position: 0, CreatedAt: base, UpdatedAt: base,
+			Data:     json.RawMessage(`{"items":[{"id":"poodle","title":"Poodle"}]}`),
+			Position: 0, CreatedSeq: 5, UpdatedSeq: 5, CreatedAt: base, UpdatedAt: base,
 		}
 		if err := st.UpsertViz(ctx, v1); err != nil {
 			t.Fatal(err)
@@ -146,6 +181,23 @@ func runConformance(t *testing.T, newStore func(t *testing.T) Store) {
 		if err := st.UpsertViz(ctx, &stale); !errors.Is(err, ErrConflict) {
 			t.Fatalf("stale UpsertViz err = %v, want ErrConflict", err)
 		}
+		conflict := *v1
+		conflict.Title = "Concurrent edit"
+		if err := st.UpsertViz(ctx, &conflict); !errors.Is(err, ErrConflict) {
+			t.Fatalf("same-version UpsertViz err = %v, want ErrConflict", err)
+		}
+		previous, err := st.GetVizVersion(ctx, sid, v1.ID, 1)
+		if err != nil || previous.Title != "Breeds" || previous.Version != 1 {
+			t.Fatalf("GetVizVersion(1) = %+v, err=%v", previous, err)
+		}
+		latest, err := st.GetVizVersion(ctx, sid, v1.ID, 0)
+		if err != nil || latest.Title != v1.Title || latest.Version != 2 {
+			t.Fatalf("GetVizVersion(0) = %+v, err=%v", latest, err)
+		}
+		versions, err := st.ListVizVersions(ctx, sid, v1.ID)
+		if err != nil || !slices.Equal(versions, []int{2, 1}) {
+			t.Fatalf("ListVizVersions = %+v, err=%v", versions, err)
+		}
 
 		vRemoved := &canvas.Viz{
 			ID: ids.NewViz(), SessionID: sid, TopicID: t1.ID, Kind: canvas.KindBar, Title: "Removed",
@@ -159,9 +211,29 @@ func runConformance(t *testing.T, newStore func(t *testing.T) Store) {
 		if err != nil || len(activeViz) != 1 || activeViz[0].Title != "Updated Breeds" {
 			t.Fatalf("ListViz(false) = %+v, err=%v", activeViz, err)
 		}
+		if activeViz[0].CreatedSeq != 5 || activeViz[0].UpdatedSeq != 5 {
+			t.Fatalf("viz seqs not round-tripped: %+v", activeViz[0])
+		}
 		allViz, err := st.ListViz(ctx, sid, true)
 		if err != nil || len(allViz) != 2 {
 			t.Fatalf("ListViz(true) = %d, err=%v", len(allViz), err)
+		}
+
+		// Layout
+		emptyLayout, err := st.GetLayout(ctx, sid)
+		if err != nil || emptyLayout.Version != 0 || len(emptyLayout.Placements) != 0 {
+			t.Fatalf("GetLayout(empty) = %+v, err=%v", emptyLayout, err)
+		}
+		if err := st.PutLayout(ctx, sid, &canvas.CanvasLayout{
+			Version:    1,
+			Placements: []canvas.VizPlacement{{VizID: v1.ID, X: 40, Y: 60, W: 640, H: 400, Z: 1}},
+			UpdatedAt:  &base,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		gotLayout, err := st.GetLayout(ctx, sid)
+		if err != nil || gotLayout.Version != 1 || len(gotLayout.Placements) != 1 || gotLayout.Placements[0].VizID != v1.ID {
+			t.Fatalf("GetLayout = %+v, err=%v", gotLayout, err)
 		}
 
 		// Segments
@@ -178,12 +250,17 @@ func runConformance(t *testing.T, newStore func(t *testing.T) Store) {
 		}
 
 		// Assets
-		a1 := &canvas.Asset{ID: ids.NewAsset(), SessionID: sid, Name: "a.svg", ContentType: "image/svg+xml", SizeBytes: 42, Origin: canvas.AssetOriginAgent, ContentURL: "/api/a", CreatedAt: base}
+		a1 := &canvas.Asset{
+			ID: ids.NewAsset(), SessionID: sid, Name: "a.svg", ContentType: "image/svg+xml", SizeBytes: 42,
+			Origin: canvas.AssetOriginAgent, ContentURL: "/api/a", CreatedAt: base,
+			GenerationPrompt: "Draw two bars.",
+		}
+		a1.BlobKey = "sessions/" + sid + "/assets/" + a1.ID + ".svg"
 		if err := st.PutAsset(ctx, a1); err != nil {
 			t.Fatal(err)
 		}
 		gotA, err := st.GetAsset(ctx, sid, a1.ID)
-		if err != nil || gotA.Name != "a.svg" {
+		if err != nil || gotA.Name != "a.svg" || gotA.BlobKey != a1.BlobKey || gotA.GenerationPrompt != a1.GenerationPrompt {
 			t.Fatalf("GetAsset = %+v, err=%v", gotA, err)
 		}
 		assets, cur, err := st.ListAssets(ctx, sid, canvas.AssetOriginAgent, 10, "")

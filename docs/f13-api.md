@@ -1,0 +1,141 @@
+# F13 Espresso API specification
+
+Discussion Canvas uses Espresso to generate one SVG for the `generate_svg` MCP tool. The server
+adapter implements [`svggen.Generator`](../server/internal/svggen/svggen.go). The MCP handler owns
+the asset and visualization lifecycle.
+
+Provider reference is the supplied *F13 Espresso API* guide (`f13-espresso-api.pdf`, pp. 1–6).
+
+## HTTP request
+
+| Setting | Value |
+| --- | --- |
+| `F13_BASE_URL` | Defaults to `https://ls-espresso-openai-yezmxbhcwq-ew.a.run.app/v1` |
+| Generation | `POST {F13_BASE_URL}/chat/completions` |
+| Credential and model check | `GET {F13_BASE_URL}/models` |
+| Authentication | `Authorization: Bearer <F13_API_KEY>` |
+| Content type | `application/json` |
+| `model` | `espresso`, the model supported by this endpoint |
+
+The guide calls the credential `ESPRESSO_API_KEY` in its examples. Use the existing `F13_API_KEY`
+configuration in Discussion Canvas. Calls originate on the server. When the key is unset, server
+wiring selects `svggen.Mock` and emits the existing configuration warning. The guide gives keys a
+48-hour lifetime and documents a limit of two requests per second shared by keys for the same email.
+
+Send one `user` message with string content. Espresso uses only the last `user` message, with a
+limit of 8,000 characters. Requests are stateless. Type of illustration is conveyed in the text.
+Use the embedded `server/prompts/svggen.md` template to render that message. Validate
+`svggen.Request` first and count the rendered text before sending it.
+
+| Input | Mapping |
+| --- | --- |
+| `Title`, `Prompt` | `Prompt` is the main text for drawings and maps, with `Title` as the fallback. For `StyleChart` and `StyleDiagram`, the template names the format and includes the title and any prompt. |
+| `DesignBrief` | Art direction for the composition, subject-specific visuals and labels, palette, and typography. |
+| `StyleChart` or auto with `Series` | Ask for a chart and pass labels, exact values and `Unit`. |
+| `StyleDiagram` | Ask for a diagram. Include ordered `Steps` when supplied, or use finding titles when steps are absent. |
+| `StyleCard` or auto without `Series` | Ask for a compact illustration using the requested content. The wording selects the illustration format. |
+| `Findings` | Include relevant factual extracts as context. Condense snippets to fit the limit and keep source URLs in local result metadata. |
+| `Width`, `Height` | Include as layout hints when supplied. Derive stored dimensions from the returned SVG. |
+
+Espresso produces one picture per request and chooses the format from the wording. For a standalone
+illustration, name one drawable subject and include only the view, pose, color, or identifying
+details that matter. For a chart, diagram, or map, name that format and supply its essential data,
+steps, or places. The guide's examples use short prompts such as “a red bicycle,” “cross-section of
+a volcano,” and “map of Iceland with Reykjavík marked” (pp. 7–11). Use native canvas visualizations
+such as cards or comparison tables when the comparison needs several separate subjects.
+
+Keep the title, prompt, design brief, labels, values, and steps intact when shortening optional context. Return
+a validation error if the required text alone exceeds the limit. Keep session and topic IDs local.
+
+```json
+{
+  "model": "espresso",
+  "messages": [
+    { "role": "user", "content": "Draw a horizontal bar chart titled Survey votes. Use these counts: Yes 42, No 18, Abstain 5." }
+  ]
+}
+```
+
+Espresso also accepts top-level `labels` (default `false`) and `language` (default `en`) for
+drawings, and `photo` (default `false`) for drawings and diagrams. This integration omits those
+fields. The adapter sends plain text and requests one non-streaming completion. Espresso rejects
+tools, streaming, multiple completions, non-text message parts, and non-text response formats.
+Sampling settings such as `temperature` and `max_tokens` are ignored by the provider.
+
+## HTTP response and asset handling
+
+Read the SVG string from `choices[0].message.content` on HTTP `200`. A valid response contains one
+complete SVG document. Ignore unused fields such as `generated_image`, which is associated with
+`photo: true`. Treat a missing choice, empty content, refusal, or invalid SVG as an unusable
+completion. Accept raw SVG or a single Markdown `svg` fence containing only that document.
+Reject extra prose and multiple documents.
+
+```json
+{
+  "object": "chat.completion",
+  "model": "espresso",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\" viewBox=\"0 0 120 80\"><rect x=\"10\" y=\"10\" width=\"84\" height=\"12\"/><rect x=\"10\" y=\"30\" width=\"36\" height=\"12\"/><rect x=\"10\" y=\"50\" width=\"10\" height=\"12\"/></svg>",
+        "refusal": null
+      },
+      "finish_reason": "stop"
+    }
+  ]
+}
+```
+
+1. Bound the HTTP body with room for JSON escaping. Enforce the configured `ASSET_MAX_BYTES` limit
+   on the decoded SVG and run `svgsafe.Sanitize` and `svggen.CheckSafe` before returning bytes.
+2. Return `svggen.Result` with the sanitized SVG, a slugged `.svg` filename, alt text derived from
+   the request, dimensions from the sanitized SVG (`width` and `height` or `viewBox`), and source
+   URLs from `Request.Findings`, along with the exact prompt submitted to Espresso.
+3. The MCP handler stores the validated bytes and the asset's prompt and blob key. It creates or
+   revises the `svg` visualization and returns `{asset_id, viz_id, version}`. Each revision
+   references its own asset URL, which the frontend renders as an image.
+
+## Errors and deadlines
+
+Espresso errors use `{ "error": { "message", "type", "param", "code" } }`. Classify using
+HTTP status and provider code and surface an actionable message to the MCP caller. Log status,
+code and timing without credentials, prompts, raw SVG, or response bodies.
+
+| HTTP status | Provider code | Caller action |
+| --- | --- | --- |
+| `400` | `invalid_request`, `invalid_json` | Fix the request or adapter encoding. |
+| `401` | `invalid_api_key` | Replace the invalid or expired key. |
+| `404` | `model_not_found` | Check the model and base URL. |
+| `413` | `request_too_large` | Shorten the request. |
+| `415` | `unsupported_media_type` | Set `Content-Type: application/json`. |
+| `422` | `unsupported_request` | MCP returns `error_code: "unsupported_request"` and asks the agent to simplify the prompt. |
+| `429` | `rate_limit_exceeded` | Expose `Retry-After` when present so a later call can wait. The provider can rate-limit bursts and concurrent calls. |
+| `502`, `504` | `generation_failed`, `timeout` | Return an upstream failure so the caller can decide whether to try again. |
+
+Espresso documents a client timeout of up to 300 seconds and zero automatic retries. Apply that
+timeout as a ceiling and honor any earlier caller deadline. The planned 60-second synchronous agent
+turn therefore bounds generation to its remaining time. Giving generation the full provider budget
+would require a change to the turn deadline or a background execution path.
+
+The agent can make one new `generate_svg` call after `unsupported_request`. It names one drawable
+subject or a specific supported format, preserves required values and steps, and drops optional
+design details. For a revision it keeps the same `viz_id`. Espresso receives the rewritten prompt
+as a fresh, complete request. If it rejects that request too, the agent can use a native canvas
+visualization when suitable.
+
+For an HTTP `200` completion that fails SVG validation, make one local `svggen.Mock` attempt while
+the caller context is active. Log that fallback and apply the same asset checks. Surface provider
+HTTP errors, transport errors, and cancellation to the caller.
+
+## Acceptance
+
+- An `httptest` server verifies the configured endpoint, bearer header, model, and one bounded
+  user message with chart values or diagram steps intact.
+- Cover raw and fenced SVG, metadata extraction, malformed or oversized output, and the local
+  fallback. Verify that every published asset passes the shared SVG checks.
+- Exercise `401`, `422`, `429` with `Retry-After`, `502`, `504`, and caller cancellation. Check that
+  each invocation sends at most one request and that a blank key uses the offline generator.
+- Verify that a `422 unsupported_request` reaches the agent as a coded failure and that a separate
+  tool call with a simpler prompt can recover without creating a visualization for the failed call.

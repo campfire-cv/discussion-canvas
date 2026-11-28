@@ -5,8 +5,11 @@ package store
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,6 +36,11 @@ type Store interface {
 
 	UpsertViz(ctx context.Context, v *canvas.Viz) error
 	ListViz(ctx context.Context, sessionID string, includeRemoved bool) ([]canvas.Viz, error)
+	GetVizVersion(ctx context.Context, sessionID, vizID string, version int) (canvas.Viz, error)
+	ListVizVersions(ctx context.Context, sessionID, vizID string) ([]int, error)
+
+	GetLayout(ctx context.Context, sessionID string) (*canvas.CanvasLayout, error)
+	PutLayout(ctx context.Context, sessionID string, l *canvas.CanvasLayout) error
 
 	AppendSegment(ctx context.Context, seg *canvas.TranscriptSegment) error
 	ListSegments(ctx context.Context, sessionID string, sinceSeq int64) ([]canvas.TranscriptSegment, error)
@@ -45,6 +53,74 @@ type Store interface {
 	NextSeq(ctx context.Context, sessionID string) (int64, error)
 	AppendEvent(ctx context.Context, ev canvas.Event) error
 	EventsAfter(ctx context.Context, sessionID string, afterSeq int64, limit int) ([]canvas.Event, error)
+}
+
+// A version can only be edited by assigning a new version number. Removal
+// changes the canvas state without changing the content of the last version.
+func checkVizWrite(current, next canvas.Viz) error {
+	if current.Removed && !next.Removed {
+		return ErrConflict
+	}
+	if next.Version > current.Version {
+		return nil
+	}
+	if next.Version < current.Version {
+		return ErrConflict
+	}
+	if next.Removed && !current.Removed {
+		current.Removed = true
+		current.UpdatedAt = next.UpdatedAt
+		current.UpdatedSeq = next.UpdatedSeq
+	}
+	if !reflect.DeepEqual(current, next) {
+		return ErrConflict
+	}
+	return nil
+}
+
+// Older databases kept only the latest visualization document, but their
+// visualization events contain the full rendered state for each edit.
+func vizVersionsFromEvents(ctx context.Context, st Store, latest canvas.Viz) (map[int]canvas.Viz, error) {
+	events, err := st.EventsAfter(ctx, latest.SessionID, max(0, latest.CreatedSeq-1), 0)
+	if err != nil {
+		return nil, err
+	}
+	versions := make(map[int]canvas.Viz)
+	for _, event := range events {
+		switch event.Type {
+		case canvas.EventVizCreated, canvas.EventVizUpdated, canvas.EventVizReplaced:
+			var payload struct {
+				Viz canvas.Viz `json:"viz"`
+			}
+			if json.Unmarshal(event.Payload, &payload) != nil || payload.Viz.ID != latest.ID {
+				continue
+			}
+			v := payload.Viz
+			if v.Version >= 1 && v.Version < latest.Version {
+				v.SessionID = latest.SessionID
+				v.Position = latest.Position
+				v.CreatedSeq, v.UpdatedSeq = latest.CreatedSeq, event.Seq
+				versions[v.Version] = v
+			}
+		}
+	}
+	return versions, nil
+}
+
+func listVizVersionNumbers(ctx context.Context, st Store, latest canvas.Viz, archived []int) ([]int, error) {
+	versions := append(archived, latest.Version)
+	if len(versions) < latest.Version {
+		legacy, err := vizVersionsFromEvents(ctx, st, latest)
+		if err != nil {
+			return nil, err
+		}
+		for version := range legacy {
+			versions = append(versions, version)
+		}
+	}
+	slices.Sort(versions)
+	slices.Reverse(versions)
+	return slices.Compact(versions), nil
 }
 
 func encodeCursor(ts time.Time, id string) string {

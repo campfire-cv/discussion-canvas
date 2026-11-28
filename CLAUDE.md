@@ -13,9 +13,9 @@ visualization has a stable id so the agent can later focus, update, replace or r
 
 - `server/prompts/` — LLM prompts as `.md` files (embedded; see Prompts below)
 - `server/` — Go module. Entrypoint `server/cmd/server`. Packages under `server/internal/`:
-  - `agent` — `Loop` per session: `Listen(ctx, speech.Stream)` / `Notify(line)` → debounced
+  - `agent` — `Loop` per session: `Listen(ctx, speech.Stream)` / `OnSegment(seg)` → debounced
     (2.5 s quiet or ≥ 25 words), single-flight turns, ≤ 8 model steps, 60 s timeout, `agent.status`
-    events. Models: `Gemini` (genai, function calling), `Scripted` / `ModelFunc` for tests.
+    events. Models: `Gemini` (genai, function calling), `Scripted` for tests.
   - `mcp` — tool registry (schemas + handlers; the only way the agent mutates state)
   - `canvas` — `Engine` per session (via `Manager`): state + persist + gapless `seq` events +
     `Subscribe(afterSeq)`; source of truth
@@ -41,8 +41,13 @@ visualization has a stable id so the agent can later focus, update, replace or r
 3. Server forwards audio to Gradium STT; receives partial + final transcript segments.
 4. Final segments are appended to the session transcript. The agent loop is triggered by
    final segments, debounced (~2–4 s of quiet or N new words), never per partial.
-5. Agent turn = LLM call with: system prompt, seed context, recent transcript window,
-   compact canvas state (topics + viz index — **not** full viz data), and the MCP tools.
+5. Agent turn = LLM call with: system prompt, seed context, the **whole conversation timeline**
+   (transcript with `[mm:ss]` stamps, interleaved with `>> canvas:` lines marking each viz the agent
+   created/changed/removed, ordered by session `seq`; capped at `agent.Config.TranscriptChars`,
+   oldest dropped first), compact canvas state (topics + viz index — **not** full viz data), research
+   context files (full for the active topic + the user-focused viz's topic, trimmed for the
+   `RecentContextTopics` most recently researched others), and the MCP tools. The timeline lets the
+   agent see what it already made and when, so it doesn't create viz too often.
 6. Tool handlers mutate `canvas` state and emit events; the WS layer broadcasts them to clients.
 7. Only one agent turn runs per session at a time. Segments that arrive mid-turn queue for the next turn.
 
@@ -52,16 +57,18 @@ visualization has a stable id so the agent can later focus, update, replace or r
 | --- | --- |
 | `set_topic(title, summary, parent_id?)` | Create or switch the active topic (reuses one with the same title); returns `topic_id` |
 | `list_topics()` | Topics discussed so far, status, linked viz ids |
-| `research(query, topic_id, max_results?)` | Search; stores findings on the topic; returns condensed findings (snippet ≤ 300 chars) + URLs |
-| `generate_svg(topic_id, title, prompt, style?, unit?, series?, steps?)` | svggen → safety check → blob + asset → new `svg` viz (topic research passed in); returns `{viz_id, asset_id}` |
-| `replace_viz(viz_id, topic_id, title, prompt, style?, unit?, series?, steps?)` | Redraw in place — same id, same slot, version bump |
-| `update_viz(viz_id, title?, subtitle?)` | Retitle in place |
-| `create_viz(topic_id, title, asset_id, caption?)` | Show an existing session asset (e.g. an upload) as a viz |
-| `remove_viz(viz_id, reason?)` | Remove from canvas (kept in history) |
+| `research(query, topic_id, max_results?)` | Tavily search; stores results on the topic (dedup by URL); returns condensed findings + source URLs |
+| `get_topic_context(topic_id)` | The topic's research context file (Markdown) — for topics not already in the turn input |
+| `create_viz(topic_id, kind, title, data, options?)` | Validate spec, assign `viz_id`, broadcast `viz.created` |
+| `update_viz(viz_id, patch)` | Partial update (data/title/options) — same id |
+| `replace_viz(viz_id, kind, title, data, options?)` | Swap content/kind in place — same id, same slot |
+| `get_viz(viz_id, version?)` | Read the latest or a specific historical revision |
+| `remove_viz(viz_id)` | Remove from canvas (kept in history) |
 | `focus_viz(viz_id)` | Ask FE to bring a viz into focus |
-| `get_canvas_state()` | Current topics, displayed viz ids/titles/versions, focus (never full viz data) |
+| `get_canvas_state()` | Current topics, displayed viz ids/titles/kinds/placements, focus |
+| `generate_svg(topic_id, title, prompt, design_brief?, style?, series?, steps?, viz_id?)` | Create an SVG asset and visualization, or revise an existing visualization in place. Returns `{asset_id, viz_id, version}`. |
 
-Implemented in `server/internal/mcp` (each tool also declares the `agent.status` shown while it runs).
+Implemented in `server/internal/mcp`; the agent loop sets `agent.status` (researching / visualizing) per tool call.
 
 Agent behaviour rules live in the system prompt, `server/prompts/system.md`.
 
@@ -71,6 +78,7 @@ All LLM prompts are Markdown files in `server/prompts/`, embedded via `go:embed`
 Edit the `.md` files; never inline prompt text in Go.
 - `system.md` — agent loop system prompt (when/how to act, tool usage rules)
 - `turn.md` — per-turn input (`text/template`, data = `prompts.Turn`): context, canvas state, transcript
+- `svggen.md` — generator prompt (`text/template`, data = `prompts.SVGGen`): subject, art direction, data, and research
 Add a new prompt = new `.md` file + an accessor in `prompts.go` + a render test.
 
 ## Data model
@@ -81,12 +89,21 @@ type Topic struct {
     Title     string
     Summary   string
     ParentID  string    // optional, for subtopics
-    Research  []Finding // Tavily results kept per topic
+    Research  []Finding // Tavily results kept per topic, one per URL (newer replaces older)
     VizIDs    []string
     Status    string    // "active" | "discussed"
     CreatedAt time.Time
 }
+```
 
+**Topic context file** (per session, per topic): `Topic.ContextFile(maxBytes)` renders `Research`
+as Markdown — topic title/summary, then findings grouped by query, newest query first, capped
+(`canvas.DefaultContextFileBytes`, `agent.Config.ContextFileBytes`) with older findings dropped and
+counted. It is derived, not stored: `Topic.Research` in Mongo is the source of truth. Agent turns
+include it under "Research context" so the agent reuses earlier research across turns instead of
+re-searching; `get_topic_context` reads any other topic's file.
+
+```go
 type Viz struct {
     ID       string          // "v_" + short id, stable for life of the viz
     TopicID  string
@@ -97,6 +114,7 @@ type Viz struct {
     Sources  []string        // URLs
     Version  int             // bumps on update/replace
     Removed  bool
+    CreatedSeq, UpdatedSeq int64 // session event seq of creation / latest change (internal, for the timeline)
 }
 ```
 
@@ -122,7 +140,7 @@ to change how something looks, change the SVG the generator emits.
 
 - **MongoDB** (local via docker compose, `MONGO_URI` / `MONGO_DB`) is the durable store. Collections:
   `sessions`, `topics`, `visualizations` (current version + `version`), `layouts` (one per session),
-  `transcript_segments`,
+  `visualization_versions` (archived edit snapshots), `transcript_segments`,
   `events` (per-session log keyed by `seq`, for WS replay), `assets` (metadata only).
   Every document carries `session_id`; index on `(session_id, …)`. In-memory canvas state is a
   cache rebuilt from Mongo when a session is reopened.
@@ -132,6 +150,9 @@ to change how something looks, change the SVG the generator emits.
   - `STORAGE_DRIVER=local` → `ASSETS_DIR` on disk (docker volume `assets`)
   - `STORAGE_DRIVER=r2` → Cloudflare R2 (S3-compatible; `R2_*` env vars) — not implemented yet
   Callers never touch the driver directly; the FE only uses `content_url`.
+  Generated assets store `generation_prompt` and `blob_key` in MongoDB. Each SVG edit saves a new
+  asset so earlier visualization versions still reference their original bytes. The frontend can
+  list available versions and request a revision through the visualization GET endpoint.
 - **SVG safety**: sanitize on write (strip `<script>`, `on*` attributes, `foreignObject`, external
   `href`s), serve with `image/svg+xml`, `nosniff` and a restrictive CSP; FE renders via `<img>`.
 
@@ -197,7 +218,8 @@ The FE decides where viz go; the server stores and shares it per session.
 ## Commands (fill in once scaffolded)
 
 ```bash
-docker compose up --build      # server + mongo + web; secrets from .env (server only)
+./run-local.sh                 # server + mongo + web via compose (-s server only, -l logs, -d stop, -w wipe)
+docker compose up --build      # same, without the helper; secrets from .env (server only)
 ```
 
 Mongo is exposed on `127.0.0.1:27017` for Compass/mongosh. Data persists in the `mongo-data`
@@ -212,7 +234,7 @@ Docker notes: `server/Dockerfile` builds `./cmd/server` into a distroless image 
 go run ./server/cmd/server     # backend on :$PORT
 go test ./server/...
 # from server/: run a conversation through the agent loop and print canvas events
-go run ./cmd/transcript-sim -script cmd/transcript-sim/testdata/dogs.txt   # or -audio talk.wav
+go run ./cmd/transcript-sim -script cmd/transcript-sim/testdata/dogs.txt   # -fast skips real-time delays
 go run ./cmd/stt -o talk.txt talk.wav                                       # audio → transcript file
 npm --prefix web install
 npm --prefix web run dev       # frontend (Vite)

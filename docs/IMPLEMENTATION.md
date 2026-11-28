@@ -145,11 +145,10 @@ all neutralized; the `svggen/testdata/out/*.svg` outputs come through unchanged.
 
 **Owns:** `server/internal/research/tavily.go`.
 
-- `research.Tavily{APIKey, BaseURL, HTTP *http.Client}` implements `Searcher` → `POST {BaseURL}/search`
-  with `Authorization: Bearer`, body `SearchRequest.ToTavily()`, response through `FromTavily`.
-- Map 401 → `ErrUnauthorized`, 429 → `ErrRateLimited`. Retry 429/5xx up to 2× with jittered
-  backoff while respecting `ctx`. Timeout 15 s.
-- `research.New(cfg)`: `Tavily` if `TAVILY_API_KEY` is set, else `Mock` (log a warning).
+- Implement `research.Tavily{APIKey, BaseURL, HTTP *http.Client}` and configure the selection
+  between `Tavily` and `Mock` in `research.New(cfg)`.
+- Use the [Tavily Search API specification](tavily-api.md) for request defaults, finding mapping,
+  errors, and retry behavior.
 
 **Accept:** tests against `FakeTavilyServer` cover success, auth failure, rate limit plus retry,
 context cancel, and domain filters.
@@ -160,18 +159,12 @@ context cancel, and domain filters.
 
 **Owns:** `server/internal/svggen/f13.go`, `server/prompts/svggen.md`.
 
-- F13 is an **OpenAI-compatible** endpoint (`F13_BASE_URL`, e.g. `…/v1`, key `F13_API_KEY`).
-  Call `POST {base}/chat/completions` with the system prompt from `prompts/svggen.md` and a user
-  message describing the `svggen.Request` (title, prompt, style, series/steps, condensed findings,
-  width). Model comes from a new env var `F13_MODEL` (confirm the right value with whoever runs the F13 service).
-- Extract the first `<svg …>…</svg>` from the reply, then run it through `svgsafe.Sanitize` (WP2) and
-  `CheckSafe`. On failure, retry once with the error in the prompt, then fall back to `svggen.Mock`
-  and log it.
-- Fill `Result` (Name from slugged title, Alt, Width/Height, Sources from findings).
+- Implement the [F13 Espresso API specification](f13-api.md). Render the drawing prompt as one
+  user message and validate the SVG received in `choices[0].message.content` using WP2.
 - `svggen.New(cfg)`: `F13` if `F13_API_KEY` is set, else `Mock`.
 
-**Accept:** tests with an `httptest` fake of `/chat/completions` cover a good SVG, SVG wrapped in
-markdown fences, unsafe SVG (sanitized or rejected), garbage (falls back to Mock), and timeout.
+**Accept:** tests with an `httptest` fake of `/chat/completions` cover the `espresso` request,
+SVG safety and metadata, fallback for unusable output, provider errors, and timeout.
 
 ---
 
@@ -365,6 +358,5 @@ updated, replaced, focused, removed); Vitest covers the reducer (gap → snapsho
 ## Open questions (resolve in the WP that hits them)
 
 - **Gradium** wire protocol and supported sample rates (WP5).
-- **F13** model name and any non-OpenAI extensions (WP4).
 - **Auth**: none for now (local only). If deployed, add an auth layer in WP8 before exposing anything.
 - **R2**: signed vs public URLs for `content_url` (later; the driver stub is in WP2).

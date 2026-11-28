@@ -1,11 +1,12 @@
 package agent
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,321 +16,595 @@ import (
 	"github.com/yoavschneider/discussion-canvas/server/prompts"
 )
 
-// LoopConfig tunes when and how long the agent acts. Zero values get defaults.
-type LoopConfig struct {
-	Quiet        time.Duration // act after this much quiet (default 2.5 s)
-	MaxWords     int           // …or as soon as this many new words arrived (default 25)
-	MaxSteps     int           // model calls per turn (default 8)
-	TurnTimeout  time.Duration // default 60 s
-	EarlierLines int           // already-seen transcript lines in the prompt (default 40)
+const (
+	DefaultQuietDuration = 2500 * time.Millisecond
+	DefaultMinWords      = 25
+	DefaultMaxSteps      = 8
+	DefaultTurnTimeout   = 60 * time.Second
+	// DefaultTranscriptChars caps the conversation timeline in the turn prompt; the
+	// oldest lines are dropped first. Big enough for a long discussion.
+	DefaultTranscriptChars = 60000
+	// DefaultRecentContextTopics is how many recently researched topics (besides the
+	// active and user-focused ones) get their context file in the turn prompt.
+	DefaultRecentContextTopics = 2
+	// DefaultRecentContextBytes caps each of those recent topics' context files.
+	DefaultRecentContextBytes = 2000
+)
+
+// Config configures a session's agent Loop.
+type Config struct {
+	QuietDuration time.Duration
+	MinWords      int
+	MaxSteps      int
+	TurnTimeout   time.Duration
+	// TranscriptLines optionally limits the timeline to the last N segments (0 = whole conversation).
+	TranscriptLines int
+	// TranscriptChars caps the timeline size (0 = DefaultTranscriptChars).
+	TranscriptChars int
+	// ContextFileBytes caps each topic context file in the turn prompt
+	// (0 = canvas.DefaultContextFileBytes).
+	ContextFileBytes int
+	// RecentContextTopics is how many other recently researched topics to include
+	// (0 = DefaultRecentContextTopics, negative = none).
+	RecentContextTopics int
+	// RecentContextBytes caps each recent topic's file (0 = DefaultRecentContextBytes).
+	RecentContextBytes int
+	Clock              Clock
+	Logger             *slog.Logger
 }
 
-func (c LoopConfig) withDefaults() LoopConfig {
-	if c.Quiet == 0 {
-		c.Quiet = 2500 * time.Millisecond
+func (c Config) withDefaults() Config {
+	if c.QuietDuration <= 0 {
+		c.QuietDuration = DefaultQuietDuration
 	}
-	if c.MaxWords == 0 {
-		c.MaxWords = 25
+	if c.MinWords <= 0 {
+		c.MinWords = DefaultMinWords
 	}
-	if c.MaxSteps == 0 {
-		c.MaxSteps = 8
+	if c.MaxSteps <= 0 {
+		c.MaxSteps = DefaultMaxSteps
 	}
-	if c.TurnTimeout == 0 {
-		c.TurnTimeout = 60 * time.Second
+	if c.TurnTimeout <= 0 {
+		c.TurnTimeout = DefaultTurnTimeout
 	}
-	if c.EarlierLines == 0 {
-		c.EarlierLines = 40
+	if c.TranscriptChars <= 0 {
+		c.TranscriptChars = DefaultTranscriptChars
+	}
+	if c.RecentContextTopics == 0 {
+		c.RecentContextTopics = DefaultRecentContextTopics
+	}
+	if c.RecentContextBytes <= 0 {
+		c.RecentContextBytes = DefaultRecentContextBytes
+	}
+	if c.Clock == nil {
+		c.Clock = RealClock()
+	}
+	if c.Logger == nil {
+		c.Logger = slog.Default()
 	}
 	return c
 }
 
-// Clock is the time source for debouncing (fake in tests).
-type Clock interface {
-	AfterFunc(d time.Duration, f func()) Timer
-}
-
-// Timer is a stoppable pending call.
-type Timer interface{ Stop() bool }
-
-type realClock struct{}
-
-func (realClock) AfterFunc(d time.Duration, f func()) Timer { return time.AfterFunc(d, f) }
-
-// Loop is one session's agent. Feed it final transcript lines with Notify;
-// it debounces them into turns and runs at most one turn at a time. Lines
-// that arrive during a turn are batched into the next one.
+// Loop coordinates debounced, single-flight agent turns for one session.
 type Loop struct {
-	eng   *canvas.Engine
-	tools *mcp.Registry
-	model Model
-	cfg   LoopConfig
-	clock Clock
-	log   *slog.Logger
+	engine *canvas.Engine
+	model  Model
+	tools  *mcp.Registry
+	cfg    Config
 
 	ctx    context.Context
 	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	done   chan struct{}
 
-	mu       sync.Mutex
-	pending  []string
-	words    int
-	timer    Timer
-	running  bool
-	turnDone chan struct{} // closed when the running turn ends
-	earlier  []string
-	closed   bool
+	mu            sync.Mutex
+	cond          *sync.Cond
+	timer         Timer
+	pendingEvents int
+	pendingWords  int
+	turnReady     bool
+	inFlight      bool
+	seenSeq       int64
 }
 
-// Option customises a Loop.
-type Option func(*Loop)
-
-// WithClock replaces the debounce clock (tests).
-func WithClock(c Clock) Option { return func(l *Loop) { l.clock = c } }
-
-// WithLogger sets the logger.
-func WithLogger(lg *slog.Logger) Option { return func(l *Loop) { l.log = lg } }
-
-// NewLoop creates the agent loop for one session. The loop stops when ctx is
-// cancelled or Close is called.
-func NewLoop(ctx context.Context, eng *canvas.Engine, tools *mcp.Registry, model Model, cfg LoopConfig, opts ...Option) *Loop {
-	ctx, cancel := context.WithCancel(ctx)
+// NewLoop starts a background single-flight worker for the given session Engine.
+func NewLoop(parentCtx context.Context, engine *canvas.Engine, model Model, tools *mcp.Registry, cfg Config) *Loop {
+	cfg = cfg.withDefaults()
+	ctx, cancel := context.WithCancel(parentCtx)
 	l := &Loop{
-		eng: eng, tools: tools, model: model, cfg: cfg.withDefaults(), clock: realClock{},
-		log: slog.Default(), ctx: ctx, cancel: cancel,
+		engine: engine,
+		model:  model,
+		tools:  tools,
+		cfg:    cfg,
+		ctx:    ctx,
+		cancel: cancel,
+		done:   make(chan struct{}),
 	}
-	for _, o := range opts {
-		o(l)
-	}
-	l.log = l.log.With("session_id", eng.SessionID())
-	for _, s := range eng.RecentTranscript(l.cfg.EarlierLines) { // resume an existing session
-		l.earlier = append(l.earlier, FormatLine(s))
-	}
+	l.cond = sync.NewCond(&l.mu)
+	go l.run()
 	return l
 }
 
-// FormatLine renders a transcript segment for the prompt: "[01:23] text".
-func FormatLine(s canvas.TranscriptSegment) string {
-	sec := s.StartMs / 1000
-	return fmt.Sprintf("[%02d:%02d] %s", sec/60, sec%60, s.Text)
-}
-
-// NotifySegment queues a final transcript segment for the next turn.
-func (l *Loop) NotifySegment(s canvas.TranscriptSegment) {
-	if s.Final && strings.TrimSpace(s.Text) != "" {
-		l.Notify(FormatLine(s))
-	}
-}
-
-// Notify queues one transcript line (or other input, e.g. "(user is now
-// looking at v_123)") and schedules a turn.
-func (l *Loop) Notify(line string) {
+// Close cancels any in-flight turn, stops timers, and waits for the worker to exit.
+func (l *Loop) Close() {
+	l.cancel()
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.closed {
-		return
-	}
-	l.pending = append(l.pending, line)
-	l.words += len(strings.Fields(line))
-	l.schedule()
-}
-
-// schedule decides when the next turn starts. Callers hold l.mu.
-func (l *Loop) schedule() {
-	if l.running || len(l.pending) == 0 || l.closed {
-		return // a running turn reschedules when it ends
-	}
 	if l.timer != nil {
 		l.timer.Stop()
 		l.timer = nil
 	}
-	if l.words >= l.cfg.MaxWords {
-		l.start()
+	l.cond.Broadcast()
+	l.mu.Unlock()
+	<-l.done
+}
+
+// OnSegment handles an incoming transcript segment. Partials are ignored;
+// final segments trigger the loop with debounce (quiet timer or word threshold).
+func (l *Loop) OnSegment(seg canvas.TranscriptSegment) {
+	if !seg.Final {
 		return
 	}
-	l.timer = l.clock.AfterFunc(l.cfg.Quiet, l.fire)
-}
-
-func (l *Loop) fire() {
+	words := len(strings.Fields(seg.Text))
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.timer = nil
-	if !l.running && len(l.pending) > 0 && !l.closed {
-		l.start()
+	if l.ctx.Err() != nil {
+		return
 	}
-}
-
-// start launches a turn with everything pending. Callers hold l.mu.
-func (l *Loop) start() {
-	lines := l.pending
-	l.pending, l.words = nil, 0
-	l.running = true
-	l.turnDone = make(chan struct{})
-	done := l.turnDone
-	l.wg.Add(1)
-	go func() {
-		defer l.wg.Done()
-		l.runTurn(lines)
-		l.mu.Lock()
-		l.running = false
-		l.earlier = append(l.earlier, lines...)
-		if n := len(l.earlier); n > l.cfg.EarlierLines {
-			l.earlier = l.earlier[n-l.cfg.EarlierLines:]
+	l.pendingEvents++
+	l.pendingWords += words
+	if l.pendingWords >= l.cfg.MinWords {
+		if l.timer != nil {
+			l.timer.Stop()
+			l.timer = nil
 		}
-		close(done)
-		l.schedule()
-		l.mu.Unlock()
-	}()
+		l.turnReady = true
+		l.cond.Broadcast()
+		return
+	}
+	l.resetTimerLocked()
 }
 
-// Drain runs a turn for anything still pending right away (no debounce) and
-// waits until the loop is idle. Use it at the end of a recording.
-func (l *Loop) Drain(ctx context.Context) error {
+// OnContextAdded schedules a debounced turn after mid-session context is added.
+func (l *Loop) OnContextAdded() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.ctx.Err() != nil {
+		return
+	}
+	l.pendingEvents++
+	l.resetTimerLocked()
+}
+
+// OnUserFocus records user focus on the engine and schedules a debounced turn.
+func (l *Loop) OnUserFocus(vizID *string) error {
+	if err := l.engine.SetUserFocus(vizID); err != nil {
+		return err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.ctx.Err() != nil {
+		return nil
+	}
+	l.pendingEvents++
+	l.resetTimerLocked()
+	return nil
+}
+
+// OnLayoutUpdated schedules a debounced turn when the user rearranges visualizations.
+// Auto-placement changes (reason != "user") do not trigger an agent turn.
+func (l *Loop) OnLayoutUpdated(reason string) {
+	if reason != canvas.LayoutUser {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.ctx.Err() != nil {
+		return
+	}
+	l.pendingEvents++
+	l.resetTimerLocked()
+}
+
+// Flush immediately triggers any pending debounced inputs and waits for all
+// queued and in-flight turns to finish.
+func (l *Loop) Flush(ctx context.Context) error {
+	l.mu.Lock()
+	if l.pendingEvents > 0 {
+		if l.timer != nil {
+			l.timer.Stop()
+			l.timer = nil
+		}
+		l.turnReady = true
+		l.cond.Broadcast()
+	}
+	l.mu.Unlock()
+	return l.WaitIdle(ctx)
+}
+
+// WaitIdle blocks until no turn is ready or in-flight (ignoring un-fired timers),
+// or until ctx is cancelled.
+func (l *Loop) WaitIdle(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			l.mu.Lock()
+			l.cond.Broadcast()
+			l.mu.Unlock()
+		case <-done:
+		}
+	}()
+	defer close(done)
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for (l.inFlight || (l.turnReady && l.pendingEvents > 0)) && l.ctx.Err() == nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		l.cond.Wait()
+	}
+	return ctx.Err()
+}
+
+func (l *Loop) resetTimerLocked() {
+	if l.timer != nil {
+		l.timer.Stop()
+	}
+	l.timer = l.cfg.Clock.AfterFunc(l.cfg.QuietDuration, func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.ctx.Err() != nil || l.pendingEvents == 0 {
+			return
+		}
+		l.turnReady = true
+		l.cond.Broadcast()
+	})
+}
+
+func (l *Loop) run() {
+	defer close(l.done)
 	for {
 		l.mu.Lock()
-		if !l.running && len(l.pending) == 0 {
+		for !(l.turnReady && l.pendingEvents > 0) && l.ctx.Err() == nil {
+			l.cond.Wait()
+		}
+		if l.ctx.Err() != nil {
 			l.mu.Unlock()
-			return nil
+			return
 		}
-		if !l.running {
-			if l.timer != nil {
-				l.timer.Stop()
-				l.timer = nil
-			}
-			l.start()
+		l.turnReady = false
+		l.pendingEvents = 0
+		l.pendingWords = 0
+		if l.timer != nil {
+			l.timer.Stop()
+			l.timer = nil
 		}
-		done := l.turnDone
+		l.inFlight = true
+		seenSeq := l.seenSeq
 		l.mu.Unlock()
-		select {
-		case <-done:
-		case <-ctx.Done():
-			return ctx.Err()
+
+		newSeenSeq := l.executeTurn(seenSeq)
+
+		l.mu.Lock()
+		if newSeenSeq > l.seenSeq {
+			l.seenSeq = newSeenSeq
 		}
+		l.inFlight = false
+		l.cond.Broadcast()
+		l.mu.Unlock()
 	}
 }
 
-// Close stops scheduling, cancels a running turn and waits for it.
-func (l *Loop) Close() {
-	l.mu.Lock()
-	l.closed = true
-	if l.timer != nil {
-		l.timer.Stop()
-		l.timer = nil
-	}
-	l.mu.Unlock()
-	l.cancel()
-	l.wg.Wait()
-}
-
-// runTurn is one agent turn: prompt → tool calls → results → … until the
-// model stops calling tools, MaxSteps, or the timeout.
-func (l *Loop) runTurn(lines []string) {
-	ctx, cancel := context.WithTimeout(l.ctx, l.cfg.TurnTimeout)
+func (l *Loop) executeTurn(seenSeq int64) int64 {
+	turnCtx, cancel := context.WithTimeout(l.ctx, l.cfg.TurnTimeout)
 	defer cancel()
-	// Status/error events must still go out if the turn context expired.
-	evCtx := context.WithoutCancel(ctx)
-	defer l.status(evCtx, canvas.AgentIdle, "")
 
-	l.mu.Lock()
-	earlier := append([]string(nil), l.earlier...)
-	l.mu.Unlock()
-	prompt, err := l.renderTurn(ctx, earlier, lines)
-	if err != nil {
-		l.fail(evCtx, fmt.Errorf("render turn: %w", err))
-		return
+	// Ensure status returns to idle when the turn ends (unless session is closing).
+	defer func() {
+		if l.ctx.Err() == nil {
+			_ = l.engine.SetAgentStatus(l.ctx, canvas.AgentIdle, "")
+		}
+	}()
+
+	if err := l.engine.SetAgentStatus(turnCtx, canvas.AgentThinking, ""); err != nil {
+		l.cfg.Logger.Warn("failed to set thinking status", "error", err)
 	}
 
-	history := []Message{{Role: RoleUser, Text: prompt}}
-	tools := l.tools.Tools()
+	turnData, maxSegSeq := l.buildTurnPromptData(seenSeq)
+	userPrompt, err := prompts.RenderTurn(turnData)
+	if err != nil {
+		l.cfg.Logger.Error("failed to render turn prompt", "error", err)
+		_ = l.engine.EmitError(l.ctx, "prompt_error", err.Error(), false)
+		return maxSegSeq
+	}
+
+	systemPrompt := prompts.System()
+	history := []Message{{
+		Role: RoleUser,
+		Text: userPrompt,
+	}}
+	sessionID := l.engine.Session().ID
+	toolDefs := l.tools.Tools()
+
 	for step := 0; step < l.cfg.MaxSteps; step++ {
-		l.status(evCtx, canvas.AgentThinking, "") // no-op unless a tool changed it
-		resp, err := l.model.Generate(ctx, prompts.System(), history, tools)
+		resp, err := l.model.Generate(turnCtx, systemPrompt, history, toolDefs)
 		if err != nil {
-			l.fail(evCtx, err)
-			return
+			if l.ctx.Err() != nil {
+				return seenSeq
+			}
+			l.cfg.Logger.Warn("agent model generate failed", "session_id", sessionID, "step", step, "error", err)
+			msg := err.Error()
+			if errors.Is(err, context.DeadlineExceeded) {
+				msg = "agent turn timed out"
+			}
+			_ = l.engine.EmitError(l.ctx, "agent_turn_failed", msg, true)
+			return maxSegSeq
 		}
-		history = append(history, Message{Role: RoleModel, Text: resp.Text, Calls: resp.Calls, Raw: resp.Raw})
-		if len(resp.Calls) == 0 {
-			return
+
+		if len(resp.ToolCalls) == 0 {
+			return maxSegSeq
 		}
-		results := make([]ToolResult, 0, len(resp.Calls))
-		for _, c := range resp.Calls {
-			results = append(results, l.callTool(ctx, evCtx, c))
+
+		history = append(history, Message{
+			Role:      RoleModel,
+			Text:      resp.Text,
+			ToolCalls: resp.ToolCalls,
+			Raw:       resp.Raw,
+		})
+
+		results := make([]ToolResult, 0, len(resp.ToolCalls))
+		for _, tc := range resp.ToolCalls {
+			l.updateStatusForTool(turnCtx, tc.Name)
+			out, callErr := l.tools.Call(turnCtx, sessionID, tc.Name, tc.Args)
+			result := ToolResult{CallID: tc.ID, Name: tc.Name}
+			if callErr != nil {
+				l.cfg.Logger.Info("tool call returned error to model", "session_id", sessionID, "tool", tc.Name, "error", callErr)
+				result.Error = callErr.Error()
+				var toolErr *mcp.ToolError
+				if errors.As(callErr, &toolErr) {
+					result.ErrorCode = toolErr.Code
+				}
+			} else {
+				result.Output = out
+			}
+			results = append(results, result)
 		}
-		history = append(history, Message{Role: RoleTool, Results: results})
+
+		history = append(history, Message{
+			Role:        RoleTool,
+			ToolResults: results,
+		})
+
+		if step+1 < l.cfg.MaxSteps {
+			_ = l.engine.SetAgentStatus(turnCtx, canvas.AgentThinking, "")
+		}
 	}
-	l.log.Warn("agent turn hit the step limit", "max_steps", l.cfg.MaxSteps)
+
+	return maxSegSeq
 }
 
-func (l *Loop) callTool(ctx, evCtx context.Context, c ToolCall) ToolResult {
-	res := ToolResult{CallID: c.ID, Name: c.Name}
-	status, detail := canvas.AgentThinking, ""
-	if t, ok := l.tools.Lookup(c.Name); ok && t.Status != "" {
-		status, detail = t.Status, toolDetail(c)
-	}
-	l.status(evCtx, status, detail)
-	out, err := l.tools.Call(ctx, l.eng.SessionID(), c.Name, c.Args)
-	if err != nil {
-		// Tool errors go back to the model so it can correct itself.
-		l.log.Info("tool call failed", "tool", c.Name, "error", err)
-		res.Error = err.Error()
-		return res
-	}
-	res.Output = out
-	return res
-}
-
-// toolDetail is a short human description for agent.status.
-func toolDetail(c ToolCall) string {
-	var a struct{ Query, Title string }
-	_ = json.Unmarshal(c.Args, &a)
-	switch {
-	case a.Query != "":
-		return "Researching: " + a.Query
-	case a.Title != "":
-		return "Drawing: " + a.Title
-	}
-	return ""
-}
-
-func (l *Loop) status(ctx context.Context, status, detail string) {
-	if err := l.eng.SetAgentStatus(ctx, status, detail); err != nil {
-		l.log.Warn("publish agent status", "error", err)
+func (l *Loop) updateStatusForTool(ctx context.Context, toolName string) {
+	switch toolName {
+	case "research":
+		_ = l.engine.SetAgentStatus(ctx, canvas.AgentResearching, "")
+	case "create_viz", "update_viz", "replace_viz", "remove_viz", "focus_viz", "generate_svg":
+		_ = l.engine.SetAgentStatus(ctx, canvas.AgentVisualizing, "")
 	}
 }
 
-func (l *Loop) fail(ctx context.Context, err error) {
-	if errors.Is(err, context.Canceled) && l.ctx.Err() != nil {
-		return // loop closed
-	}
-	l.log.Error("agent turn failed", "error", err)
-	msg := "The agent could not finish its turn."
-	if errors.Is(err, context.DeadlineExceeded) {
-		msg = "The agent timed out."
-	}
-	if e := l.eng.EmitError(ctx, "agent_failed", msg, true); e != nil {
-		l.log.Warn("publish agent error", "error", e)
-	}
-}
+func (l *Loop) buildTurnPromptData(seenSeq int64) (prompts.Turn, int64) {
+	sess := l.engine.Session()
+	snap := l.engine.Snapshot()
+	segs := l.engine.RecentSegments(l.cfg.TranscriptLines)
 
-func (l *Loop) renderTurn(ctx context.Context, earlier, lines []string) (string, error) {
-	snap, err := l.eng.Snapshot(ctx)
-	if err != nil {
-		return "", err
+	var ctxParts []string
+	for _, entry := range sess.Context {
+		if t := strings.TrimSpace(entry.Text); t != "" {
+			ctxParts = append(ctxParts, t)
+		}
+		if len(entry.URLs) > 0 {
+			ctxParts = append(ctxParts, "URLs: "+strings.Join(entry.URLs, ", "))
+		}
 	}
-	t := prompts.Turn{Context: l.eng.Context(), Earlier: earlier, New: lines}
-	titles := map[string]string{}
-	for _, tp := range snap.Topics {
-		titles[tp.ID] = tp.Title
-		t.Topics = append(t.Topics, prompts.TopicLine{ID: tp.ID, Title: tp.Title, Status: tp.Status, VizIDs: tp.VizIDs})
+
+	topics := make([]prompts.TopicLine, len(snap.Topics))
+	for i, t := range snap.Topics {
+		topics[i] = prompts.TopicLine{
+			ID:     t.ID,
+			Title:  t.Title,
+			Status: t.Status,
+			VizIDs: t.VizIDs,
+		}
 	}
+
+	placementByViz := make(map[string]string, len(snap.Layout.Placements))
+	for _, p := range snap.Layout.Placements {
+		desc := fmt.Sprintf("x=%.0f y=%.0f %.0fx%.0f", p.X, p.Y, p.W, p.H)
+		if p.Collapsed {
+			desc += ", collapsed"
+		}
+		placementByViz[p.VizID] = desc
+	}
+
+	vizs := make([]prompts.VizLine, len(snap.Visualizations))
+	for i, v := range snap.Visualizations {
+		vizs[i] = prompts.VizLine{
+			ID:        v.ID,
+			Kind:      v.Kind,
+			Title:     v.Title,
+			TopicID:   v.TopicID,
+			Version:   v.Version,
+			Placement: placementByViz[v.ID],
+		}
+	}
+
+	var activeTopic string
 	if snap.ActiveTopicID != nil {
-		t.ActiveTopic = fmt.Sprintf("%s %q", *snap.ActiveTopicID, titles[*snap.ActiveTopicID])
+		activeTopic = *snap.ActiveTopicID
 	}
-	for _, v := range snap.Visualizations {
-		t.Visualizations = append(t.Visualizations, prompts.VizLine{ID: v.ID, Kind: v.Kind, Title: v.Title, TopicID: v.TopicID, Version: v.Version})
-	}
+	var userFocus string
 	if snap.UserFocus != nil {
-		t.UserFocus = *snap.UserFocus
+		userFocus = *snap.UserFocus
 	}
-	return prompts.RenderTurn(t)
+	researchCtx := l.topicContexts(snap, activeTopic, userFocus)
+
+	earlier, newer, maxSeq := buildTimeline(segs, l.engine.VizHistory(), seenSeq, l.cfg.TranscriptChars)
+
+	return prompts.Turn{
+		Context:        strings.Join(ctxParts, "\n"),
+		ActiveTopic:    activeTopic,
+		Topics:         topics,
+		Visualizations: vizs,
+		UserFocus:      userFocus,
+		Research:       researchCtx,
+		Earlier:        earlier,
+		New:            newer,
+	}, maxSeq
+}
+
+// topicContexts returns the context files for this turn: the topics in play
+// (active topic, then the user-focused viz's topic) at full size, then up to
+// RecentContextTopics other topics, most recently researched first, at a smaller size
+// so the agent can pick an earlier topic back up without re-searching.
+func (l *Loop) topicContexts(snap canvas.CanvasSnapshot, activeTopic, userFocus string) []prompts.TopicContext {
+	type pick struct {
+		id       string
+		maxBytes int
+		recent   bool
+	}
+	var picks []pick
+	inPlay := map[string]bool{}
+	add := func(id string, maxBytes int, recent bool) {
+		if id == "" || inPlay[id] {
+			return
+		}
+		inPlay[id] = true
+		picks = append(picks, pick{id, maxBytes, recent})
+	}
+	add(activeTopic, l.cfg.ContextFileBytes, false)
+	if userFocus != "" {
+		for _, v := range snap.Visualizations {
+			if v.ID == userFocus {
+				add(v.TopicID, l.cfg.ContextFileBytes, false)
+				break
+			}
+		}
+	}
+	for _, id := range recentlyResearched(l.engine.Topics(), inPlay, l.cfg.RecentContextTopics) {
+		add(id, l.cfg.RecentContextBytes, true)
+	}
+
+	out := make([]prompts.TopicContext, 0, len(picks))
+	for _, p := range picks {
+		file, err := l.engine.TopicContext(p.id, p.maxBytes)
+		if err != nil {
+			l.cfg.Logger.Warn("topic context unavailable", "topic_id", p.id, "error", err)
+			continue
+		}
+		out = append(out, prompts.TopicContext{TopicID: p.id, File: file, Recent: p.recent})
+	}
+	return out
+}
+
+// recentlyResearched returns up to n ids of topics with research that are not in
+// skip, most recently researched first (later-created topics win ties).
+func recentlyResearched(topics []canvas.Topic, skip map[string]bool, n int) []string {
+	if n <= 0 {
+		return nil
+	}
+	var cands []canvas.Topic
+	for i := len(topics) - 1; i >= 0; i-- {
+		if t := topics[i]; len(t.Research) > 0 && !skip[t.ID] {
+			cands = append(cands, t)
+		}
+	}
+	slices.SortStableFunc(cands, func(a, b canvas.Topic) int {
+		return b.LastResearchedAt().Compare(a.LastResearchedAt())
+	})
+	ids := make([]string, 0, min(n, len(cands)))
+	for _, t := range cands[:min(n, len(cands))] {
+		ids = append(ids, t.ID)
+	}
+	return ids
+}
+
+// timelineEntry is one line of the conversation timeline: a transcript segment or
+// a canvas change, ordered by session seq (segments and viz changes share it).
+type timelineEntry struct {
+	seq     int64
+	segment bool
+	line    string
+}
+
+// buildTimeline merges the transcript with the canvas changes (viz created, and its
+// latest update/replace/remove) in the order they happened. It splits the result into
+// lines the agent already saw (up to the first segment after seenSeq) and new ones,
+// drops the oldest seen lines beyond maxChars, and returns the highest segment seq.
+func buildTimeline(segs []canvas.TranscriptSegment, vizs []canvas.Viz, seenSeq int64, maxChars int) (earlier, newer []string, maxSegSeq int64) {
+	maxSegSeq = seenSeq
+	entries := make([]timelineEntry, 0, len(segs)+2*len(vizs))
+	for _, seg := range segs {
+		entries = append(entries, timelineEntry{seg.Seq, true, formatSegmentLine(seg)})
+		maxSegSeq = max(maxSegSeq, seg.Seq)
+	}
+	var firstSeg int64
+	if len(segs) > 0 {
+		firstSeg = segs[0].Seq
+	}
+	for _, v := range vizs {
+		// Changes before the window's first segment would float to the top out of context.
+		if v.CreatedSeq >= firstSeg {
+			entries = append(entries, timelineEntry{v.CreatedSeq, false, formatVizCreated(v)})
+		}
+		if v.UpdatedSeq > v.CreatedSeq && v.UpdatedSeq >= firstSeg {
+			entries = append(entries, timelineEntry{v.UpdatedSeq, false, formatVizChanged(v)})
+		}
+	}
+	slices.SortStableFunc(entries, func(a, b timelineEntry) int { return cmp.Compare(a.seq, b.seq) })
+
+	split := len(entries)
+	for i, e := range entries {
+		if e.segment && e.seq > seenSeq {
+			split = i
+			break
+		}
+	}
+	for _, e := range entries[:split] {
+		earlier = append(earlier, e.line)
+	}
+	for _, e := range entries[split:] {
+		newer = append(newer, e.line)
+	}
+
+	size := 0
+	for _, ln := range newer {
+		size += len(ln) + 1
+	}
+	keep := len(earlier)
+	for keep > 0 && size+len(earlier[keep-1])+1 <= maxChars {
+		size += len(earlier[keep-1]) + 1
+		keep--
+	}
+	if keep > 0 {
+		earlier = append([]string{fmt.Sprintf("(%d earlier lines omitted)", keep)}, earlier[keep:]...)
+	}
+	return earlier, newer, maxSegSeq
+}
+
+func formatSegmentLine(seg canvas.TranscriptSegment) string {
+	ts := fmt.Sprintf("[%02d:%02d]", seg.StartMs/60000, seg.StartMs/1000%60)
+	if seg.Speaker != nil && strings.TrimSpace(*seg.Speaker) != "" {
+		return fmt.Sprintf("%s %s: %s", ts, strings.TrimSpace(*seg.Speaker), seg.Text)
+	}
+	return ts + " " + seg.Text
+}
+
+func formatVizCreated(v canvas.Viz) string {
+	return fmt.Sprintf("    >> canvas: you created %s [%s] %q (topic %s)", v.ID, v.Kind, v.Title, v.TopicID)
+}
+
+func formatVizChanged(v canvas.Viz) string {
+	if v.Removed {
+		return fmt.Sprintf("    >> canvas: you removed %s %q", v.ID, v.Title)
+	}
+	return fmt.Sprintf("    >> canvas: you last changed %s (now v%d [%s] %q)", v.ID, v.Version, v.Kind, v.Title)
 }

@@ -50,6 +50,12 @@ const (
 	KindSVG             = "svg"
 )
 
+// Layout change reasons matching LayoutChangeReason in api/openapi.yaml.
+const (
+	LayoutAuto = "auto"
+	LayoutUser = "user"
+)
+
 // SessionContext is optional seed or mid-discussion context.
 type SessionContext struct {
 	Text string   `json:"text,omitempty" bson:"text,omitempty"`
@@ -142,25 +148,32 @@ type Viz struct {
 	Data      json.RawMessage `json:"data" bson:"-"`
 	Removed   bool            `json:"removed,omitempty" bson:"removed"`
 	Position  int             `json:"-" bson:"position"`
-	CreatedAt time.Time       `json:"created_at" bson:"created_at"`
-	UpdatedAt time.Time       `json:"updated_at" bson:"updated_at"`
+	// CreatedSeq / UpdatedSeq are the session event seqs of the viz's creation and its
+	// latest change (update, replace, remove). Transcript segments share the same seq
+	// space, so the agent's conversation timeline can show where each change happened.
+	CreatedSeq int64     `json:"-" bson:"created_seq"`
+	UpdatedSeq int64     `json:"-" bson:"updated_seq"`
+	CreatedAt  time.Time `json:"created_at" bson:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at" bson:"updated_at"`
 }
 
-// Asset matches Asset in api/openapi.yaml.
+// Asset holds the public asset metadata and its server-side provenance.
 type Asset struct {
-	ID          string    `json:"id" bson:"id"`
-	SessionID   string    `json:"session_id" bson:"session_id"`
-	Name        string    `json:"name" bson:"name"`
-	ContentType string    `json:"content_type" bson:"content_type"`
-	SizeBytes   int64     `json:"size_bytes" bson:"size_bytes"`
-	Width       *float64  `json:"width,omitempty" bson:"width,omitempty"`
-	Height      *float64  `json:"height,omitempty" bson:"height,omitempty"`
-	SHA256      string    `json:"sha256,omitempty" bson:"sha256,omitempty"`
-	Origin      string    `json:"origin" bson:"origin"`
-	TopicID     *string   `json:"topic_id,omitempty" bson:"topic_id,omitempty"`
-	ContentURL  string    `json:"content_url" bson:"content_url"`
-	CreatedAt   time.Time `json:"created_at" bson:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at,omitempty" bson:"updated_at,omitempty"`
+	ID               string    `json:"id" bson:"id"`
+	SessionID        string    `json:"session_id" bson:"session_id"`
+	Name             string    `json:"name" bson:"name"`
+	ContentType      string    `json:"content_type" bson:"content_type"`
+	SizeBytes        int64     `json:"size_bytes" bson:"size_bytes"`
+	Width            *float64  `json:"width,omitempty" bson:"width,omitempty"`
+	Height           *float64  `json:"height,omitempty" bson:"height,omitempty"`
+	SHA256           string    `json:"sha256,omitempty" bson:"sha256,omitempty"`
+	Origin           string    `json:"origin" bson:"origin"`
+	TopicID          *string   `json:"topic_id,omitempty" bson:"topic_id,omitempty"`
+	ContentURL       string    `json:"content_url" bson:"content_url"`
+	BlobKey          string    `json:"-" bson:"blob_key,omitempty"`
+	GenerationPrompt string    `json:"-" bson:"generation_prompt,omitempty"`
+	CreatedAt        time.Time `json:"created_at" bson:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at,omitempty" bson:"updated_at,omitempty"`
 }
 
 // TranscriptSegment matches TranscriptSegment in api/openapi.yaml.
@@ -175,15 +188,41 @@ type TranscriptSegment struct {
 	Final     bool    `json:"final" bson:"final"`
 }
 
+// VizPlacement matches VizPlacement in api/openapi.yaml.
+type VizPlacement struct {
+	VizID     string  `json:"viz_id" bson:"viz_id"`
+	X         float64 `json:"x" bson:"x"`
+	Y         float64 `json:"y" bson:"y"`
+	W         float64 `json:"w" bson:"w"`
+	H         float64 `json:"h" bson:"h"`
+	Z         int     `json:"z" bson:"z"`
+	Collapsed bool    `json:"collapsed" bson:"collapsed"`
+}
+
+// CanvasLayout matches CanvasLayout in api/openapi.yaml.
+type CanvasLayout struct {
+	Version    int            `json:"version" bson:"version"`
+	Placements []VizPlacement `json:"placements" bson:"placements"`
+	UpdatedAt  *time.Time     `json:"updated_at,omitempty" bson:"updated_at,omitempty"`
+}
+
+// LayoutUpdate matches LayoutUpdate in api/openapi.yaml.
+type LayoutUpdate struct {
+	Placements  []VizPlacement `json:"placements"`
+	Reason      string         `json:"reason"`
+	ClientID    string         `json:"client_id,omitempty"`
+	BaseVersion *int           `json:"base_version,omitempty"`
+}
+
 // CanvasSnapshot matches CanvasSnapshot in api/openapi.yaml.
 type CanvasSnapshot struct {
-	SessionID      string   `json:"session_id"`
-	Seq            int64    `json:"seq"`
-	ActiveTopicID  *string  `json:"active_topic_id"`
-	Topics         []Topic  `json:"topics"`
-	Visualizations []Viz    `json:"visualizations"`
-	Layout         []string `json:"layout"`
-	AgentFocus     *string  `json:"agent_focus"`
-	UserFocus      *string  `json:"user_focus"`
-	AgentStatus    string   `json:"agent_status"`
+	SessionID      string       `json:"session_id"`
+	Seq            int64        `json:"seq"`
+	ActiveTopicID  *string      `json:"active_topic_id"`
+	Topics         []Topic      `json:"topics"`
+	Visualizations []Viz        `json:"visualizations"`
+	Layout         CanvasLayout `json:"layout"`
+	AgentFocus     *string      `json:"agent_focus"`
+	UserFocus      *string      `json:"user_focus"`
+	AgentStatus    string       `json:"agent_status"`
 }

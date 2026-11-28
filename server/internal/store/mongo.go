@@ -16,12 +16,14 @@ import (
 )
 
 const (
-	colSessions  = "sessions"
-	colTopics    = "topics"
-	colVizs      = "visualizations"
-	colSegments  = "transcript_segments"
-	colEvents    = "events"
-	colAssets    = "assets"
+	colSessions = "sessions"
+	colTopics   = "topics"
+	colVizs     = "visualizations"
+	colVizVers  = "visualization_versions"
+	colLayouts  = "layouts"
+	colSegments = "transcript_segments"
+	colEvents   = "events"
+	colAssets   = "assets"
 )
 
 // Mongo implements Store using MongoDB (mongo-driver/v2).
@@ -79,6 +81,18 @@ func (m *Mongo) EnsureIndexes(ctx context.Context) error {
 			models: []mongo.IndexModel{
 				{Keys: bson.D{{Key: "session_id", Value: 1}, {Key: "id", Value: 1}}, Options: options.Index().SetUnique(true)},
 				{Keys: bson.D{{Key: "session_id", Value: 1}, {Key: "removed", Value: 1}, {Key: "position", Value: 1}}},
+			},
+		},
+		{
+			col: colVizVers,
+			models: []mongo.IndexModel{
+				{Keys: bson.D{{Key: "session_id", Value: 1}, {Key: "id", Value: 1}, {Key: "version", Value: 1}}, Options: options.Index().SetUnique(true)},
+			},
+		},
+		{
+			col: colLayouts,
+			models: []mongo.IndexModel{
+				{Keys: bson.D{{Key: "session_id", Value: 1}}, Options: options.Index().SetUnique(true)},
 			},
 		},
 		{
@@ -223,7 +237,7 @@ func (m *Mongo) DeleteSession(ctx context.Context, id string) error {
 		return ErrNotFound
 	}
 	filter := bson.D{{Key: "session_id", Value: id}}
-	for _, col := range []string{colTopics, colVizs, colSegments, colEvents, colAssets} {
+	for _, col := range []string{colTopics, colVizs, colVizVers, colLayouts, colSegments, colEvents, colAssets} {
 		if _, err := m.db.Collection(col).DeleteMany(ctx, filter); err != nil {
 			return fmt.Errorf("store delete session %s: %w", col, err)
 		}
@@ -287,6 +301,8 @@ type mongoViz struct {
 	DataJSON    string          `bson:"data_json"`
 	Removed     bool            `bson:"removed"`
 	Position    int             `bson:"position"`
+	CreatedSeq  int64           `bson:"created_seq"`
+	UpdatedSeq  int64           `bson:"updated_seq"`
 	CreatedAt   time.Time       `bson:"created_at"`
 	UpdatedAt   time.Time       `bson:"updated_at"`
 }
@@ -306,22 +322,127 @@ func (m *Mongo) UpsertViz(ctx context.Context, v *canvas.Viz) error {
 		DataJSON:    string(cp.Data),
 		Removed:     cp.Removed,
 		Position:    cp.Position,
+		CreatedSeq:  cp.CreatedSeq,
+		UpdatedSeq:  cp.UpdatedSeq,
 		CreatedAt:   cp.CreatedAt.UTC().Truncate(time.Millisecond),
 		UpdatedAt:   cp.UpdatedAt.UTC().Truncate(time.Millisecond),
 	}
-	filter := bson.D{
-		{Key: "session_id", Value: doc.SessionID},
-		{Key: "id", Value: doc.ID},
-		{Key: "version", Value: bson.D{{Key: "$lte", Value: doc.Version}}},
-	}
-	_, err := m.db.Collection(colVizs).UpdateOne(ctx, filter, bson.D{{Key: "$set", Value: doc}}, options.UpdateOne().SetUpsert(true))
-	if err != nil {
+	filter := bson.D{{Key: "session_id", Value: doc.SessionID}, {Key: "id", Value: doc.ID}}
+	collection := m.db.Collection(colVizs)
+	var previous mongoViz
+	err := collection.FindOne(ctx, filter).Decode(&previous)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		_, err := collection.InsertOne(ctx, doc)
 		if mongo.IsDuplicateKeyError(err) {
 			return ErrConflict
 		}
-		return fmt.Errorf("store upsert viz: %w", err)
+		if err != nil {
+			return fmt.Errorf("store insert viz: %w", err)
+		}
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("store load previous viz: %w", err)
+	}
+	if err := checkVizWrite(previous.visualization(), doc.visualization()); err != nil {
+		return err
+	}
+	filter = append(filter, bson.E{Key: "version", Value: previous.Version})
+	if doc.Version > previous.Version {
+		// Archive only committed content, before replacing it. If the write
+		// fails after this step, the archive still matches the current revision.
+		_, err := m.db.Collection(colVizVers).UpdateOne(ctx, filter,
+			bson.D{{Key: "$setOnInsert", Value: previous}}, options.UpdateOne().SetUpsert(true))
+		if err != nil && !mongo.IsDuplicateKeyError(err) {
+			return fmt.Errorf("store archive viz: %w", err)
+		}
+	}
+	filter = append(filter, bson.E{Key: "removed", Value: previous.Removed})
+	result, err := collection.ReplaceOne(ctx, filter, doc)
+	if err != nil {
+		return fmt.Errorf("store replace current viz: %w", err)
+	}
+	if result.MatchedCount == 0 {
+		return ErrConflict
 	}
 	return nil
+}
+
+func (m *Mongo) GetVizVersion(ctx context.Context, sessionID, vizID string, version int) (canvas.Viz, error) {
+	filter := bson.D{{Key: "session_id", Value: sessionID}, {Key: "id", Value: vizID}}
+	latest, err := decodeViz(m.db.Collection(colVizs).FindOne(ctx, filter))
+	if err != nil || version == 0 || version == latest.Version {
+		return latest, err
+	}
+	if version < 1 || version > latest.Version {
+		return canvas.Viz{}, ErrNotFound
+	}
+	filter = append(filter, bson.E{Key: "version", Value: version})
+	viz, err := decodeViz(m.db.Collection(colVizVers).FindOne(ctx, filter))
+	if !errors.Is(err, ErrNotFound) {
+		return viz, err
+	}
+	legacy, err := vizVersionsFromEvents(ctx, m, latest)
+	if err != nil {
+		return canvas.Viz{}, err
+	}
+	if viz, ok := legacy[version]; ok {
+		return viz, nil
+	}
+	return canvas.Viz{}, ErrNotFound
+}
+
+func (m *Mongo) ListVizVersions(ctx context.Context, sessionID, vizID string) ([]int, error) {
+	latest, err := m.GetVizVersion(ctx, sessionID, vizID, 0)
+	if err != nil {
+		return nil, err
+	}
+	filter := bson.D{{Key: "session_id", Value: sessionID}, {Key: "id", Value: vizID},
+		{Key: "version", Value: bson.D{{Key: "$lt", Value: latest.Version}}}}
+	opts := options.Find().SetProjection(bson.D{{Key: "version", Value: 1}, {Key: "_id", Value: 0}})
+	cur, err := m.db.Collection(colVizVers).Find(ctx, filter, opts)
+	if err != nil {
+		return nil, fmt.Errorf("store list viz versions: %w", err)
+	}
+	var docs []struct {
+		Version int `bson:"version"`
+	}
+	if err := cur.All(ctx, &docs); err != nil {
+		return nil, fmt.Errorf("store decode viz versions: %w", err)
+	}
+	versions := make([]int, 0, len(docs)+1)
+	for _, doc := range docs {
+		versions = append(versions, doc.Version)
+	}
+	return listVizVersionNumbers(ctx, m, latest, versions)
+}
+
+func decodeViz(result *mongo.SingleResult) (canvas.Viz, error) {
+	var doc mongoViz
+	if err := result.Decode(&doc); err != nil {
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return canvas.Viz{}, ErrNotFound
+		}
+		return canvas.Viz{}, fmt.Errorf("store decode viz: %w", err)
+	}
+	return doc.visualization(), nil
+}
+
+func (doc mongoViz) visualization() canvas.Viz {
+	sources := doc.Sources
+	if sources == nil {
+		sources = []canvas.Source{}
+	}
+	var optsRaw json.RawMessage
+	if doc.OptionsJSON != "" {
+		optsRaw = json.RawMessage(doc.OptionsJSON)
+	}
+	return canvas.Viz{
+		ID: doc.ID, SessionID: doc.SessionID, TopicID: doc.TopicID, Kind: doc.Kind,
+		Title: doc.Title, Subtitle: doc.Subtitle, Version: doc.Version, Sources: sources,
+		Options: optsRaw, Data: json.RawMessage(doc.DataJSON), Removed: doc.Removed, Position: doc.Position,
+		CreatedSeq: doc.CreatedSeq, UpdatedSeq: doc.UpdatedSeq, CreatedAt: doc.CreatedAt.UTC(), UpdatedAt: doc.UpdatedAt.UTC(),
+	}
 }
 
 func (m *Mongo) ListViz(ctx context.Context, sessionID string, includeRemoved bool) ([]canvas.Viz, error) {
@@ -342,35 +463,64 @@ func (m *Mongo) ListViz(ctx context.Context, sessionID string, includeRemoved bo
 		if err := cur.Decode(&doc); err != nil {
 			return nil, fmt.Errorf("store decode viz: %w", err)
 		}
-		sources := doc.Sources
-		if sources == nil {
-			sources = []canvas.Source{}
-		}
-		var optsRaw json.RawMessage
-		if doc.OptionsJSON != "" {
-			optsRaw = json.RawMessage(doc.OptionsJSON)
-		}
-		out = append(out, canvas.Viz{
-			ID:        doc.ID,
-			SessionID: doc.SessionID,
-			TopicID:   doc.TopicID,
-			Kind:      doc.Kind,
-			Title:     doc.Title,
-			Subtitle:  doc.Subtitle,
-			Version:   doc.Version,
-			Sources:   sources,
-			Options:   optsRaw,
-			Data:      json.RawMessage(doc.DataJSON),
-			Removed:   doc.Removed,
-			Position:  doc.Position,
-			CreatedAt: doc.CreatedAt.UTC(),
-			UpdatedAt: doc.UpdatedAt.UTC(),
-		})
+		out = append(out, doc.visualization())
 	}
 	if err := cur.Err(); err != nil {
 		return nil, fmt.Errorf("store list viz cursor: %w", err)
 	}
 	return out, nil
+}
+
+type mongoLayout struct {
+	SessionID  string                `bson:"session_id"`
+	Version    int                   `bson:"version"`
+	Placements []canvas.VizPlacement `bson:"placements"`
+	UpdatedAt  *time.Time            `bson:"updated_at,omitempty"`
+}
+
+func (m *Mongo) GetLayout(ctx context.Context, sessionID string) (*canvas.CanvasLayout, error) {
+	var doc mongoLayout
+	err := m.db.Collection(colLayouts).FindOne(ctx, bson.D{{Key: "session_id", Value: sessionID}}).Decode(&doc)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return &canvas.CanvasLayout{Version: 0, Placements: []canvas.VizPlacement{}}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store get layout: %w", err)
+	}
+	placements := doc.Placements
+	if placements == nil {
+		placements = []canvas.VizPlacement{}
+	}
+	return &canvas.CanvasLayout{
+		Version:    doc.Version,
+		Placements: placements,
+		UpdatedAt:  doc.UpdatedAt,
+	}, nil
+}
+
+func (m *Mongo) PutLayout(ctx context.Context, sessionID string, l *canvas.CanvasLayout) error {
+	cp := cloneLayout(*l)
+	var ut *time.Time
+	if cp.UpdatedAt != nil {
+		t := cp.UpdatedAt.UTC().Truncate(time.Millisecond)
+		ut = &t
+	}
+	doc := mongoLayout{
+		SessionID:  sessionID,
+		Version:    cp.Version,
+		Placements: cp.Placements,
+		UpdatedAt:  ut,
+	}
+	_, err := m.db.Collection(colLayouts).UpdateOne(
+		ctx,
+		bson.D{{Key: "session_id", Value: sessionID}},
+		bson.D{{Key: "$set", Value: doc}},
+		options.UpdateOne().SetUpsert(true),
+	)
+	if err != nil {
+		return fmt.Errorf("store put layout: %w", err)
+	}
+	return nil
 }
 
 func (m *Mongo) AppendSegment(ctx context.Context, seg *canvas.TranscriptSegment) error {
