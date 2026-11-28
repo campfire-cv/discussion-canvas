@@ -70,7 +70,7 @@ func main() {
 	// TODO(WP8): the remaining REST handlers (context, topics, transcript, assets…).
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           newMux(st, blobs, engines, live),
+		Handler:           newMux(st, blobs, engines, live, cfg.DevPages),
 		ReadHeaderTimeout: 10 * time.Second,
 		// Request contexts end on SIGINT/SIGTERM, which closes open WebSockets
 		// (Shutdown does not wait for hijacked connections).
@@ -160,7 +160,7 @@ func newLive(ctx context.Context, cfg config.Config, st store.Store, blobs blob.
 	}), nil
 }
 
-func newMux(st store.Store, blobs blob.BlobStore, engines *canvas.Manager, live *api.Live) http.Handler {
+func newMux(st store.Store, blobs blob.BlobStore, engines *canvas.Manager, live *api.Live, devPages bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -171,6 +171,9 @@ func newMux(st store.Store, blobs blob.BlobStore, engines *canvas.Manager, live 
 	api.RegisterVisualizationRoutes(mux, st, blobs)
 	if live != nil {
 		live.Register(mux)
+	}
+	if devPages {
+		api.RegisterDevPages(mux)
 	}
 	return mux
 }

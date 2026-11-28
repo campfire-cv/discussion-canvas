@@ -62,12 +62,29 @@ on a jump, send `{"type":"snapshot.request"}`. After a disconnect, reconnect wit
 
 ## Mic audio
 
+Use `web/src/audio/mic.ts` (`MicStreamer`) with its worklet `web/src/audio/pcm-worklet.js`:
+
+```ts
+const mic = new MicStreamer(ws);            // ws = the open session WebSocket
+await mic.start({ language: 'en', onLevel, onBacklog }); // permission prompt, then audio.start
+mic.stop();                                 // audio.stop; the last lines still arrive
+```
+
+What it does (if you write your own):
 - `getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } })`.
-- `new AudioContext({ sampleRate: 24000 })` + an AudioWorklet: Float32 → Int16 little-endian.
-- Send **1920 samples (3840 bytes, 80 ms) per binary frame**. Keep sending through silence:
-  the server uses pauses to end sentences. Mute = `audio.stop`, not "stop sending".
-- If `ws.bufferedAmount` keeps growing, warn the user (connection too slow).
-- About 48 KB/s upload.
+- `AudioContext` at the **device rate**; the AudioWorklet resamples to 24 kHz and converts to
+  Int16 LE. (Don't use `new AudioContext({ sampleRate: 24000 })`: Firefox refuses to connect a
+  mic stream to it.)
+- Sends **1920 samples (3840 bytes, 80 ms) per binary frame**, through silence too: the server uses
+  pauses to end sentences. Mute = `audio.stop`, not "stop sending".
+- Warns when `ws.bufferedAmount` keeps growing (connection too slow). About 48 KB/s upload.
+- Needs a secure context: `http://localhost` works; any other host needs https.
+
+Try it before the app exists: open **`/dev/mic`** on the server (e.g. `http://localhost:8080/dev/mic`).
+It creates a session (or joins `?session=s_…`), streams your mic and shows captions, transcript,
+agent status and the SVGs. Disable with `DEV_PAGES=false`.
+
+From a terminal instead of a browser: `tools/mic` (see its README).
 
 ## Dev setup
 

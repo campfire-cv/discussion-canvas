@@ -277,6 +277,8 @@ go test ./server/...
 go run ./cmd/transcript-sim -script cmd/transcript-sim/testdata/dogs.txt   # -fast skips delays; or -audio talk.wav (Gradium)
 go run ./cmd/transcript-sim -serve :8090   # browser test bench: new session, type/play lines, see tool calls + canvas
 go run ./cmd/stt -o talk.txt talk.wav                                       # audio → transcript file
+# live microphone into a running server: browser → http://localhost:8080/dev/mic, or terminal:
+(cd tools/mic && go run . -server http://localhost:8080)   # own module (cgo, miniaudio); -list, -device N
 npm --prefix web install
 npm --prefix web run dev       # frontend (Vite)
 ```

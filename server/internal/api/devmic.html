@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mic test · Discussion Canvas</title>
+<style>
+  :root { --bg:#fafaf9; --fg:#1c1917; --muted:#78716c; --line:#e7e5e4; --accent:#2563eb; --bad:#dc2626; --card:#fff; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#1c1917; --fg:#f5f5f4; --muted:#a8a29e; --line:#44403c; --accent:#60a5fa; --bad:#f87171; --card:#292524; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+  header { padding:14px 20px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  h1 { font-size:16px; margin:0 12px 0 0; }
+  main { display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap:16px; padding:16px 20px; }
+  @media (max-width: 800px) { main { grid-template-columns: 1fr; } }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; min-height:120px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:0 0 8px; }
+  button, select, input { font:inherit; padding:6px 10px; border-radius:7px; border:1px solid var(--line); background:var(--card); color:var(--fg); }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button:disabled { opacity:.5; }
+  #level { width:120px; height:8px; background:var(--line); border-radius:4px; overflow:hidden; }
+  #level > div { height:100%; width:0; background:var(--accent); transition:width 80ms linear; }
+  #caption { color:var(--muted); font-style:italic; min-height:1.4em; }
+  #lines div { padding:2px 0; } #lines time { color:var(--muted); font-variant-numeric:tabular-nums; margin-right:8px; }
+  #viz { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:10px; }
+  #viz figure { margin:0; border:1px solid var(--line); border-radius:8px; padding:6px; }
+  #viz figure.focus { outline:2px solid var(--accent); }
+  #viz img { width:100%; display:block; } #viz figcaption { font-size:13px; color:var(--muted); }
+  #log { font:12px/1.4 ui-monospace, monospace; max-height:260px; overflow:auto; white-space:pre-wrap; color:var(--muted); }
+  .bad { color:var(--bad); } .status { color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Mic test</h1>
+  <button id="new">New session</button>
+  <span id="sid" class="status">no session</span>
+  <select id="device" aria-label="Microphone"><option value="">Default microphone</option></select>
+  <select id="lang" aria-label="Language"><option>en</option><option>fr</option><option>de</option><option>es</option><option>any</option></select>
+  <button id="start" class="primary" disabled>Start mic</button>
+  <button id="stop" disabled>Stop</button>
+  <div id="level" title="input level"><div></div></div>
+  <span id="agent" class="status"></span>
+</header>
+<main>
+  <section><h2>Transcript</h2><div id="lines"></div><div id="caption"></div></section>
+  <section><h2>Canvas</h2><div id="topic" class="status"></div><div id="viz"></div></section>
+  <section style="grid-column:1/-1"><h2>Events</h2><div id="log"></div></section>
+</main>
+<script>
+// Dev-only page served by the real server at /dev/mic: REST + WebSocket +
+// microphone exactly as the web app will use them (docs/frontend-integration.md).
+// The worklet below is a copy of web/src/audio/pcm-worklet.js — keep in sync.
+const WORKLET = `
+const TARGET_RATE = 24000, FRAME_SAMPLES = 1920;
+class PcmCapture extends AudioWorkletProcessor {
+  constructor() { super(); this.step = sampleRate / TARGET_RATE; this.pos = 0; this.prev = 0; this.frame = new Int16Array(FRAME_SAMPLES); this.filled = 0; }
+  process(inputs) {
+    const ch = inputs[0] && inputs[0][0];
+    if (!ch) return true;
+    while (this.pos < ch.length) {
+      const i = Math.floor(this.pos), a = i === 0 ? this.prev : ch[i - 1], b = ch[i];
+      const s = Math.max(-1, Math.min(1, a + (b - a) * (this.pos - i)));
+      this.frame[this.filled++] = s < 0 ? s * 0x8000 : s * 0x7fff;
+      if (this.filled === FRAME_SAMPLES) { const out = this.frame.buffer; this.port.postMessage(out, [out]); this.frame = new Int16Array(FRAME_SAMPLES); this.filled = 0; }
+      this.pos += this.step;
+    }
+    this.pos -= ch.length; this.prev = ch[ch.length - 1]; return true;
+  }
+}
+registerProcessor('pcm-capture', PcmCapture);`;
+
+const $ = (id) => document.getElementById(id);
+let ws, session, lastSeq = 0, audio = null;
+const viz = new Map();
+
+function log(msg, bad) {
+  const d = document.createElement('div');
+  d.textContent = `${new Date().toLocaleTimeString()}  ${msg}`;
+  if (bad) d.className = 'bad';
+  $('log').prepend(d);
+}
+
+async function newSession() {
+  const r = await fetch('/api/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Mic test' }) });
+  if (!r.ok) return log(`create session: ${r.status} ${await r.text()}`, true);
+  open(await r.json());
+}
+
+async function join(id) {
+  const r = await fetch(`/api/sessions/${encodeURIComponent(id)}`);
+  if (!r.ok) return log(`session ${id}: ${r.status}`, true);
+  open(await r.json());
+}
+
+function open(s) {
+  session = s;
+  history.replaceState(null, '', `?session=${s.id}`);
+  $('sid').textContent = `${s.id} — ${s.title}`;
+  connect(0);
+}
+
+function connect(afterSeq) {
+  if (ws) ws.onclose = null, ws.close();
+  const q = afterSeq ? `?after_seq=${afterSeq}` : '';
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${session.ws_url}${q}`);
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => { log('websocket open'); $('start').disabled = false; };
+  ws.onclose = () => {
+    log('websocket closed; reconnecting in 1 s', true);
+    stopMic(false);
+    $('start').disabled = true;
+    setTimeout(() => connect(lastSeq), 1000); // resume: only missed events
+  };
+  ws.onmessage = (e) => handle(JSON.parse(e.data));
+}
+
+function handle(ev) {
+  if (!ev.ephemeral && ev.type !== 'canvas.snapshot') {
+    if (lastSeq && ev.seq !== lastSeq + 1) { log(`seq gap ${lastSeq} → ${ev.seq}; requesting snapshot`, true); ws.send('{"type":"snapshot.request"}'); }
+    lastSeq = ev.seq;
+  }
+  const p = ev.payload || {};
+  switch (ev.type) {
+    case 'canvas.snapshot':
+      lastSeq = ev.seq; viz.clear();
+      (p.visualizations || []).forEach(showViz); renderViz();
+      $('topic').textContent = topicTitle(p);
+      log(`snapshot seq=${ev.seq}: ${(p.topics || []).length} topics, ${(p.visualizations || []).length} viz`);
+      break;
+    case 'transcript':
+      if (!p.final) { $('caption').textContent = p.text; break; }
+      $('caption').textContent = '';
+      const d = document.createElement('div');
+      const t = Math.floor(p.start_ms / 1000);
+      d.innerHTML = `<time>${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}</time>`;
+      d.append(p.text);
+      $('lines').append(d);
+      break;
+    case 'topic.set': $('topic').textContent = `Topic: ${p.topic.title}`; log(`topic.set ${p.topic.title}`); break;
+    case 'viz.created': case 'viz.updated': case 'viz.replaced': showViz(p.viz); renderViz(); log(`${ev.type} ${p.viz.id} "${p.viz.title}" v${p.viz.version}`); break;
+    case 'viz.removed': viz.delete(p.viz_id); renderViz(); log(`viz.removed ${p.viz_id}`); break;
+    case 'viz.focus': document.querySelectorAll('#viz figure').forEach((f) => f.classList.toggle('focus', f.dataset.id === p.viz_id)); log(`viz.focus ${p.viz_id}`); break;
+    case 'agent.status': $('agent').textContent = `agent: ${p.status}${p.detail ? ' — ' + p.detail : ''}`; break;
+    case 'error': log(`error ${p.code}: ${p.message}`, true); break;
+    default: log(ev.type);
+  }
+}
+
+function topicTitle(snap) {
+  const t = (snap.topics || []).find((x) => x.id === snap.active_topic_id);
+  return t ? `Topic: ${t.title}` : '';
+}
+function showViz(v) { if (!v.removed) viz.set(v.id, v); }
+function renderViz() {
+  $('viz').replaceChildren(...[...viz.values()].map((v) => {
+    const f = document.createElement('figure');
+    f.dataset.id = v.id;
+    const img = document.createElement('img');
+    img.alt = v.data?.alt || v.title;
+    img.src = `${v.data?.content_url}${v.data?.content_url?.includes('?') ? '&' : '?'}v=${v.version}`;
+    const c = document.createElement('figcaption');
+    c.textContent = `${v.title} · v${v.version}`;
+    f.append(img, c);
+    f.onclick = () => ws.send(JSON.stringify({ type: 'user.focus', viz_id: v.id }));
+    return f;
+  }));
+}
+
+async function startMic() {
+  if (!window.isSecureContext) return log('microphone needs https or http://localhost', true);
+  try {
+    const deviceId = $('device').value;
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: deviceId ? { exact: deviceId } : undefined, channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    await listDevices(); // labels are only available after permission
+    const ctx = new AudioContext();
+    await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' })));
+    const node = new AudioWorkletNode(ctx, 'pcm-capture');
+    ws.send(JSON.stringify({ type: 'audio.start', sample_rate: 24000, encoding: 'pcm16le', channels: 1, language: $('lang').value }));
+    node.port.onmessage = (e) => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      ws.send(e.data);
+      const f = new Int16Array(e.data); let sum = 0; for (const s of f) sum += s * s;
+      $('level').firstElementChild.style.width = `${Math.min(100, Math.sqrt(sum / f.length) / 0x8000 * 400)}%`;
+      if (ws.bufferedAmount > 96000) log(`network backing up: ${ws.bufferedAmount} bytes queued`, true);
+    };
+    ctx.createMediaStreamSource(stream).connect(node);
+    audio = { ctx, stream, node };
+    $('start').disabled = true; $('stop').disabled = false;
+    log(`mic on (${ctx.sampleRate} Hz → 24000 Hz)`);
+  } catch (err) {
+    log(`mic: ${err.message}`, true);
+  }
+}
+
+function stopMic(sendStop = true) {
+  if (!audio) return;
+  if (sendStop && ws.readyState === WebSocket.OPEN) ws.send('{"type":"audio.stop"}');
+  audio.node.port.close(); audio.node.disconnect();
+  audio.stream.getTracks().forEach((t) => t.stop());
+  audio.ctx.close();
+  audio = null;
+  $('level').firstElementChild.style.width = '0';
+  $('start').disabled = !ws || ws.readyState !== WebSocket.OPEN; $('stop').disabled = true;
+  log('mic off');
+}
+
+async function listDevices() {
+  const keep = $('device').value;
+  const mics = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
+  $('device').replaceChildren(new Option('Default microphone', ''), ...mics.map((d, i) => new Option(d.label || `Microphone ${i + 1}`, d.deviceId)));
+  $('device').value = keep;
+}
+
+$('new').onclick = newSession;
+$('start').onclick = startMic;
+$('stop').onclick = () => stopMic(true);
+const fromURL = new URLSearchParams(location.search).get('session');
+if (fromURL) join(fromURL);
+if (navigator.mediaDevices) listDevices();
+</script>
+</body>
+</html>

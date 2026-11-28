@@ -26,6 +26,8 @@ type Config struct {
 	// WSOrigins are extra browser origins allowed to open the session
 	// WebSocket (host patterns, e.g. "localhost:5173").
 	WSOrigins []string
+	// DevPages serves developer test pages such as /dev/mic (DEV_PAGES, default true).
+	DevPages bool
 
 	Port string
 
@@ -55,6 +57,7 @@ func Load() (Config, error) {
 		STTDriver:         envOr("STT_DRIVER", ""),
 		STTScript:         envOr("STT_SCRIPT", ""),
 		WSOrigins:         splitList(envOr("WS_ORIGINS", "localhost:5173,127.0.0.1:5173")),
+		DevPages:          envOr("DEV_PAGES", "true") != "false",
 		Port:              envOr("PORT", "8080"),
 		MongoURI:          envOr("MONGO_URI", "mongodb://localhost:27017"),
 		MongoDB:           envOr("MONGO_DB", "discussion_canvas"),
