@@ -1,0 +1,18 @@
+# Two flatmates in Neukölln getting into specialty coffee: processing, home gear, then local roasteries
+[+0.5s] A: I had this coffee yesterday that tasted like blueberries. The bag said natural process. What does that even mean?
+[+1.0s] B: It's how they get the bean out of the cherry. There's washed, natural, honey, and now these anaerobic ones too.
+[+1.2s] A: How do those processing methods actually work, step by step?
+[+5.0s] B: So natural means they dry the whole cherry with the fruit still on. That's where the berry flavour comes from.
+[+1.0s] A: And washed is cleaner and brighter? How do the four methods compare on flavour, body and acidity?
+[+5.0s] B: Honey sits in the middle. Anaerobic is the funky, boozy one, fermented in sealed tanks.
+[+1.5s] A: Okay, I want to brew this stuff at home properly. Should we get an espresso machine or stick with pour-over?
+[+1.0s] B: We have maybe six hundred euros, and that has to include a grinder.
+[+5.0s] A: People say the grinder matters more than the machine. How should we split the budget?
+[+5.0s] B: What about the machine types — single boiler, heat exchanger, dual boiler? We mostly drink flat whites.
+[+1.0s] A: Milk drinks every morning for two people. Compare an entry espresso setup with a V60 and an AeroPress, on price, effort and taste.
+[+5.0s] B: Honestly the AeroPress plus a good hand grinder is tempting at that price.
+[+1.0s] A: But I want the flat whites. Let's say a single boiler with a good grinder, and we upgrade later.
+[+5.0s] B: Then we need good beans. Which coffee roasteries around Neukölln are actually worth going to?
+[+1.0s] A: Ideally ones that roast on site and sell naturals and washed coffees side by side, near Weserstraße or Reuterkiez.
+[+6.0s] B: And which of them have a café where we can taste before buying a whole bag?
+[+1.0s] A: Let's map them so we can do a roastery walk on Saturday.

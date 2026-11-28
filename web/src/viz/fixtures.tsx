@@ -98,7 +98,7 @@ const fixtures: { title: string; data: InfographicData }[] = [
   },
 ]
 
-type Shown = { title: string; data: InfographicData; status?: VizStatus }
+type Shown = { title: string; data: InfographicData; status?: VizStatus; svg?: undefined } | { title: string; svg: string; data?: undefined; status?: VizStatus }
 
 /** `?sessions=id,id` shows the live infographics of those sessions (via the /api proxy). */
 async function loadSessions(ids: string[]): Promise<Shown[]> {
@@ -111,7 +111,10 @@ async function loadSessions(ids: string[]): Promise<Shown[]> {
       : (await (await fetch(`/api/sessions/${id}`)).json() as { snapshot: { visualizations?: Viz[] } }).snapshot
     for (const viz of snapshot.visualizations ?? []) {
       const data = viz.data as InfographicData | undefined
-      if (viz.kind === 'infographic' && !viz.removed && data?.items?.length) shown.push({ title: viz.title, data, status: viz.status })
+      if (viz.removed) continue
+      if (viz.kind === 'infographic' && data?.items?.length) shown.push({ title: viz.title, data, status: viz.status })
+      const url = (viz.data as { content_url?: string } | undefined)?.content_url
+      if (viz.kind === 'svg' && url) shown.push({ title: viz.title, svg: url, status: viz.status })
     }
   }
   return shown
@@ -125,8 +128,16 @@ function Gallery() {
   }, [sessions])
   const shown: Shown[] = sessions ? live ?? [] : fixtures
   return (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 32, padding: 32, alignItems: 'flex-start' }}>
-      {shown.map(({ title, data, status }) => {
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 32, padding: 32, alignItems: 'flex-start', height: '100vh', overflow: 'auto', boxSizing: 'border-box' }}>
+      {shown.map(({ title, data, status, svg }) => {
+        if (svg || !data) {
+          return (
+            <figure key={title} style={{ margin: 0, width: 640, background: '#f7f6f2', borderRadius: 20, padding: 16 }}>
+              <figcaption style={{ font: '700 22px inherit', marginBottom: 12, color: '#14181d' }}>{title}</figcaption>
+              <img src={svg ?? ''} alt={title} style={{ width: '100%', display: 'block' }} />
+            </figure>
+          )
+        }
         const { width, height } = positionInfographic(data, title)
         return (
           <div key={title} style={{ width, height }}>
