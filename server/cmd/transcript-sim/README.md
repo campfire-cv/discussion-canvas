@@ -51,7 +51,8 @@ Backends are picked per key; anything unset falls back to an offline fake, so it
 3. **Play a script**: pick a preset (dogs, Japan trip, laptop comparison, topic hopping, smoke test,
    small talk) or paste your own — one line each, optional `[+2s] A:` prefix (same format as `-script`).
 4. **Watch**:
-   - *Canvas* — SVGs via `content_url`; agent focus is highlighted; click a viz to send user focus.
+   - *Canvas* — renders SVGs, HTML pages, and structured infographics. Infographic icons appear as
+     they finish drawing. Click a visualization to send user focus or expand it for a larger view.
    - *Agent* tab — per turn: the full turn input, each model step (text output, latency), every tool
      call with args and its result/error.
    - *Timeline* — transcript interleaved with `>> canvas:` changes and tool calls.
