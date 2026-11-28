@@ -1,0 +1,16 @@
+# Dinner party conversation that jumps across many unrelated topics and comes back to some
+[+0.5s] A: This wine is great. Where is it from?
+[+1.0s] B: It's a Nebbiolo from Piedmont. How does Barolo differ from Barbaresco?
+[+4.0s] A: Interesting, longer ageing for Barolo. Did you see the new James Webb telescope images?
+[+1.0s] B: The ones of the Pillars of Creation? How far away is that nebula?
+[+4.0s] A: Six and a half thousand light years. Unreal. Anyway, I'm thinking of buying an electric car.
+[+1.0s] B: Compare the Tesla Model 3, the VW ID.3 and the BYD Dolphin on range and price.
+[+4.0s] A: The BYD is so cheap. But where do I charge if I live in an apartment?
+[+4.0s] B: Speaking of apartments, rents in Berlin went up again. How do they compare to Munich and Hamburg?
+[+4.0s] A: Munich is still the worst. Did you know octopuses have three hearts?
+[+1.0s] B: Random, but yes! And nine brains, sort of. How smart are octopuses compared to other animals?
+[+4.0s] A: Okay, back to the car — what's the actual range of the BYD in winter?
+[+4.0s] B: About a third less. Who's watching the World Cup qualifiers tomorrow?
+[+1.0s] A: Show me the group standings for Germany.
+[+4.0s] B: Let's go back to the wine — which vintage of Barolo should I buy for a gift?
+[+4.0s] A: 2016 it is. And let's open another bottle.

@@ -1,0 +1,15 @@
+# Friends planning to run their first marathon together in Berlin next September
+[+0.5s] A: I signed us up for the Berlin Marathon. We have about forty weeks.
+[+1.0s] B: You what? Okay, what does a beginner marathon training plan look like?
+[+4.0s] A: Sixteen to twenty weeks of actual marathon training, so we start with a base phase first.
+[+1.0s] B: How many kilometres per week should we be running at the peak?
+[+4.0s] A: Around fifty to sixty. And the long run tops out at thirty-two kilometres.
+[+4.0s] B: What should our pace be on easy runs versus marathon pace? I run a five K in twenty-eight minutes.
+[+4.0s] A: So easy runs are much slower than I thought. Like seven-thirty per kilometre.
+[+1.0s] B: What about fuelling during the race — gels, how many and when?
+[+4.0s] A: One gel every forty-five minutes, starting after the first hour.
+[+4.0s] B: And the most common injuries for first-time marathoners?
+[+4.0s] A: Shin splints and runner's knee. We should do strength training twice a week.
+[+1.0s] B: What's the course profile in Berlin? I heard it's flat.
+[+4.0s] A: The flattest major marathon, and that's where world records get set.
+[+1.0s] B: Put the whole plan on a week-by-week timeline so we can print it.

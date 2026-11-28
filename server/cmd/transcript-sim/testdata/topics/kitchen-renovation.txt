@@ -1,0 +1,10 @@
+# Homeowners planning a kitchen renovation with a fixed budget
+[+0.5s] A: Our budget for the kitchen is twenty-five thousand euros. Is that realistic?
+[+1.0s] B: What does an average kitchen renovation cost in Germany?
+[+4.0s] A: Okay, we're in the middle range. How should we split the budget — cabinets, appliances, labour?
+[+4.0s] B: Cabinets eat almost forty percent. Which layout works best for our room, L-shape or galley?
+[+4.0s] A: Our room is three by four metres. Compare L-shaped, U-shaped and galley layouts.
+[+4.0s] B: I want an induction hob. How does it compare to gas on cost and efficiency?
+[+4.0s] A: Induction wins on efficiency. And countertops — quartz, granite, or wood?
+[+4.0s] B: Quartz doesn't need sealing. What about the timeline — how long does a renovation take?
+[+4.0s] A: Six to eight weeks with ordering. Let's make a renovation schedule starting in March.

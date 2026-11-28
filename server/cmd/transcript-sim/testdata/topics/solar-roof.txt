@@ -1,0 +1,15 @@
+# Couple deciding whether to put solar panels on their house in Munich
+[+0.5s] A: The neighbours just got solar panels on their roof. Should we look into it?
+[+1.0s] B: Maybe. How much electricity does a typical German household even use per year?
+[+4.0s] A: Okay, around three and a half thousand kilowatt hours for a family like ours.
+[+1.0s] B: And how much would a seven kilowatt-peak system produce in Munich?
+[+4.0s] A: That's more than I expected. What does a system like that cost installed?
+[+4.0s] B: We'd want a battery too, otherwise we sell most of it to the grid in the middle of the day.
+[+1.0s] A: Compare a system with a ten kilowatt-hour battery against one without.
+[+4.0s] B: What's the feed-in tariff right now for small rooftop systems?
+[+4.0s] A: That's tiny compared to the thirty-five cents we pay per kilowatt hour.
+[+1.0s] B: Then the battery matters. How many years until each option pays for itself?
+[+4.0s] A: Twelve years versus nine. And there's no VAT on panels since 2023, right?
+[+4.0s] B: Our roof faces east-west though, not south. How much does that cut the output?
+[+4.0s] A: Only about fifteen percent less. That's fine.
+[+1.0s] B: Let's go with the battery version and get three quotes.

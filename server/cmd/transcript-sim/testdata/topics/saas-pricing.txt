@@ -1,0 +1,12 @@
+# Two founders redesigning the pricing page of their B2B note-taking app
+[+0.5s] A: Our conversion from trial to paid is stuck at four percent. I think pricing is the problem.
+[+1.0s] B: What do competitors like Notion, Coda and Obsidian charge per seat?
+[+4.0s] A: So we're the most expensive and we have fewer features. Not great.
+[+1.0s] B: Should we move from per-seat pricing to usage-based pricing?
+[+4.0s] A: Usage-based is hard to predict for customers. Show me the pros and cons of each model.
+[+4.0s] B: What about a three-tier structure — Free, Team, and Business?
+[+1.0s] A: Sketch the tiers with prices and the features in each.
+[+4.0s] B: I'd move SSO into Business only. Enterprises always pay for SSO.
+[+4.0s] A: And annual billing — what discount is standard in SaaS, twenty percent?
+[+4.0s] B: Let's model revenue if conversion goes from four to six percent but average price drops by fifteen percent.
+[+4.0s] A: So we come out ahead even with the lower price. Let's A/B test it next month.

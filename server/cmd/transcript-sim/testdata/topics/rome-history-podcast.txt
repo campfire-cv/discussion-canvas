@@ -1,0 +1,14 @@
+# Two podcast hosts recording an episode about the fall of the Western Roman Empire
+[+0.5s] A: Today's episode: why did the Western Roman Empire fall?
+[+1.0s] B: Let's start with a timeline from the Crisis of the Third Century to 476.
+[+4.0s] A: Fifty emperors in fifty years during the crisis. That's chaos.
+[+1.0s] B: Then Diocletian splits the empire into East and West. Show the map of the split.
+[+4.0s] A: Historians list dozens of causes. What are the main theories?
+[+4.0s] B: Gibbon blamed Christianity and moral decline, but modern historians mostly reject that.
+[+1.0s] A: What about the economy — the debasement of the denarius?
+[+4.0s] B: The silver content went from over ninety percent to almost nothing. That's brutal inflation.
+[+4.0s] A: And the migrations — the Goths, the Vandals, the Huns. Who went where?
+[+4.0s] B: The Vandals sacking Rome in 455 gave us the word vandalism.
+[+1.0s] A: Meanwhile the Eastern Empire survived another thousand years until 1453. Why did the East last?
+[+4.0s] B: Richer provinces, Constantinople's walls, and shorter frontiers.
+[+1.0s] A: Let's compare East and West side by side to close the episode.
