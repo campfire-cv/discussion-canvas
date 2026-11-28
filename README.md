@@ -68,4 +68,19 @@ web/               React + Vite app
 cp .env.example .env   # fill in ANTHROPIC_API_KEY, TAVILY_API_KEY, GRADIUM_API_KEY
 ```
 
-Server and web commands will be added once the scaffold exists (`go run ./server/cmd/server`, `npm --prefix web run dev`).
+### Run with Docker Compose
+
+```bash
+docker compose up --build
+```
+
+- Server: http://localhost:8080 (`SERVER_PORT`) — gets all secrets from `.env`.
+- Web (Vite dev server, live reload from `./web`): http://localhost:5173 (`WEB_PORT`) — gets no secrets;
+  proxies `/api` and `/ws` to the server via `VITE_PROXY_TARGET`.
+
+> The Dockerfiles expect the planned layout (`server/cmd/server`, `web/package.json` with a `dev` script),
+> so `up --build` will work once that code exists.
+
+### Run without Docker
+
+`go run ./server/cmd/server` and `npm --prefix web run dev` (once scaffolded).

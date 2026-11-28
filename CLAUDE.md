@@ -111,6 +111,15 @@ Client → server: `session.start {context?}`, binary audio frames, `audio.stop`
 ## Commands (fill in once scaffolded)
 
 ```bash
+docker compose up --build      # full local stack; secrets from .env (server only)
+```
+
+Docker notes: `server/Dockerfile` builds `./cmd/server` into a distroless image (listens on `$PORT`,
+8080 in the container). `web/Dockerfile` runs the Vite dev server on 5173 with `./web` bind-mounted.
+`web/vite.config.ts` must proxy `/api` and `/ws` (with `ws: true`) to `process.env.VITE_PROXY_TARGET`
+(fallback `http://localhost:8080`). Never pass API keys to the web container or bake them into images.
+
+```bash
 go run ./server/cmd/server     # backend on :$PORT
 go test ./server/...
 npm --prefix web install
