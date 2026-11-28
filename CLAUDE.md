@@ -5,7 +5,7 @@ Read this before changing code. Keep it current when architecture or conventions
 ## What this is
 
 A voice-driven canvas: users talk, a server-side agent loop listens (Gradium STT), works out the
-topic, researches it (Tavily), and pushes D3 visualizations to a React frontend. Every
+topic, researches it (Tavily), and pushes SVG visualizations to a React frontend. Every
 visualization has a stable id so the agent can later focus, update, replace or remove it.
 
 ## Repo layout (target)
@@ -19,7 +19,8 @@ visualization has a stable id so the agent can later focus, update, replace or r
   - `store` — MongoDB persistence (sessions, topics, visualizations, transcript, asset metadata)
   - `blob` — `BlobStore` interface for SVG bytes; `local` (disk) driver now, `r2` driver later
   - `api` — REST handlers implementing `api/openapi.yaml`
-- `web/` — React + TypeScript + Vite. D3 for rendering. `src/viz/<kind>.tsx` = one renderer per viz kind.
+- `web/` — React + TypeScript + Vite. No charting library: visualizations arrive as SVG from the
+  viz API and are displayed via `<img>`. `src/viz/` holds that display component.
 - `api/openapi.yaml` — **the FE↔server contract** (REST + WebSocket message schemas). Change it first,
   then server and web, in the same commit. Generate FE types with `openapi-typescript`.
 
@@ -122,8 +123,9 @@ Envelope `{ type, session_id, seq, at, payload }`; `seq` is monotonic per sessio
   `gofmt` + `go vet` clean. Table-driven tests next to code.
 - **Canvas state is the source of truth.** The frontend only renders what events say; it never invents ids.
   Only MCP tool handlers mutate canvas state.
-- **React**: function components + hooks, TypeScript strict. D3 owns the inside of an SVG via a ref;
-  React owns layout. Renderers must handle `update` without remounting (keyed by `viz_id`, animate on `version` change).
+- **React**: function components + hooks, TypeScript strict. React owns all DOM — no library
+  mutates it from a ref. A viz is keyed by `viz_id` and swaps its `content_url` when `version`
+  changes, so it updates without remounting.
 - Shared protocol types: keep Go structs and `web/src/ws/protocol.ts` in sync; change both in the same commit.
 - Secrets only via env (`.env`, see `.env.example`). Never log API keys or raw audio.
 - Model id comes from `AGENT_MODEL` (default `claude-opus-5-5`).
