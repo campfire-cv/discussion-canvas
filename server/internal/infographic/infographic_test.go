@@ -32,6 +32,8 @@ func TestLayoutValidation(t *testing.T) {
 		{name: "range", layout: "range", items: []Item{{ID: "a", Label: "A", Low: &negative, High: &zero}}, ok: true},
 		{name: "range without interval", layout: "range", items: []Item{{ID: "a", Label: "A", Value: &zero}}},
 		{name: "reversed range", layout: "range", items: []Item{{ID: "a", Label: "A", Low: &zero, High: &negative}}},
+		{name: "map", layout: "map", items: []Item{{ID: "a", Label: "A", Lat: &zero, Lon: &zero}}, ok: true},
+		{name: "map without coordinates", layout: "map", items: []Item{a}},
 		{name: "half range", layout: "bar", items: []Item{{ID: "a", Label: "A", Value: &zero, Low: &zero}}},
 		{name: "root and child", layout: "hierarchy", items: []Item{b, a}, ok: true},
 		{name: "unknown parent", layout: "hierarchy", items: []Item{a, {ID: "b", Label: "B", ParentID: "x"}}},

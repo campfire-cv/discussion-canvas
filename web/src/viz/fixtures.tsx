@@ -14,6 +14,22 @@ const failed = (id: string): InfographicIcon => ({ id, asset_id: id, content_url
 
 const fixtures: { title: string; data: InfographicData }[] = [
   {
+    title: 'Saturday walk through Neukölln',
+    data: {
+      layout: 'map',
+      route: true,
+      description: 'Landmarks in walking order, from Hermannplatz to the canal.',
+      items: [
+        { id: 'hermannplatz', label: 'Hermannplatz', description: 'Start at the U-Bahn', lat: 52.4867, lon: 13.4247, icon_id: 'cup' },
+        { id: 'feld', label: 'Tempelhofer Feld', description: 'Herrfurthstraße entrance', lat: 52.4826, lon: 13.4180 },
+        { id: 'weser', label: 'Weserstraße', description: 'Cafés and bars', lat: 52.4884, lon: 13.4330, icon_id: 'beans' },
+        { id: 'reuter', label: 'Reuterplatz', lat: 52.4918, lon: 13.4280 },
+        { id: 'maybach', label: 'Maybachufer market', description: 'Tuesdays and Fridays by the Landwehrkanal', lat: 52.4935, lon: 13.4210 },
+      ],
+      icons: [ready('cup', 'bowl'), pending('beans')],
+    },
+  },
+  {
     title: 'EV Comparison: Model 3 vs. ID.3 vs. BYD Dolphin',
     data: {
       layout: 'comparison',

@@ -2,7 +2,7 @@ import { useId, useMemo } from 'react'
 import type { InfographicData, InfographicIcon, VizStatus } from '../ws/protocol'
 import {
   drawingSize, drawingTop, infographicWidth, positionInfographic, wrap,
-  cardIconSize, illustratedLabelY, type Chart, type Frame, type Header, type Matrix, type TextLines,
+  cardIconSize, illustratedLabelY, type Chart, type Frame, type Header, type MapView, type Matrix, type TextLines,
 } from './infographicLayout'
 import './infographic.css'
 
@@ -167,6 +167,48 @@ function MatrixView({ matrix, icons }: { matrix: Matrix; icons: Map<string, Info
   )
 }
 
+function MapPanel({ map, icons, clip }: { map: MapView; icons: Map<string, InfographicIcon>; clip: string }) {
+  const { box, tiles, pins, route, scale, legend } = map
+  return (
+    <g>
+      <clipPath id={clip}><rect x={box.x} y={box.y} width={box.width} height={box.height} rx={18} /></clipPath>
+      <rect x={box.x} y={box.y} width={box.width} height={box.height} rx={18} className="infographic-map" />
+      {/* OpenStreetMap basemap, muted so the pins and route stand out. */}
+      <g clipPath={`url(#${clip})`} className="infographic-tiles">
+        {tiles.map((tile) => <image key={tile.url} x={tile.x} y={tile.y} width={256} height={256} href={tile.url} />)}
+      </g>
+      <rect x={box.x} y={box.y} width={box.width} height={box.height} rx={18} className="infographic-map-edge" />
+      <text x={box.x + box.width - 10} y={box.y + box.height - 10} textAnchor="end" className="infographic-attribution">© OpenStreetMap contributors</text>
+      <g className="infographic-map-compass" transform={`translate(${box.x + box.width - 26},${box.y + 30})`}>
+        <path d="M0,-14 L6,6 L0,2 L-6,6 Z" />
+        <text y={20} textAnchor="middle">N</text>
+      </g>
+      {route && <path d={route} className="infographic-route" />}
+      {pins.map((pin) => (
+        <g key={pin.item.id}>
+          <title>{[pin.item.label, pin.item.description].filter(Boolean).join('\n')}</title>
+          <circle cx={pin.x} cy={pin.y} r={13} className="infographic-pin" />
+          <text x={pin.x} y={pin.y} textAnchor="middle" dominantBaseline="central" className="infographic-marker">{pin.number}</text>
+          <text x={pin.labelX} y={pin.y + 5} textAnchor={pin.anchor} className="infographic-pin-label">{pin.item.label}</text>
+        </g>
+      ))}
+      <g className="infographic-scale">
+        <path d={`M${scale.x},${scale.y - 5}V${scale.y}H${scale.x + scale.width}V${scale.y - 5}`} />
+        <text x={scale.x + scale.width + 8} y={scale.y + 1}>{scale.label}</text>
+      </g>
+      {legend.map((row) => (
+        <g key={row.item.id}>
+          <circle cx={24 + 13} cy={row.y + 14} r={13} className="infographic-pin" />
+          <text x={24 + 13} y={row.y + 14} textAnchor="middle" dominantBaseline="central" className="infographic-marker">{row.number}</text>
+          {row.icon && <Drawing icon={row.item.icon_id ? icons.get(row.item.icon_id) : undefined} frame={row.icon} label={row.item.label} radius={12} />}
+          <Lines text={row.label} className="infographic-label" />
+          {row.description && <Lines text={row.description} className="infographic-small" />}
+        </g>
+      ))}
+    </g>
+  )
+}
+
 export function Infographic({ title, data, status, statusDetail }: Props) {
   const uid = useId()
   const arrow = `${uid}-arrow`
@@ -200,6 +242,7 @@ export function Infographic({ title, data, status, statusDetail }: Props) {
       {layout && <HeaderView header={layout.header} icons={icons} title={title} />}
       {layout?.chart && <ChartView chart={layout.chart} icons={icons} unit={data?.unit} />}
       {layout?.matrix && <MatrixView matrix={layout.matrix} icons={icons} />}
+      {layout?.map && <MapPanel map={layout.map} icons={icons} clip={`${uid}-map`} />}
       {layout?.links.map(({ x1, y1, x2, y2 }, index) => (
         <path key={index}
           d={isProcess ? `M${x1},${y1} L${x2},${y2}` : `M${x1},${y1} C${(x1 + x2) / 2},${y1} ${(x1 + x2) / 2},${y2} ${x2},${y2}`}

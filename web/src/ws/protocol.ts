@@ -87,6 +87,8 @@ export type InfographicItem = {
   high?: number
   values?: InfographicSeriesValue[]
   facts?: InfographicFact[]
+  lat?: number
+  lon?: number
   date?: string
   parent_id?: string
   icon_id?: string
@@ -97,8 +99,9 @@ export type InfographicSeriesValue = { series: string; value?: number; low?: num
 export type InfographicFact = { label: string; value: string }
 
 export type InfographicData = {
-  layout: 'list' | 'steps' | 'comparison' | 'quadrant' | 'funnel' | 'timeline' | 'hierarchy' | 'bar' | 'range'
+  layout: 'list' | 'steps' | 'comparison' | 'quadrant' | 'funnel' | 'timeline' | 'hierarchy' | 'bar' | 'range' | 'map'
   description?: string
+  route?: boolean
   unit?: string
   series?: InfographicSeries[]
   hero_icon_id?: string

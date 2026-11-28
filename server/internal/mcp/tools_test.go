@@ -81,17 +81,20 @@ func TestCanvasToolsEndToEndAndValidation(t *testing.T) {
 		t.Fatal("expected error for unknown topic")
 	}
 
-	// validation error on create_viz
-	if _, err := reg.Call(ctx, sid, "create_viz", json.RawMessage(`{"topic_id":"`+setOut.TopicID+`","kind":"bar","title":"Bad","data":{"series":[]}}`)); err == nil {
-		t.Fatal("expected validation error for empty bar series")
+	// validation errors on create_viz: an undrawable kind, then invalid infographic data
+	if _, err := reg.Call(ctx, sid, "create_viz", json.RawMessage(`{"topic_id":"`+setOut.TopicID+`","kind":"cards","title":"Bad","data":{"items":[{"id":"a","title":"A"}]}}`)); err == nil || !strings.Contains(err.Error(), "generate_infographic") {
+		t.Fatalf("expected undrawable kind to be rejected with guidance, got %v", err)
+	}
+	if _, err := reg.Call(ctx, sid, "create_viz", json.RawMessage(`{"topic_id":"`+setOut.TopicID+`","kind":"infographic","title":"Bad","data":{"layout":"bar","items":[{"id":"a","label":"A"}],"icons":[]}}`)); err == nil {
+		t.Fatal("expected validation error for a bar without values")
 	}
 
 	// create_viz
 	raw, err = reg.Call(ctx, sid, "create_viz", json.RawMessage(`{
 		"topic_id":"`+setOut.TopicID+`",
-		"kind":"cards",
+		"kind":"infographic",
 		"title":"Top Breeds",
-		"data":{"items":[{"id":"poodle","title":"Poodle"}]},
+		"data":{"layout":"list","items":[{"id":"poodle","label":"Poodle"}],"icons":[]},
 		"sources":["https://akc.org"]
 	}`))
 	if err != nil {
@@ -130,9 +133,9 @@ func TestCanvasToolsEndToEndAndValidation(t *testing.T) {
 	// replace_viz
 	if _, err := reg.Call(ctx, sid, "replace_viz", json.RawMessage(`{
 		"viz_id":"`+vizOut.VizID+`",
-		"kind":"bar",
+		"kind":"infographic",
 		"title":"Weights",
-		"data":{"series":[{"name":"kg","points":[{"label":"Poodle","value":24}]}]}
+		"data":{"layout":"bar","unit":"kg","items":[{"id":"poodle","label":"Poodle","value":24}],"icons":[]}
 	}`)); err != nil {
 		t.Fatalf("replace_viz: %v", err)
 	}

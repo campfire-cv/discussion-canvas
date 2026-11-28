@@ -71,7 +71,7 @@ func TestDogsScriptTopicResearchVizAndRefocus(t *testing.T) {
 		t.Fatalf("ParseScript: %v", err)
 	}
 
-	vizIDRe := regexp.MustCompile(`(v_[A-Za-z0-9]+)\s+\[cards\]`)
+	vizIDRe := regexp.MustCompile(`(v_[A-Za-z0-9]+)\s+\[infographic\]`)
 	scripted := agent.NewScripted()
 
 	// Turn 1: initial dog breeds discussion -> set_topic -> research -> create_viz -> done.
@@ -106,14 +106,16 @@ func TestDogsScriptTopicResearchVizAndRefocus(t *testing.T) {
 				Name: "create_viz",
 				Args: json.RawMessage(`{
 					"topic_id":"` + resOut.TopicID + `",
-					"kind":"cards",
+					"kind":"infographic",
 					"title":"Apartment-Friendly Dog Breeds",
 					"sources":["https://www.akc.org/dog-breeds/french-bulldog/","https://en.wikipedia.org/wiki/Poodle"],
 					"data":{
+						"layout":"comparison",
 						"items":[
-							{"id":"french-bulldog","title":"French Bulldog","attributes":[{"label":"Shedding","value":"Low"}]},
-							{"id":"poodle","title":"Poodle","attributes":[{"label":"Shedding","value":"Low"}]}
-						]
+							{"id":"french_bulldog","label":"French Bulldog","facts":[{"label":"Shedding","value":"Low"}]},
+							{"id":"poodle","label":"Poodle","facts":[{"label":"Shedding","value":"Low"}]}
+						],
+						"icons":[]
 					}
 				}`),
 			}},
@@ -140,7 +142,7 @@ func TestDogsScriptTopicResearchVizAndRefocus(t *testing.T) {
 	})
 	scripted.Enqueue(agent.Response{})
 
-	// Turn 3: "back to the breeds" -> reads existing cards viz id from turn prompt and calls focus_viz!
+	// Turn 3: "back to the breeds" -> reads existing comparison viz id from turn prompt and calls focus_viz!
 	scripted.EnqueueFunc(func(_ context.Context, _ string, history []agent.Message) (agent.Response, error) {
 		userPrompt := history[0].Text
 		if !strings.Contains(userPrompt, "back to the breeds") {
@@ -148,11 +150,11 @@ func TestDogsScriptTopicResearchVizAndRefocus(t *testing.T) {
 		}
 		m := vizIDRe.FindStringSubmatch(userPrompt)
 		if m == nil {
-			t.Fatalf("expected displayed cards viz id in turn 3 prompt:\n%s", userPrompt)
+			t.Fatalf("expected displayed comparison viz id in turn 3 prompt:\n%s", userPrompt)
 		}
 		existingVizID := m[1]
-		// The whole conversation is there, with the cards creation marked where it happened.
-		created := strings.Index(userPrompt, ">> canvas: you created "+existingVizID+" [cards]")
+		// The whole conversation is there, with the comparison's creation marked where it happened.
+		created := strings.Index(userPrompt, ">> canvas: you created "+existingVizID+" [infographic]")
 		if created < 0 || created > strings.Index(userPrompt, "back to the breeds") || !strings.Contains(userPrompt, lines[0].Text) {
 			t.Errorf("turn 3 prompt missing full timeline with creation marker:\n%s", userPrompt)
 		}
@@ -164,7 +166,7 @@ func TestDogsScriptTopicResearchVizAndRefocus(t *testing.T) {
 			ToolCalls: []agent.ToolCall{{
 				ID:   "c5",
 				Name: "focus_viz",
-				Args: json.RawMessage(`{"viz_id":"` + existingVizID + `","highlight":["poodle","french-bulldog"]}`),
+				Args: json.RawMessage(`{"viz_id":"` + existingVizID + `","highlight":["poodle","french_bulldog"]}`),
 			}},
 		}, nil
 	})
@@ -394,13 +396,13 @@ func TestToolErrorReturnedToModelAndHardFailureEmitsErrorEvent(t *testing.T) {
 		return agent.Response{
 			ToolCalls: []agent.ToolCall{{
 				ID: "2", Name: "create_viz",
-				Args: json.RawMessage(`{"topic_id":"` + tid + `","kind":"bar","title":"Bad","data":{"series":[]}}`),
+				Args: json.RawMessage(`{"topic_id":"` + tid + `","kind":"infographic","title":"Bad","data":{"layout":"bar","items":[{"id":"mono","label":"Mono"}],"icons":[]}}`),
 			}},
 		}, nil
 	})
 	scripted.EnqueueFunc(func(_ context.Context, _ string, history []agent.Message) (agent.Response, error) {
 		errMsg := history[len(history)-1].ToolResults[0].Error
-		if !strings.Contains(errMsg, "series") {
+		if !strings.Contains(errMsg, "needs a value") {
 			t.Fatalf("expected readable validation error back to model, got %q", errMsg)
 		}
 		// Extract topic_id from earlier tool result
@@ -408,7 +410,7 @@ func TestToolErrorReturnedToModelAndHardFailureEmitsErrorEvent(t *testing.T) {
 		return agent.Response{
 			ToolCalls: []agent.ToolCall{{
 				ID: "3", Name: "create_viz",
-				Args: json.RawMessage(`{"topic_id":"` + tid + `","kind":"bar","title":"Efficiency","data":{"series":[{"name":"eff","points":[{"label":"Mono","value":22}]}]}}`),
+				Args: json.RawMessage(`{"topic_id":"` + tid + `","kind":"infographic","title":"Efficiency","data":{"layout":"bar","items":[{"id":"mono","label":"Mono","value":22}],"icons":[]}}`),
 			}},
 		}, nil
 	})

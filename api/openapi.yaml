@@ -1074,8 +1074,9 @@ components:
       properties:
         layout:
           type: string
-          enum: [list, steps, comparison, quadrant, funnel, timeline, hierarchy, bar, range]
+          enum: [list, steps, comparison, quadrant, funnel, timeline, hierarchy, bar, range, map]
         description: { type: string }
+        route: { type: boolean, description: Map only. Connect the items in order as a route. }
         unit: { type: string, description: Shared value unit for bar, range and funnel layouts }
         hero_icon_id: { type: string, description: Icon slot drawn large in the header as the page's lead illustration }
         series:
@@ -1135,6 +1136,8 @@ components:
               label: { type: string }
               value: { type: string }
         date: { type: string, description: Date or period shown next to a timeline item }
+        lat: { type: number, minimum: -90, maximum: 90, description: Map items. Real latitude (WGS84) }
+        lon: { type: number, minimum: -180, maximum: 180, description: Map items. Real longitude (WGS84) }
         parent_id:
           type: string
           description: Hierarchy only. All items except the single root reference an existing parent's id.

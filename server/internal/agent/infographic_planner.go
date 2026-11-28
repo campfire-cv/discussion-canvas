@@ -33,10 +33,11 @@ var infographicPlannerTools = []mcp.Tool{
 			"properties": {
 				"layout": {
 					"type": "string",
-					"enum": ["list", "steps", "comparison", "quadrant", "funnel", "timeline", "hierarchy", "bar", "range"]
+					"enum": ["list", "steps", "comparison", "quadrant", "funnel", "timeline", "hierarchy", "bar", "range", "map"]
 				},
 				"description": {"type": "string"},
 				"unit": {"type": "string", "description": "Shared unit of every value on a bar or range chart, e.g. EUR / year."},
+				"route": {"type": "boolean", "description": "Map only: connect the items in order as a walking or travel route."},
 				"hero_icon_id": {"type": "string", "description": "Icon slot drawn large in the page header: the page's lead illustration."},
 				"series": {
 					"type": "array",
@@ -93,6 +94,8 @@ var infographicPlannerTools = []mcp.Tool{
 								}
 							},
 							"date": {"type": "string", "description": "Date or period for a timeline item."},
+							"lat": {"type": "number", "description": "Map only: the place's real latitude (WGS84)."},
+							"lon": {"type": "number", "description": "Map only: the place's real longitude (WGS84)."},
 							"parent_id": {"type": "string", "description": "Hierarchy only. Omit for the single root."},
 							"icon_id": {"type": "string", "description": "Matches a slot in icons, e.g. img_1."}
 						}

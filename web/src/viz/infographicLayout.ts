@@ -90,6 +90,21 @@ export type Matrix = {
   rows: MatrixRow[]
 }
 
+export type MapPin = { item: InfographicItem; number: number; x: number; y: number; labelX: number; anchor: 'start' | 'end' }
+
+export type MapLegendRow = { item: InfographicItem; number: number; y: number; icon?: Frame; label: TextLines; description?: TextLines }
+
+export type MapTile = { x: number; y: number; url: string }
+
+export type MapView = {
+  box: Frame
+  tiles: MapTile[]
+  pins: MapPin[]
+  route?: string
+  scale: { x: number; y: number; width: number; label: string }
+  legend: MapLegendRow[]
+}
+
 export type InfographicLayout = {
   width: number
   height: number
@@ -98,6 +113,7 @@ export type InfographicLayout = {
   links: Link[]
   chart?: Chart
   matrix?: Matrix
+  map?: MapView
 }
 
 export const infographicWidth = 640
@@ -199,6 +215,7 @@ function header(data: InfographicData, title: string, width: number): Header {
 export function positionInfographic(data: InfographicData, title = ''): InfographicLayout {
   if (data.layout === 'bar' || data.layout === 'range') return positionChart(data, title)
   if (data.layout === 'comparison') return positionMatrix(data, title)
+  if (data.layout === 'map') return positionMap(data, title)
 
   const width = infographicWidth
   const head = header(data, title, width)
@@ -469,5 +486,93 @@ function positionMatrix(data: InfographicData, title: string): InfographicLayout
     items: [],
     links: [],
     matrix: { x: padding, width: width - 2 * padding, headerY, headerHeight, columns, rows },
+  }
+}
+
+const tileSize = 256
+
+/** Web Mercator pixel coordinates at zoom z (the projection OpenStreetMap tiles use). */
+function mercator(lat: number, lon: number, z: number) {
+  const n = tileSize * 2 ** z
+  const phi = (Math.max(-85, Math.min(85, lat)) * Math.PI) / 180
+  return { x: ((lon + 180) / 360) * n, y: ((1 - Math.log(Math.tan(phi) + 1 / Math.cos(phi)) / Math.PI) / 2) * n }
+}
+
+/**
+ * Places each item at its real coordinates in Web Mercator over OpenStreetMap tiles, at the
+ * closest zoom that fits every place. Pins are numbered in item order, optionally joined as a
+ * route, and listed below with their drawings.
+ */
+function positionMap(data: InfographicData, title: string): InfographicLayout {
+  const width = infographicWidth
+  const head = header(data, title, width)
+  const box: Frame = { x: padding, y: head.bottom, width: width - 2 * padding, height: 400 }
+  const margin = 60
+  const places = data.items.map((item) => ({ item, lat: item.lat ?? 0, lon: item.lon ?? 0 }))
+  let zoom = 17
+  for (; zoom > 2; zoom--) {
+    const pts = places.map((p) => mercator(p.lat, p.lon, zoom))
+    const dx = Math.max(...pts.map((p) => p.x)) - Math.min(...pts.map((p) => p.x))
+    const dy = Math.max(...pts.map((p) => p.y)) - Math.min(...pts.map((p) => p.y))
+    if (dx <= box.width - 2 * margin && dy <= box.height - 2 * margin) break
+  }
+  const pts = places.map((p) => mercator(p.lat, p.lon, zoom))
+  const cx = (Math.max(...pts.map((p) => p.x)) + Math.min(...pts.map((p) => p.x))) / 2
+  const cy = (Math.max(...pts.map((p) => p.y)) + Math.min(...pts.map((p) => p.y))) / 2
+  const ox = box.x + box.width / 2 - cx
+  const oy = box.y + box.height / 2 - cy
+  const pins: MapPin[] = places.map(({ item }, i) => {
+    const x = pts[i].x + ox
+    const y = pts[i].y + oy
+    const right = x < box.x + box.width * 0.62
+    return { item, number: i + 1, x, y, labelX: right ? x + 20 : x - 20, anchor: right ? 'start' : 'end' }
+  })
+  const route = data.route && pins.length > 1 ? pins.map((p, i) => `${i ? 'L' : 'M'}${p.x},${p.y}`).join('') : undefined
+
+  const tiles: MapTile[] = []
+  const count = 2 ** zoom
+  for (let ty = Math.floor((cy - box.height / 2) / tileSize); ty <= Math.floor((cy + box.height / 2) / tileSize); ty++) {
+    for (let tx = Math.floor((cx - box.width / 2) / tileSize); tx <= Math.floor((cx + box.width / 2) / tileSize); tx++) {
+      if (ty < 0 || ty >= count) continue
+      const wrapped = ((tx % count) + count) % count
+      tiles.push({ x: tx * tileSize + ox, y: ty * tileSize + oy, url: `https://tile.openstreetmap.org/${zoom}/${wrapped}/${ty}.png` })
+    }
+  }
+
+  // Scale bar: the longest round distance that fits in 120 px at the map's latitude.
+  const lat0 = places.reduce((sum, p) => sum + p.lat, 0) / places.length
+  const metresPerPx = (40_075_016.686 * Math.cos((lat0 * Math.PI) / 180)) / (tileSize * 2 ** zoom)
+  const steps = [20, 50, 100, 200, 250, 500, 1000, 2000, 5000, 10_000, 20_000, 50_000, 100_000, 200_000, 500_000, 1_000_000]
+  const metres = steps.filter((m) => m / metresPerPx <= 120).pop() ?? steps[0]
+  const scaleBar = {
+    x: box.x + 16,
+    y: box.y + box.height - 18,
+    width: metres / metresPerPx,
+    label: metres >= 1000 ? `${formatNumber(metres / 1000)} km` : `${metres} m`,
+  }
+
+  const hasIcons = data.items.some((item) => item.icon_id)
+  const iconSize = 64
+  let y = box.y + box.height + 22
+  const legend: MapLegendRow[] = pins.map(({ item, number }) => {
+    const textX = padding + 40 + (hasIcons ? iconSize + 14 : 0)
+    const textWidth = width - padding - textX
+    const label = block(item.label, textX, y, textWidth, em.label, 16, 2, 1.2)
+    const description = item.description ? block(item.description, textX, blockBottom(label) + 3, textWidth, em.small, 13, 3, 1.35) : undefined
+    const height = Math.max(item.icon_id ? iconSize : 28, blockBottom(description ?? label) - y) + 14
+    const row: MapLegendRow = {
+      item, number, y, label, description,
+      icon: item.icon_id ? { x: padding + 40, y, width: iconSize, height: iconSize } : undefined,
+    }
+    y += height
+    return row
+  })
+  return {
+    width,
+    height: y + padding - 14,
+    header: head,
+    items: [],
+    links: [],
+    map: { box, tiles, pins, route, scale: scaleBar, legend },
   }
 }

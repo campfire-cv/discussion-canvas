@@ -56,11 +56,14 @@ type Item struct {
 	Low  *float64 `json:"low,omitempty"`
 	High *float64 `json:"high,omitempty"`
 	// Values holds one measurement per Spec.Series entry (bar and range layouts).
-	Values   []SeriesValue `json:"values,omitempty"`
-	Facts    []Fact        `json:"facts,omitempty"` // comparison: one short value per criterion
-	Date     string        `json:"date,omitempty"`
-	ParentID string        `json:"parent_id,omitempty"`
-	IconID   string        `json:"icon_id,omitempty"`
+	Values []SeriesValue `json:"values,omitempty"`
+	Facts  []Fact        `json:"facts,omitempty"` // comparison: one short value per criterion
+	// Lat and Lon place a map item at its real location (WGS84 degrees).
+	Lat      *float64 `json:"lat,omitempty"`
+	Lon      *float64 `json:"lon,omitempty"`
+	Date     string   `json:"date,omitempty"`
+	ParentID string   `json:"parent_id,omitempty"`
+	IconID   string   `json:"icon_id,omitempty"`
 }
 
 // Series names one measured subject in a grouped bar or range chart.
@@ -91,7 +94,9 @@ type Spec struct {
 	Series      []Series `json:"series,omitempty"`
 	// HeroIconID is the page's lead illustration, drawn large in the header.
 	HeroIconID string `json:"hero_icon_id,omitempty"`
-	Items      []Item `json:"items"`
+	// Route connects map items in order, e.g. a walk between stops.
+	Route bool   `json:"route,omitempty"`
+	Items []Item `json:"items"`
 }
 
 type Plan struct {
@@ -119,7 +124,7 @@ func (l Spec) Validate() error {
 		if n != 4 {
 			return errors.New("infographic: quadrant needs exactly four items")
 		}
-	case "list", "steps", "funnel", "timeline", "hierarchy", "bar", "range":
+	case "list", "steps", "funnel", "timeline", "hierarchy", "bar", "range", "map":
 	default:
 		return fmt.Errorf("infographic: unsupported layout %q", l.Layout)
 	}
@@ -150,6 +155,11 @@ func (l Spec) Validate() error {
 		parents[item.ID] = item.ParentID
 		if item.ParentID == "" {
 			roots++
+		}
+		if l.Layout == "map" {
+			if item.Lat == nil || item.Lon == nil || *item.Lat < -90 || *item.Lat > 90 || *item.Lon < -180 || *item.Lon > 180 {
+				return fmt.Errorf("infographic: map item %q needs a real lat and lon", item.ID)
+			}
 		}
 		if len(item.Facts) > MaxFacts {
 			return fmt.Errorf("infographic: item %q has more than %d facts", item.ID, MaxFacts)

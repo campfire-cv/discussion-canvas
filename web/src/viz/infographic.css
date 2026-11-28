@@ -51,3 +51,16 @@
 .infographic-divider { stroke: #e2e0d9; }
 .infographic-whisker { fill: none; stroke: #14181d; stroke-width: 1.5; opacity: 0.55; }
 .infographic-dot { stroke: #f7f6f2; stroke-width: 2; }
+
+/* Map */
+.infographic-map { fill: #e8eee6; stroke: #d6ded3; }
+.infographic-route { fill: none; stroke: #2a78d6; stroke-width: 3; stroke-dasharray: 2 7; stroke-linecap: round; }
+.infographic-pin { fill: #2a78d6; stroke: #fff; stroke-width: 2.5; }
+.infographic-pin-label { fill: #14181d; font-size: 13px; font-weight: 650; paint-order: stroke; stroke: #e8eee6; stroke-width: 4px; stroke-linejoin: round; }
+.infographic-map-compass path { fill: #52514e; }
+.infographic-map-compass text { fill: #52514e; font-size: 11px; font-weight: 700; }
+.infographic-scale path { fill: none; stroke: #3b3a37; stroke-width: 1.5; }
+.infographic-scale text { fill: #3b3a37; font-size: 12px; }
+.infographic-tiles { filter: saturate(0.35) brightness(1.04) contrast(0.92); }
+.infographic-map-edge { fill: none; stroke: rgba(20, 24, 29, 0.1); }
+.infographic-attribution { fill: #52514e; font-size: 10px; paint-order: stroke; stroke: rgba(255, 255, 255, 0.85); stroke-width: 3px; }

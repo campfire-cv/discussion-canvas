@@ -228,7 +228,7 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 			"required": ["topic_id", "kind", "title", "data"],
 			"properties": {
 				"topic_id": {"type": "string"},
-				"kind": {"type": "string", "enum": ["bar", "comparison_table", "cards", "timeline", "tree", "network", "map", "scatter", "svg", "html"]},
+				"kind": {"type": "string", "enum": ["infographic", "svg", "html"], "description": "Only kinds the canvas draws. For charts, comparisons, steps, timelines and maps prefer generate_infographic; infographic data here is InfographicData with icons: []."},
 				"title": {"type": "string"},
 				"subtitle": {"type": "string"},
 				"data": {"type": "object"},
@@ -248,6 +248,9 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 			}
 			if err := json.Unmarshal(args, &in); err != nil {
 				return nil, fmt.Errorf("invalid arguments: %w", err)
+			}
+			if err := checkDrawableKind(in.Kind); err != nil {
+				return nil, err
 			}
 			eng, err := getEngine(ctx, sessionID)
 			if err != nil {
@@ -361,7 +364,7 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 			"required": ["viz_id", "kind", "title", "data"],
 			"properties": {
 				"viz_id": {"type": "string"},
-				"kind": {"type": "string", "enum": ["bar", "comparison_table", "cards", "timeline", "tree", "network", "map", "scatter", "svg", "html"]},
+				"kind": {"type": "string", "enum": ["infographic", "svg", "html"], "description": "Only kinds the canvas draws. For charts, comparisons, steps, timelines and maps prefer generate_infographic; infographic data here is InfographicData with icons: []."},
 				"title": {"type": "string"},
 				"subtitle": {"type": "string"},
 				"data": {"type": "object"},
@@ -381,6 +384,9 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 			}
 			if err := json.Unmarshal(args, &in); err != nil {
 				return nil, fmt.Errorf("invalid arguments: %w", err)
+			}
+			if err := checkDrawableKind(in.Kind); err != nil {
+				return nil, err
 			}
 			eng, err := getEngine(ctx, sessionID)
 			if err != nil {
@@ -876,4 +882,14 @@ func truncateRunes(s string, max int) string {
 		return s
 	}
 	return string(r[:max])
+}
+
+// checkDrawableKind rejects visualization kinds the canvas cannot draw. The store still
+// accepts older kinds so existing sessions load, but the agent may only create these.
+func checkDrawableKind(kind string) error {
+	switch kind {
+	case canvas.KindInfographic, canvas.KindSVG, canvas.KindHTML:
+		return nil
+	}
+	return fmt.Errorf("kind %q is not drawn by the canvas: use generate_infographic for charts, comparisons, steps, timelines, parts and maps, generate_svg for a single drawing, or kind \"infographic\" with InfographicData", kind)
 }

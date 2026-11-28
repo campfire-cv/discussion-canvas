@@ -69,7 +69,7 @@ visualization has a stable id so the agent can later focus, update, replace or r
 | `research(query, topic_id, max_results?, recency?, news?, deep?)` | Tavily search (`recency` = day/week/month/year, `news` = news sources, `deep` = advanced depth); stores results on the topic (dedup by URL); returns condensed findings + source URLs |
 | `read_url(urls, topic_id, focus?)` | Tavily extract of known pages (user-mentioned or seed-context URLs); with `focus` only the relevant passages; stored on the topic like findings. Offered only when `mcp.Deps.Extractor` is set |
 | `get_topic_context(topic_id)` | The topic's research context file (Markdown) — for topics not already in the turn input |
-| `create_viz(topic_id, kind, title, data, options?)` | Validate spec, assign `viz_id`, broadcast `viz.created` |
+| `create_viz(topic_id, kind, title, data, options?)` | Validate spec, assign `viz_id`, broadcast `viz.created`. Only kinds the canvas draws (`infographic`, `svg`, `html`); older kinds still load from the store but the agent can't create them |
 | `update_viz(viz_id, patch)` | Partial update (data/title/options) — same id |
 | `replace_viz(viz_id, kind, title, data, options?)` | Swap content/kind in place — same id, same slot |
 | `get_viz(viz_id, version?)` | Read the latest or a specific historical revision |
@@ -161,7 +161,9 @@ The React canvas displays `svg` and `infographic` visualizations. A standalone S
 `{asset_id, content_url}`. An infographic uses `{layout, items, icons}` with optional description,
 unit, `series` and `hero_icon_id`. D3 draws `bar`/`range` as real charts on one shared axis
 (items carry `value`, `low`/`high`, or per-series `values`), `comparison` as a criteria matrix
-(items carry `facts`), and the hero as a large header illustration. Items reference F13 asset
+(items carry `facts`), `map` as pins at real `lat`/`lon` over OpenStreetMap tiles (Web
+Mercator, attribution shown; `route` joins them in order), and the hero as a large header
+illustration. Items reference F13 asset
 slots by `icon_id`. Dev gallery: `web/fixtures.html` on the Vite dev server. Once planned, the layout and slot statuses
 arrive as `viz.updated` events under the same visualization id. The React canvas loads each drawing
 as an SVG `<image>` when its slot is ready. The initial topic title appears in the center as soon
