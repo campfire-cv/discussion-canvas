@@ -45,6 +45,14 @@ D3 visualizations in sync with the conversation.
 | LLM | Anthropic Claude (tool use) |
 | Research | [Tavily](https://tavily.com) search API |
 | Speech | [Gradium](https://gradium.ai) streaming STT (and optional TTS) |
+| Database | MongoDB (local container) |
+| Asset storage | SVG files per session via a blob connector — local disk now, Cloudflare R2 later |
+
+## API
+
+The frontend ↔ server contract is [`api/openapi.yaml`](api/openapi.yaml) (OpenAPI 3.1): REST for
+sessions, canvas state and per-session SVG assets, plus schemas for the WebSocket messages.
+`POST /api/sessions` with an empty body starts a blank canvas; everything else is keyed by session id.
 
 ## Planned layout
 
@@ -75,6 +83,8 @@ docker compose up --build
 ```
 
 - Server: http://localhost:8080 (`SERVER_PORT`) — gets all secrets from `.env`.
+- MongoDB: `mongodb://localhost:27017` (`MONGO_PORT`, bound to localhost); data in the `mongo-data` volume.
+- SVG assets: `assets` volume (`STORAGE_DRIVER=local`).
 - Web (Vite dev server, live reload from `./web`): http://localhost:5173 (`WEB_PORT`) — gets no secrets;
   proxies `/api` and `/ws` to the server via `VITE_PROXY_TARGET`.
 

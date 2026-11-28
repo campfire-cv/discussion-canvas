@@ -15,9 +15,29 @@ services:
       - path: .env
         required: true
     environment:
-      PORT: "8080"            # container port; host port is SERVER_PORT below
+      PORT: "8080"                          # container port; host port is SERVER_PORT
+      MONGO_URI: mongodb://mongo:27017      # compose-internal; overrides .env value
+      ASSETS_DIR: /data/assets              # used when STORAGE_DRIVER=local
     ports:
       - "${SERVER_PORT:-8080}:8080"
+    volumes:
+      - assets:/data/assets                 # local SVG blob storage (R2 later)
+    depends_on:
+      mongo:
+        condition: service_healthy
+    restart: unless-stopped
+
+  mongo:
+    image: mongo:8.0
+    ports:
+      - "127.0.0.1:${MONGO_PORT:-27017}:27017"   # localhost only, for Compass / mongosh
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
     restart: unless-stopped
 
   web:
@@ -32,3 +52,7 @@ services:
       - /app/node_modules       # keep container's node_modules
     depends_on:
       - server
+
+volumes:
+  mongo-data:
+  assets:

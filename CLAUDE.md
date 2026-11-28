@@ -16,11 +16,18 @@ visualization has a stable id so the agent can later focus, update, replace or r
   - `canvas` — per-session state: topics, viz registry, event log; source of truth
   - `speech` — Gradium streaming STT (and optional TTS)
   - `research` — Tavily client
+  - `store` — MongoDB persistence (sessions, topics, visualizations, transcript, asset metadata)
+  - `blob` — `BlobStore` interface for SVG bytes; `local` (disk) driver now, `r2` driver later
+  - `api` — REST handlers implementing `api/openapi.yaml`
 - `web/` — React + TypeScript + Vite. D3 for rendering. `src/viz/<kind>.tsx` = one renderer per viz kind.
+- `api/openapi.yaml` — **the FE↔server contract** (REST + WebSocket message schemas). Change it first,
+  then server and web, in the same commit. Generate FE types with `openapi-typescript`.
 
 ## Core flow
 
-1. Client opens `WS /ws/session/{id}` (creates the session if new; optional seed context in the first `session.start` message).
+1. Client creates a session with `POST /api/sessions` (empty body = blank canvas; optional seed
+   context), routes on the returned session id, then opens `WS /ws/sessions/{sessionId}`.
+   Reopening an existing canvas = same id: `GET /api/sessions/{id}` + WS (server sends `canvas.snapshot`).
 2. Client streams mic audio frames (binary WS messages, PCM16 mono 16 kHz unless Gradium needs otherwise).
 3. Server forwards audio to Gradium STT; receives partial + final transcript segments.
 4. Final segments are appended to the session transcript. The agent loop is triggered by
@@ -79,21 +86,34 @@ type Viz struct {
 
 Viz kinds (start small, extend by adding a server-side validator + `web/src/viz/<kind>.tsx`):
 `bar`, `comparison_table`, `cards` (e.g. dog breeds with image + attributes), `timeline`,
-`tree`, `network`, `map`, `scatter`.
+`tree`, `network`, `map`, `scatter`, `svg` (displays a session asset by `asset_id`).
 
-## WS protocol (server → client events)
+## Persistence & assets
 
-JSON envelope: `{ "type": string, "session_id": string, "seq": number, "payload": {...} }`.
-`seq` is monotonic per session so clients can detect gaps and request `canvas.snapshot`.
+- **MongoDB** (local via docker compose, `MONGO_URI` / `MONGO_DB`) is the durable store. Collections:
+  `sessions`, `topics`, `visualizations` (current version + `version`), `transcript_segments`,
+  `events` (per-session log keyed by `seq`, for WS replay), `assets` (metadata only).
+  Every document carries `session_id`; index on `(session_id, …)`. In-memory canvas state is a
+  cache rebuilt from Mongo when a session is reopened.
+- **Assets** are per-session SVG files (user uploads or agent-generated), API under
+  `/api/sessions/{id}/assets`. Bytes go through `blob.BlobStore`
+  (`Put/Get/Delete/URL`, key = `sessions/{session_id}/assets/{asset_id}.svg`):
+  - `STORAGE_DRIVER=local` → `ASSETS_DIR` on disk (docker volume `assets`)
+  - `STORAGE_DRIVER=r2` → Cloudflare R2 (S3-compatible; `R2_*` env vars) — not implemented yet
+  Callers never touch the driver directly; the FE only uses `content_url`.
+- **SVG safety**: sanitize on write (strip `<script>`, `on*` attributes, `foreignObject`, external
+  `href`s), serve with `image/svg+xml`, `nosniff` and a restrictive CSP; FE renders via `<img>`.
 
-- `transcript.partial` / `transcript.final`
-- `topic.set`
-- `viz.created` / `viz.updated` / `viz.replaced` / `viz.removed` / `viz.focus`
-- `agent.status` (`idle` | `thinking` | `researching`)
-- `canvas.snapshot` (full state; sent on connect/reconnect)
+## WS protocol
 
-Client → server: `session.start {context?}`, binary audio frames, `audio.stop`, `canvas.snapshot.request`,
-`user.focus {viz_id}` (so the agent knows what the user is looking at).
+Source of truth: `ClientMessage` / `ServerEvent` in `api/openapi.yaml`.
+Envelope `{ type, session_id, seq, at, payload }`; `seq` is monotonic per session — on a gap send
+`snapshot.request`, or reconnect with `?after_seq=N` for replay from the `events` collection.
+
+- Server → client: `canvas.snapshot`, `transcript` (partial/final), `topic.set`, `topic.updated`,
+  `viz.created|updated|replaced|removed|focus`, `asset.created|deleted`, `agent.status`, `agent.say`, `error`, `pong`.
+- Client → server: binary PCM16 audio frames, `audio.start`, `audio.stop`, `user.focus {viz_id}`,
+  `snapshot.request`, `ping`.
 
 ## Conventions
 
@@ -111,8 +131,11 @@ Client → server: `session.start {context?}`, binary audio frames, `audio.stop`
 ## Commands (fill in once scaffolded)
 
 ```bash
-docker compose up --build      # full local stack; secrets from .env (server only)
+docker compose up --build      # server + mongo + web; secrets from .env (server only)
 ```
+
+Mongo is exposed on `127.0.0.1:27017` for Compass/mongosh. Data persists in the `mongo-data`
+and `assets` volumes (`docker compose down -v` wipes them).
 
 Docker notes: `server/Dockerfile` builds `./cmd/server` into a distroless image (listens on `$PORT`,
 8080 in the container). `web/Dockerfile` runs the Vite dev server on 5173 with `./web` bind-mounted.
