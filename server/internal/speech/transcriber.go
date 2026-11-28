@@ -43,6 +43,10 @@ type StreamOptions struct {
 	// PauseThreshold is the inactivity probability above which the speaker is
 	// considered paused. Default 0.75.
 	PauseThreshold float64
+	// OffsetMs is added to every segment time, so a session's transcript keeps
+	// counting across audio.stop/start and reloads (pass the end of the
+	// transcript so far, e.g. canvas.Engine.TranscriptEndMs()).
+	OffsetMs int64
 }
 
 func (o StreamOptions) withDefaults() StreamOptions {

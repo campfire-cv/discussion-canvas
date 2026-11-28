@@ -42,6 +42,9 @@ type Event struct {
 	Seq       int64           `json:"seq" bson:"seq"`
 	At        time.Time       `json:"at" bson:"at"`
 	Payload   json.RawMessage `json:"payload,omitempty" bson:"-"`
+	// Ephemeral events (partial transcripts) are broadcast live only: not
+	// stored, not replayed, and they reuse the latest seq instead of advancing it.
+	Ephemeral bool `json:"ephemeral,omitempty" bson:"-"`
 }
 
 // ClientMessage is a parsed WebSocket message from client to server.

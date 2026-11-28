@@ -39,7 +39,7 @@ func cat(parts ...[]Message) []Message {
 }
 
 func runSegmenter(msgs []Message) []Segment {
-	s := newSegmenter(StreamOptions{}.withDefaults(), Message{}, seqIDs())
+	s := newSegmenter(StreamOptions{}.withDefaults(), Message{}, seqIDs(), 0)
 	var out []Segment
 	for _, m := range msgs {
 		out = append(out, s.on(m)...)
@@ -126,7 +126,7 @@ func TestSegmenter(t *testing.T) {
 }
 
 func TestSegmenterNotFinalBeforeLag(t *testing.T) {
-	s := newSegmenter(StreamOptions{}.withDefaults(), Message{}, seqIDs())
+	s := newSegmenter(StreamOptions{}.withDefaults(), Message{}, seqIDs(), 0)
 	feed := func(ms ...Message) (out []Segment) {
 		for _, m := range ms {
 			out = append(out, s.on(m)...)
@@ -158,7 +158,7 @@ func TestSegmenterPartialsShareFinalID(t *testing.T) {
 }
 
 func TestSegmenterLagFromReady(t *testing.T) {
-	s := newSegmenter(StreamOptions{}.withDefaults(), Message{SampleRate: 24000, FrameSize: 1920, DelayInFrames: 5}, seqIDs())
+	s := newSegmenter(StreamOptions{}.withDefaults(), Message{SampleRate: 24000, FrameSize: 1920, DelayInFrames: 5}, seqIDs(), 0)
 	if want := 0.4 + finalizeMarginS; s.lag != want {
 		t.Errorf("lag = %v, want %v", s.lag, want)
 	}

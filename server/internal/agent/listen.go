@@ -31,3 +31,21 @@ func (l *Loop) AddSegment(ctx context.Context, seg speech.Segment) error {
 	l.OnSegment(stored)
 	return nil
 }
+
+// StartListening opens a transcription stream that continues the session's
+// transcript (its times start where the transcript so far ends, unless
+// opts.OffsetMs is set) and feeds it to the loop in the background. Write
+// audio to the returned stream and Close it on audio.stop or disconnect; the
+// error channel yields Listen's result once the stream has ended.
+func (l *Loop) StartListening(ctx context.Context, tr speech.Transcriber, opts speech.StreamOptions) (speech.Stream, <-chan error, error) {
+	if opts.OffsetMs == 0 {
+		opts.OffsetMs = l.engine.TranscriptEndMs()
+	}
+	stream, err := tr.Start(ctx, opts)
+	if err != nil {
+		return nil, nil, fmt.Errorf("start transcription: %w", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- l.Listen(ctx, stream) }()
+	return stream, done, nil
+}

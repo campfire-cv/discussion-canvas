@@ -26,6 +26,7 @@ type segmenter struct {
 	threshold float64
 	lag       float64 // seconds to wait after a pause before finalising
 	newID     func() string
+	offsetMs  int64 // added to segment times (stream offset + earlier connections)
 
 	words    []word
 	id       string
@@ -50,7 +51,7 @@ type word struct {
 // one starts.
 const finalizeMarginS = 0.4
 
-func newSegmenter(opts StreamOptions, ready Message, newID func() string) *segmenter {
+func newSegmenter(opts StreamOptions, ready Message, newID func() string, offsetMs int64) *segmenter {
 	lag := 0.8 // Gradium's default model: 10 frames × 80 ms
 	if ready.DelayInFrames > 0 && ready.FrameSize > 0 && ready.SampleRate > 0 {
 		lag = float64(ready.DelayInFrames*ready.FrameSize) / float64(ready.SampleRate)
@@ -60,6 +61,7 @@ func newSegmenter(opts StreamOptions, ready Message, newID func() string) *segme
 		threshold: opts.PauseThreshold,
 		lag:       lag + finalizeMarginS,
 		newID:     newID,
+		offsetMs:  offsetMs,
 	}
 }
 
@@ -149,8 +151,8 @@ func (s *segmenter) segment(ws []word, final bool) Segment {
 	return Segment{
 		ID:      s.id,
 		Text:    strings.Join(parts, " "),
-		StartMs: secToMs(start),
-		EndMs:   secToMs(max(last.stop, last.start)),
+		StartMs: s.offsetMs + secToMs(start),
+		EndMs:   s.offsetMs + secToMs(max(last.stop, last.start)),
 		Final:   final,
 	}
 }

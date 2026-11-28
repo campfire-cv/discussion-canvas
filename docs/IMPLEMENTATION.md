@@ -170,7 +170,7 @@ SVG safety and metadata, fallback for unusable output, provider errors, and time
 
 ## WP5 — Speech (Gradium STT, optional TTS)
 
-**Owns:** `server/internal/speech/`. **Status: done** (except reconnect-on-drop and TTS).
+**Owns:** `server/internal/speech/`. **Status: done** (except TTS).
 
 ```go
 type Transcriber interface {
@@ -195,8 +195,9 @@ type Segment struct { ID, Text string; StartMs, EndMs int64; Final bool } // no 
   `[+12.3s] text`, time = segment start from the beginning of the audio; `#` comments and blank
   lines ignored; no speaker prefix. `go run ./cmd/stt -o talk.txt talk.wav` writes it from audio
   (several inputs: `-o dir/`), so recorded conversations can be replayed through the agent.
-- Not done: reconnect on drop (a dropped connection currently flushes pending words as finals and
-  ends the stream); TTS (`agent.say` audio) is optional and out of scope unless time allows.
+- Reconnect on drop: pending words flush as finals, audio is buffered while reconnecting, times
+  continue (`speech/reconnect_test.go`). Partial transcripts are ephemeral events (not stored).
+- Not done: TTS (`agent.say` audio) is optional and out of scope unless time allows.
 
 **Accept:** `Script` drives a test that receives the expected finals in order; the `Gradium` client is
 tested against an `httptest` WebSocket fake built from the recorded message shapes, and the

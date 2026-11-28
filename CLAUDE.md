@@ -174,12 +174,20 @@ to change how something looks, change the SVG the generator emits.
     close them at pause time + model delay, taking words that ended before the pause;
   - the model needs audio after the last word or it truncates it ("beagle" → "be"); `Close` sends
     1.2 s of silence before `end_of_stream` (pcm only — `cmd/stt` converts WAV to pcm for this).
+- A dropped connection (network, or Gradium ending the session) is survived: pending words are
+  flushed as finals, audio is buffered (≤ 30 s), and the stream reconnects with backoff
+  (0.25 → 8 s, 6 attempts); times continue from the audio already sent. pcm only.
+- Times continue across streams too: start each stream with `Loop.StartListening`, which sets
+  `StreamOptions.OffsetMs = Engine.TranscriptEndMs()`.
 
 ## WS protocol
 
 Source of truth: `ClientMessage` / `ServerEvent` in `api/openapi.yaml`.
-Envelope `{ type, session_id, seq, at, payload }`; `seq` is monotonic per session — on a gap send
-`snapshot.request`, or reconnect with `?after_seq=N` for replay from the `events` collection.
+Envelope `{ type, session_id, seq, at, payload, ephemeral? }`; `seq` is monotonic and gapless per
+session across persisted events — on a gap send `snapshot.request`, or reconnect with
+`?after_seq=N` for replay from the `events` collection. `ephemeral: true` events (partial
+transcripts, one per word) are live-only: not stored, not replayed, they reuse the latest `seq`
+and must be ignored for gap detection.
 
 - Server → client: `canvas.snapshot`, `transcript` (partial/final), `topic.set`, `topic.updated`,
   `viz.created|updated|replaced|removed|focus`, `layout.updated`, `asset.created|deleted`, `agent.status`,

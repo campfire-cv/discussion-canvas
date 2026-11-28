@@ -1034,8 +1034,20 @@ components:
       properties:
         type: { type: string }
         session_id: { $ref: "#/components/schemas/SessionIdValue" }
-        seq: { type: integer, minimum: 1, description: Monotonic per session }
+        seq:
+          type: integer
+          minimum: 0
+          description: |
+            Monotonic per session and gapless across persisted events: each one is exactly
+            previous + 1, so a jump means events were missed (send `snapshot.request` or
+            reconnect with `after_seq`). Ephemeral events carry the seq of the latest
+            persisted event and do not advance it.
         at: { $ref: "#/components/schemas/Timestamp" }
+        ephemeral:
+          type: boolean
+          description: |
+            True for live-only events (today: partial transcripts). They are not stored,
+            not replayed on reconnect, and must not be used for gap detection. Absent = false.
 
     ServerEvent:
       oneOf:
@@ -1095,8 +1107,11 @@ components:
               allOf:
                 - $ref: "#/components/schemas/TranscriptSegment"
               description: |
-                `final: false` = partial; replace any previous partial with the same `id`.
-                `final: true` = committed segment.
+                `final: false` = partial (sent with `ephemeral: true`, never replayed); replace
+                any previous partial with the same `id`.
+                `final: true` = committed segment (persisted, replayed); replaces the partial
+                with the same `id`. `start_ms`/`end_ms` count from the session's first audio
+                and keep increasing across `audio.stop`/`audio.start` and reconnects.
 
     TopicSetEvent:
       allOf:

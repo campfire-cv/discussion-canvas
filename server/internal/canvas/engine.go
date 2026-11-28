@@ -281,6 +281,19 @@ func (e *Engine) RecentSegments(limit int) []TranscriptSegment {
 	return slices.Clone(e.segments[len(e.segments)-limit:])
 }
 
+// TranscriptEndMs is where the transcript so far ends (the latest final's
+// end time). Pass it as speech.StreamOptions.OffsetMs when audio (re)starts so
+// times keep increasing across audio.stop/start and session reloads.
+func (e *Engine) TranscriptEndMs() int64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var end int64
+	for _, s := range e.segments {
+		end = max(end, s.EndMs)
+	}
+	return end
+}
+
 // Subscribe returns a channel receiving events with seq > afterSeq and an unsubscribe func.
 func (e *Engine) Subscribe(ctx context.Context, afterSeq int64) (<-chan Event, func(), error) {
 	e.mu.Lock()
@@ -824,17 +837,28 @@ func (e *Engine) AppendTranscript(ctx context.Context, seg TranscriptSegment) (T
 	}
 	seg.SessionID = e.session.ID
 
+	if !seg.Final {
+		// Partials are live-only: Gradium sends one per word, so storing them
+		// would flood the event log and every replay.
+		seg.Seq = 0
+		ev, err := newEvent(EventTranscript, e.session.ID, e.seq, e.now().UTC().Truncate(time.Millisecond), seg)
+		if err != nil {
+			return TranscriptSegment{}, err
+		}
+		ev.Ephemeral = true
+		e.broadcastLocked(ev)
+		return seg, nil
+	}
+
 	seq, err := e.store.NextSeq(ctx, e.session.ID)
 	if err != nil {
 		return TranscriptSegment{}, fmt.Errorf("next seq for transcript: %w", err)
 	}
 	seg.Seq = seq
-	if seg.Final {
-		if err := e.store.AppendSegment(ctx, &seg); err != nil {
-			return TranscriptSegment{}, fmt.Errorf("append segment: %w", err)
-		}
-		e.segments = append(e.segments, seg)
+	if err := e.store.AppendSegment(ctx, &seg); err != nil {
+		return TranscriptSegment{}, fmt.Errorf("append segment: %w", err)
 	}
+	e.segments = append(e.segments, seg)
 
 	ev, err := newEvent(EventTranscript, e.session.ID, seq, e.now().UTC().Truncate(time.Millisecond), seg)
 	if err != nil {
@@ -886,6 +910,13 @@ func (e *Engine) broadcastLocked(ev Event) {
 	e.subMu.Lock()
 	defer e.subMu.Unlock()
 	for _, sub := range e.subs {
+		if ev.Ephemeral { // best effort; never counts toward lastSeq
+			select {
+			case sub.ch <- ev:
+			default:
+			}
+			continue
+		}
 		if ev.Seq <= sub.lastSeq {
 			continue
 		}

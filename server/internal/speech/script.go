@@ -36,14 +36,14 @@ func LoadScript(path string) (*Script, error) {
 }
 
 // Start begins playback; the stream ends after the last segment.
-func (s *Script) Start(ctx context.Context, _ StreamOptions) (Stream, error) {
+func (s *Script) Start(ctx context.Context, opts StreamOptions) (Stream, error) {
 	speed := s.Speed
 	if speed <= 0 {
 		speed = 1
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	st := &scriptStream{out: make(chan Segment, 16), cancel: cancel, done: make(chan struct{})}
-	go st.play(ctx, s.Segments, speed)
+	go st.play(ctx, s.Segments, speed, opts.OffsetMs)
 	return st, nil
 }
 
@@ -54,7 +54,7 @@ type scriptStream struct {
 	once   sync.Once
 }
 
-func (st *scriptStream) play(ctx context.Context, segs []Segment, speed float64) {
+func (st *scriptStream) play(ctx context.Context, segs []Segment, speed float64, offsetMs int64) {
 	defer close(st.done)
 	defer close(st.out)
 	start := time.Now()
@@ -66,6 +66,8 @@ func (st *scriptStream) play(ctx context.Context, segs []Segment, speed float64)
 			return
 		}
 		seg.ID = ids.NewSegment()
+		seg.StartMs += offsetMs
+		seg.EndMs += offsetMs
 		partial := seg
 		partial.Final = false
 		words := strings.Fields(seg.Text)
