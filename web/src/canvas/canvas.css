@@ -37,6 +37,26 @@
   display: block;
   width: 100%;
   height: 100%;
+  object-fit: contain;
   pointer-events: none; /* the wrapper owns the drag */
   -webkit-user-drag: none;
+}
+
+.canvas-item[data-page-style='editorial'] {
+  --editorial-ink: #813b2b;
+
+  .infographic-bg { fill: #faf1e2; rx: 5px; }
+  .infographic-title { fill: #34251d; font-family: Georgia, serif; }
+  .infographic-card { fill: #fff9f0; stroke: #dfcebb; rx: 3px; }
+  .infographic-slot,
+  .infographic-track { fill: #eee1cf; }
+  .infographic-band { fill: #f2e5d4; }
+  .infographic-band-alt { fill: transparent; }
+  .infographic-date { fill: var(--editorial-ink); }
+  .infographic-accent,
+  .infographic-arrow,
+  .infographic-pin,
+  .infographic-series-0 { fill: var(--editorial-ink); }
+  .infographic-link { stroke: #bba28a; }
+  .infographic-route { stroke: var(--editorial-ink); }
 }

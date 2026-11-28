@@ -3,7 +3,7 @@ import type { CanvasSnapshot, InfographicData, SvgVizData, Viz } from '../ws/pro
 import { infographicWidth, positionInfographic } from '../viz/infographicLayout'
 import { flyTo } from './flight'
 import { placeRightOf } from './layout'
-import type { CanvasItem, CanvasPicture } from './types'
+import type { CanvasItem, CanvasPicture, PageStyle } from './types'
 import { fitTo, type Viewport, type ViewSize } from './viewport'
 
 /**
@@ -34,18 +34,21 @@ import { fitTo, type Viewport, type ViewSize } from './viewport'
 export const itemsAtom = atom<CanvasItem[]>([])
 
 export const activeTopicTitleAtom = atom('')
-const vizTitlesAtom = atom(new Map<string, string>())
+type CanvasPage = { title: string; style: PageStyle }
+const vizPagesAtom = atom(new Map<string, CanvasPage>())
+
+function nextPageStyle(pages: Map<string, CanvasPage>): PageStyle {
+  const latest = Array.from(pages.values()).at(-1)
+  return latest?.style === 'standard' ? 'editorial' : 'standard'
+}
 
 /**
  * The heading in the canvas's top-left corner: the newest page's title, or the
  * active topic until the first visualization names a page.
  */
 export const pageHeadingAtom = atom((get) => {
-  const newest = Array.from(get(vizTitlesAtom)).at(-1)
-  if (!newest) return get(activeTopicTitleAtom) || 'precis'
-
-  const [, title] = newest
-  return title
+  const newest = Array.from(get(vizPagesAtom).values()).at(-1)
+  return newest?.title ?? (get(activeTopicTitleAtom) || 'precis')
 })
 
 /**
@@ -81,11 +84,8 @@ export const stopFlightAtom = atom(null, () => {
   cancelFlight = null
 })
 
-/**
- * Size for a viz whose SVG did not report one. The server reads width/height
- * off the SVG when it can, so this is only a floor for odd ones.
- */
-const DEFAULT_SIZE = { width: 480, height: 320 }
+const MAX_SVG_HEIGHT = infographicWidth * 1.5
+const MAX_INFOGRAPHIC_WIDTH = infographicWidth * 1.25
 
 /**
  * The displayable part of a viz, or null when there is nothing to show yet.
@@ -101,24 +101,32 @@ function picture(viz: Viz): CanvasPicture | null {
       ? raw as InfographicData : undefined
     if (!data && viz.status === 'generating') return null
     const layout = data && positionInfographic(data, viz.title)
+    const width = layout?.width ?? infographicWidth
+    const height = layout ? layout.height + (viz.status === 'failed' ? 32 : 0) : 108
+    // Matrices may need extra columns. Give them some room while keeping their
+    // footprint comparable to the other pages.
+    const scale = Math.min(1, MAX_INFOGRAPHIC_WIDTH / width)
     return {
       kind: 'infographic',
       data,
       status: viz.status,
       statusDetail: viz.status_detail,
-      width: layout?.width ?? infographicWidth,
-      height: layout ? layout.height + (viz.status === 'failed' ? 32 : 0) : 108,
+      width: width * scale,
+      height: height * scale,
       title: viz.title,
     }
   }
   if (viz.kind !== 'svg') return null
   const data = (viz.data ?? null) as SvgVizData | null
   if (!data?.content_url) return null
+  const { width = 0, height = 0 } = data
+  // Intrinsic dimensions describe the drawing's shape. The canvas sets its scale.
+  const aspect = width > 0 && height > 0 ? width / height : 1
   return {
     kind: 'svg',
     url: data.content_url,
-    width: data.width ?? DEFAULT_SIZE.width,
-    height: data.height ?? DEFAULT_SIZE.height,
+    width: infographicWidth,
+    height: Math.min(infographicWidth / aspect, MAX_SVG_HEIGHT),
     title: viz.title || data.alt || '',
   }
 }
@@ -132,19 +140,20 @@ function picture(viz: Viz): CanvasPicture | null {
  * does not write them back either, so the cascade is the single source of
  * positions for now.
  */
-export const applySnapshotAtom = atom(null, (_get, set, snap: CanvasSnapshot) => {
+export const applySnapshotAtom = atom(null, (get, set, snap: CanvasSnapshot) => {
   const items: CanvasItem[] = []
-  const titles = new Map<string, string>()
+  const previous = get(vizPagesAtom)
+  const pages = new Map<string, CanvasPage>()
   for (const viz of snap.visualizations) {
-    if (!viz.removed && (viz.kind === 'svg' || viz.kind === 'infographic')) {
-      titles.set(viz.id, viz.title)
-    }
+    if (viz.removed || (viz.kind !== 'svg' && viz.kind !== 'infographic')) continue
+    const pageStyle = previous.get(viz.id)?.style ?? nextPageStyle(pages)
+    pages.set(viz.id, { title: viz.title, style: pageStyle })
     const shown = picture(viz)
     if (!shown) continue
-    items.push({ id: viz.id, ...shown, ...placeRightOf(items[items.length - 1], shown) })
+    items.push({ id: viz.id, pageStyle, ...shown, ...placeRightOf(items[items.length - 1], shown) })
   }
   set(activeTopicTitleAtom, snap.topics.find((topic) => topic.id === snap.active_topic_id)?.title ?? '')
-  set(vizTitlesAtom, titles)
+  set(vizPagesAtom, pages)
   set(itemsAtom, items)
   const newest = items[items.length - 1]
   if (newest) set(focusItemAtom, newest)
@@ -165,9 +174,11 @@ export const upsertVizAtom = atom(null, (get, set, viz: Viz) => {
     set(removeVizAtom, viz.id)
     return
   }
-  const titles = get(vizTitlesAtom)
-  if (titles.get(viz.id) !== viz.title) {
-    set(vizTitlesAtom, new Map(titles).set(viz.id, viz.title))
+  const pages = get(vizPagesAtom)
+  const page = pages.get(viz.id)
+  const pageStyle = page?.style ?? nextPageStyle(pages)
+  if (page?.title !== viz.title) {
+    set(vizPagesAtom, new Map(pages).set(viz.id, { title: viz.title, style: pageStyle }))
   }
 
   const shown = picture(viz)
@@ -182,6 +193,7 @@ export const upsertVizAtom = atom(null, (get, set, viz: Viz) => {
   if (!existing) {
     const item: CanvasItem = {
       id: viz.id,
+      pageStyle,
       ...shown,
       ...placeRightOf(items[items.length - 1], shown),
     }
@@ -190,7 +202,7 @@ export const upsertVizAtom = atom(null, (get, set, viz: Viz) => {
     return
   }
 
-  const next: CanvasItem = { ...shown, id: existing.id, x: existing.x, y: existing.y }
+  const next: CanvasItem = { ...shown, id: existing.id, x: existing.x, y: existing.y, pageStyle }
   set(
     itemsAtom,
     items.map((item) => (item.id === viz.id ? next : item)),
@@ -203,11 +215,11 @@ export const upsertVizAtom = atom(null, (get, set, viz: Viz) => {
 
 /** Applies `viz.removed`: off the canvas (the server keeps it in history). */
 export const removeVizAtom = atom(null, (get, set, vizId: string) => {
-  const titles = get(vizTitlesAtom)
-  if (titles.has(vizId)) {
-    const remaining = new Map(titles)
+  const pages = get(vizPagesAtom)
+  if (pages.has(vizId)) {
+    const remaining = new Map(pages)
     remaining.delete(vizId)
-    set(vizTitlesAtom, remaining)
+    set(vizPagesAtom, remaining)
   }
   const items = get(itemsAtom)
   if (items.some((item) => item.id === vizId)) {

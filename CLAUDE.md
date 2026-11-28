@@ -166,8 +166,10 @@ Mercator, attribution shown; `route` joins them in order), and the hero as a lar
 illustration. Items reference F13 asset
 slots by `icon_id`. Dev gallery: `web/fixtures.html` on the Vite dev server. Once planned, the layout and slot statuses
 arrive as `viz.updated` events under the same visualization id. The React canvas loads each drawing
-as an SVG `<image>` when its slot is ready. The initial topic title appears in the center as soon
-as `topic.set` arrives. A new visualization supplies the heading for its page, and the heading
+as an SVG `<image>` when its slot is ready. Live canvas pages use a common base width and
+alternate infographic treatments in creation order. Standalone drawings retain their aspect
+ratio, and infographic heights follow their content. The initial topic title appears in the
+center as soon as `topic.set` arrives. A new visualization supplies the heading for its page, and the heading
 moves to the top when the SVG or infographic layout is available. The standalone test bench
 renders SVGs, existing `html` pages, and structured infographics with progressive icon updates;
 its infographics use the same React/D3 renderer, bundled into

@@ -1,5 +1,7 @@
 import type { InfographicData, VizStatus } from '../ws/protocol'
 
+export type PageStyle = 'standard' | 'editorial'
+
 type CanvasPicture = {
   title: string
   width: number
@@ -13,6 +15,7 @@ type CanvasPicture = {
 export type CanvasItem = CanvasPicture & {
   /** The viz id the server assigned (`v_` + short id). Stable for its life. */
   id: string
+  pageStyle: PageStyle
   x: number
   y: number
 }

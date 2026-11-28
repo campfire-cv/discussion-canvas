@@ -192,6 +192,7 @@ export function InfiniteCanvas({
           <div
             key={item.id}
             className="canvas-item"
+            data-page-style={item.pageStyle}
             onPointerDown={(e) => onItemPointerDown(e, item)}
             style={{
               transform: `translate(${item.x}px, ${item.y}px)`,
@@ -201,7 +202,7 @@ export function InfiniteCanvas({
           >
             {item.kind === 'infographic'
               ? <Infographic title={item.title} data={item.data} status={item.status} statusDetail={item.statusDetail} />
-              : <img src={item.url} width={item.width} height={item.height} alt={item.title} />}
+              : <img src={item.url} alt={item.title} />}
           </div>
         ))}
       </div>
