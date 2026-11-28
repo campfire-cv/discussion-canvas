@@ -46,6 +46,9 @@ type VizLine struct {
 	ID, Kind, Title, TopicID string
 	Version                  int
 	Placement                string // e.g. "x=40 y=60 640x400, collapsed"; empty if not placed yet
+	// Status is "" when the picture is current, else e.g. "generating for 12s" or
+	// "failed: generation timed out".
+	Status string
 }
 
 var turnTmpl = template.Must(template.New("turn.md").

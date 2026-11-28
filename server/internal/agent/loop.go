@@ -434,6 +434,7 @@ func (l *Loop) buildTurnPromptData(seenSeq int64) (prompts.Turn, int64) {
 			TopicID:   v.TopicID,
 			Version:   v.Version,
 			Placement: placementByViz[v.ID],
+			Status:    l.vizStatusLine(v),
 		}
 	}
 
@@ -459,6 +460,21 @@ func (l *Loop) buildTurnPromptData(seenSeq int64) (prompts.Turn, int64) {
 		Earlier:        earlier,
 		New:            newer,
 	}, maxSeq
+}
+
+// vizStatusLine describes a viz that isn't simply showing its current picture.
+func (l *Loop) vizStatusLine(v canvas.Viz) string {
+	switch v.Status {
+	case canvas.VizGenerating:
+		age := l.cfg.Clock.Now().Sub(v.UpdatedAt).Round(time.Second)
+		return fmt.Sprintf("generating for %s (do not regenerate; it appears when ready)", max(age, 0))
+	case canvas.VizFailed:
+		if v.StatusDetail == "" {
+			return "failed"
+		}
+		return "failed: " + v.StatusDetail
+	}
+	return ""
 }
 
 // topicContexts returns the context files for this turn: the topics in play

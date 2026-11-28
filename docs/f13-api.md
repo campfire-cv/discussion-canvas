@@ -48,9 +48,16 @@ a volcano,” and “map of Iceland with Reykjavík marked” (pp. 7–11).
 
 Send the subjects, traits, and request for illustrations in `generate_svg.prompt`, with `style`
 omitted. Gemini selects an illustrated table and supplies its columns, ordered rows, and individual
-drawing prompts. The composer sends one Espresso request per row and embeds the sanitized icons in
-separate SVG viewports. The renderer places the names and facts as SVG text. The final asset uses
-the same sanitization, storage, and revision path as a standalone SVG.
+drawing prompts. It can choose a table, row, 2×2 grid, circle, or triangle and can omit the visible
+heading. The composer runs the row requests concurrently, spacing their starts to respect Espresso's
+request rate. The renderer embeds the icons and places the facts as SVG text.
+
+For rows planned as photos, the tool returns the vector preview with `picture_pending: true` and
+requests the optional PNGs in the background. If pictures arrive, the backend emits `viz.replaced`
+with the same `viz.id`, a higher `viz.version`, and a new `viz.data.content_url`. The client can
+preload the new URL and then replace the image in the existing slot. Snapshot and event replay use
+the usual visualization versions. If the user edits or removes the preview first, the picture
+job leaves the newer canvas state in place.
 
 The transcript simulator enables the composer with `GEMINI_API_KEY` and `F13_API_KEY`, using
 `gemini-3.6-flash` for composition. Explicit charts and diagrams with structured data continue to

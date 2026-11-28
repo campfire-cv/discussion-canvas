@@ -143,6 +143,7 @@ func run(ctx context.Context, opts simOptions, out io.Writer, logger *slog.Logge
 
 	if opts.Audio != "" {
 		err := runAudio(ctx, opts, loop, eng, logger)
+		waitForDrawings(ctx, eng, logger)
 		loop.Close()
 		unsub()
 		<-printDone
@@ -200,11 +201,43 @@ func run(ctx context.Context, opts simOptions, out io.Writer, logger *slog.Logge
 	} else {
 		_ = loop.Flush(ctx)
 	}
+	waitForDrawings(ctx, eng, logger)
 
 	loop.Close()
 	unsub()
 	<-printDone
 	return nil
+}
+
+// waitForDrawings blocks until no visualization is still being generated in the
+// background (generate_svg returns before the SVG is drawn), so the run's output and
+// stats include the finished pictures.
+func waitForDrawings(ctx context.Context, eng *canvas.Engine, logger *slog.Logger) {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+	defer cancel()
+	tick := time.NewTicker(200 * time.Millisecond)
+	defer tick.Stop()
+	for logged := false; ; {
+		pending := 0
+		for _, v := range eng.Snapshot().Visualizations {
+			if v.Pending() {
+				pending++
+			}
+		}
+		if pending == 0 {
+			return
+		}
+		if !logged {
+			logger.Info("waiting for background drawings", "pending", pending)
+			logged = true
+		}
+		select {
+		case <-ctx.Done():
+			logger.Warn("gave up waiting for background drawings", "pending", pending)
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 // simDeps is the wiring shared by -script/-audio runs and -serve: store, tools, model.
@@ -286,12 +319,13 @@ func newDeps(ctx context.Context, cfg config.Config, logger *slog.Logger) (*simD
 		generator = agent.NewSVGComposer(planner, generator)
 	}
 	mcp.RegisterCanvasTools(d.reg, mcp.Deps{
-		Engines:       d.mgr,
-		Searcher:      searcher,
-		SVGGenerator:  generator,
-		Blobs:         blobs,
-		Assets:        d.st,
-		MaxAssetBytes: cfg.AssetMaxBytes,
+		Engines:           d.mgr,
+		Searcher:          searcher,
+		SVGGenerator:      generator,
+		Blobs:             blobs,
+		Assets:            d.st,
+		MaxAssetBytes:     cfg.AssetMaxBytes,
+		BackgroundContext: ctx,
 	})
 	return d, nil
 }

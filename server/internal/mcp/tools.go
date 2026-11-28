@@ -1,21 +1,16 @@
 package mcp
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
-	"time"
 
 	"github.com/yoavschneider/discussion-canvas/server/internal/blob"
 	"github.com/yoavschneider/discussion-canvas/server/internal/canvas"
-	"github.com/yoavschneider/discussion-canvas/server/internal/ids"
 	"github.com/yoavschneider/discussion-canvas/server/internal/research"
 	"github.com/yoavschneider/discussion-canvas/server/internal/svggen"
-	"github.com/yoavschneider/discussion-canvas/server/internal/svgsafe"
 )
 
 const maxSnippetChars = 300
@@ -33,6 +28,11 @@ type Deps struct {
 	Blobs         blob.BlobStore
 	Assets        AssetStore
 	MaxAssetBytes int64
+	// BackgroundContext is the server/host lifetime. When set, generate_svg returns at
+	// once with a pending viz and draws it in the background (bounded by this context),
+	// so the agent turn ends and the loop keeps listening. When nil, generate_svg blocks
+	// until the SVG is stored (tests, one-shot tools).
+	BackgroundContext context.Context
 }
 
 // RegisterCanvasTools registers the core canvas + research tools on r.
@@ -485,7 +485,7 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 
 	r.Register(Tool{
 		Name:        "generate_svg",
-		Description: "Generate one SVG illustration, chart, diagram, or illustrated comparison. For an illustrated comparison, omit style and supply the subjects and their traits. Pass viz_id to revise an existing visualization in the same slot. Returns asset_id, viz_id, and version.",
+		Description: "Generate one SVG in any of the renderer's four modes — drawing (a real thing as it looks), textbook diagram (labelled science/maths/anatomy/geography), chart or flowchart (laid out from figures, steps, or items), map (a place with named locations marked/highlighted) — or an illustrated comparison. For an illustrated comparison, omit style and supply the subjects and their traits. Pass viz_id to revise an existing visualization in the same slot. Draws in the background: returns viz_id, version and status \"generating\" at once, and the picture appears on the canvas when ready. Never call it again for a viz that is generating.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"required": ["topic_id", "title", "prompt"],
@@ -493,7 +493,7 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 				"topic_id": {"type": "string"},
 				"viz_id": {"type": "string", "description": "Existing visualization in this topic to revise in place. Omit to create a visualization."},
 				"title": {"type": "string"},
-				"prompt": {"type": "string", "description": "One short sentence summarizing the subject and takeaway."},
+				"prompt": {"type": "string", "description": "Short prompt phrased for the desired mode: drawing (e.g. 'a red bicycle'), textbook diagram (e.g. 'a labelled plant cell'), chart/flowchart (e.g. 'bar chart of votes: Yes 412, No 288'), map (e.g. 'map of Germany with Berlin and Munich marked'), or an illustrated comparison."},
 				"design_brief": {"type": "string", "description": "Concrete art direction covering composition, reading order, subject-specific icons or marks paired with labels, palette, typography, and spacing."},
 				"style": {"type": "string", "enum": ["chart", "card", "diagram"]},
 				"unit": {"type": "string"},
@@ -573,135 +573,54 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 			for i, p := range in.Series {
 				series[i] = svggen.Point{Label: p.Label, Value: p.Value}
 			}
-
-			genRes, err := d.SVGGenerator.Generate(ctx, svggen.Request{
-				SessionID:   sessionID,
-				TopicID:     in.TopicID,
-				Title:       in.Title,
-				Prompt:      in.Prompt,
-				DesignBrief: in.DesignBrief,
-				Style:       svggen.Style(in.Style),
-				Unit:        in.Unit,
-				Series:      series,
-				Steps:       in.Steps,
-				Findings:    findings,
-				Width:       in.Width,
-				Height:      in.Height,
-			})
-			if err != nil {
-				var providerErr *svggen.ProviderError
-				if errors.As(err, &providerErr) && providerErr.StatusCode == http.StatusUnprocessableEntity && providerErr.Code == "unsupported_request" {
-					return nil, &ToolError{
-						Code:    providerErr.Code,
-						Message: "Retry generate_svg once with a simpler prompt. Keep the requested subjects, essential data, and steps, and omit optional design details.",
-						cause:   err,
-					}
-				}
-				return nil, err
+			job := svgJob{
+				eng:    eng,
+				prompt: strings.TrimSpace(in.Prompt + "\n\n" + in.DesignBrief),
+				req: svggen.Request{
+					SessionID:   sessionID,
+					TopicID:     in.TopicID,
+					Title:       in.Title,
+					Prompt:      in.Prompt,
+					DesignBrief: in.DesignBrief,
+					Style:       svggen.Style(in.Style),
+					Unit:        in.Unit,
+					Series:      series,
+					Steps:       in.Steps,
+					Findings:    findings,
+					Width:       in.Width,
+					Height:      in.Height,
+				},
 			}
 
-			maxBytes := d.MaxAssetBytes
-			if maxBytes <= 0 {
-				maxBytes = svgsafe.DefaultMaxBytes
-			}
-			sanitized, info, err := svgsafe.SanitizeWithLimit(genRes.SVG, maxBytes)
-			if err != nil {
-				return nil, fmt.Errorf("mcp: sanitize svg: %w", err)
-			}
-			if err := svggen.CheckSafe(sanitized); err != nil {
-				return nil, fmt.Errorf("mcp: unsafe svg: %w", err)
+			if d.BackgroundContext == nil {
+				return d.generateSVGNow(ctx, job, in.VizID)
 			}
 
-			assetID := ids.NewAsset()
-			key := blob.AssetKey(sessionID, assetID)
-			if err := d.Blobs.Put(ctx, key, bytes.NewReader(sanitized), "image/svg+xml"); err != nil {
-				return nil, fmt.Errorf("mcp: store svg blob: %w", err)
-			}
-			contentURL, err := d.Blobs.URL(ctx, key)
-			if err != nil {
-				return nil, fmt.Errorf("mcp: svg asset url: %w", err)
-			}
-
-			now := time.Now().UTC()
-			tid := in.TopicID
-			generationPrompt := genRes.Prompt
-			if generationPrompt == "" {
-				generationPrompt = strings.TrimSpace(in.Prompt + "\n\n" + in.DesignBrief)
-			}
-			asset := &canvas.Asset{
-				ID:               assetID,
-				SessionID:        sessionID,
-				Name:             genRes.Name,
-				ContentType:      "image/svg+xml",
-				SizeBytes:        int64(len(sanitized)),
-				SHA256:           info.SHA256,
-				Origin:           canvas.AssetOriginAgent,
-				TopicID:          &tid,
-				ContentURL:       contentURL,
-				BlobKey:          key,
-				GenerationPrompt: generationPrompt,
-				CreatedAt:        now,
-				UpdatedAt:        now,
-			}
-			w := info.Width
-			if w <= 0 {
-				w = genRes.Width
-			}
-			h := info.Height
-			if h <= 0 {
-				h = genRes.Height
-			}
-			if w > 0 {
-				wf := float64(w)
-				asset.Width = &wf
-			}
-			if h > 0 {
-				hf := float64(h)
-				asset.Height = &hf
-			}
-
-			if err := d.Assets.PutAsset(ctx, asset); err != nil {
-				return nil, fmt.Errorf("mcp: persist asset: %w", err)
-			}
-
-			svgDataPayload := map[string]any{
-				"asset_id":    assetID,
-				"content_url": contentURL,
-				"alt":         genRes.Alt,
-			}
-			if w > 0 {
-				svgDataPayload["width"] = w
-			}
-			if h > 0 {
-				svgDataPayload["height"] = h
-			}
-			svgDataRaw, err := json.Marshal(svgDataPayload)
-			if err != nil {
-				return nil, err
-			}
-
-			sources := make([]canvas.Source, 0, len(genRes.Sources))
-			for _, u := range genRes.Sources {
-				if u != "" {
-					sources = append(sources, canvas.Source{URL: u})
-				}
-			}
-
-			var v canvas.Viz
+			// Async: hold the slot with a pending viz, draw in the background, and let the
+			// canvas events (viz.replaced / viz.updated) tell clients when it is done.
 			if in.VizID == "" {
-				v, err = eng.CreateViz(ctx, in.TopicID, canvas.KindSVG, in.Title, "", svgDataRaw, nil, sources)
+				if dup, ok := pendingVizByTitle(eng, in.TopicID, in.Title); ok {
+					return generatingResult(dup, true)
+				}
+			}
+			var pending canvas.Viz
+			if in.VizID == "" {
+				pending, err = eng.CreatePendingViz(ctx, in.TopicID, canvas.KindSVG, in.Title)
 			} else {
-				v, err = eng.ReplaceViz(ctx, in.VizID, canvas.KindSVG, in.Title, "", svgDataRaw, nil, sources)
+				pending, err = eng.MarkVizGenerating(ctx, in.VizID)
+				if errors.Is(err, canvas.ErrVizGenerating) {
+					current, getErr := eng.GetVizVersion(ctx, in.VizID, 0)
+					if getErr != nil {
+						return nil, getErr
+					}
+					return generatingResult(current, true)
+				}
 			}
 			if err != nil {
 				return nil, err
 			}
-
-			return json.Marshal(map[string]any{
-				"asset_id": assetID,
-				"viz_id":   v.ID,
-				"version":  v.Version,
-			})
+			go d.runSVGJob(job, pending)
+			return generatingResult(pending, false)
 		},
 	})
 }

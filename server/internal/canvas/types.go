@@ -50,6 +50,16 @@ const (
 	KindSVG             = "svg"
 )
 
+// Viz statuses matching VizStatus in api/openapi.yaml.
+const (
+	VizReady      = "ready"
+	VizGenerating = "generating"
+	VizFailed     = "failed"
+)
+
+// Pending reports whether a background job is still producing this viz's content.
+func (v Viz) Pending() bool { return v.Status == VizGenerating }
+
 // Layout change reasons matching LayoutChangeReason in api/openapi.yaml.
 const (
 	LayoutAuto = "auto"
@@ -147,7 +157,12 @@ type Viz struct {
 	Options   json.RawMessage `json:"options,omitempty" bson:"-"`
 	Data      json.RawMessage `json:"data" bson:"-"`
 	Removed   bool            `json:"removed,omitempty" bson:"removed"`
-	Position  int             `json:"-" bson:"position"`
+	// Status is VizGenerating while a background generate_svg job is drawing this viz
+	// (Data still holds the previous picture, or {} for a new viz), VizFailed if that
+	// job failed (StatusDetail says why), and empty or VizReady when Data is current.
+	Status       string `json:"status,omitempty" bson:"status,omitempty"`
+	StatusDetail string `json:"status_detail,omitempty" bson:"status_detail,omitempty"`
+	Position     int    `json:"-" bson:"position"`
 	// CreatedSeq / UpdatedSeq are the session event seqs of the viz's creation and its
 	// latest change (update, replace, remove). Transcript segments share the same seq
 	// space, so the agent's conversation timeline can show where each change happened.

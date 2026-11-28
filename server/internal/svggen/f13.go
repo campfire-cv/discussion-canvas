@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -24,6 +25,7 @@ const (
 	DefaultF13Model   = "espresso"
 	DefaultF13Timeout = 300 * time.Second
 	MaxF13PromptChars = 8000
+	f13RequestSpacing = 550 * time.Millisecond // Espresso permits two request starts per second.
 )
 
 var (
@@ -64,6 +66,9 @@ type F13 struct {
 	MaxAssetBytes int64         // defaults to svgsafe.DefaultMaxBytes
 	Fallback      Generator     // defaults to NewMock()
 	Logger        *slog.Logger
+
+	startMu   sync.Mutex
+	nextStart time.Time
 }
 
 var _ Generator = (*F13)(nil)
@@ -84,6 +89,7 @@ func New(cfg config.Config) Generator {
 type f13Request struct {
 	Model    string       `json:"model"`
 	Messages []f13Message `json:"messages"`
+	Photo    bool         `json:"photo,omitempty"`
 }
 
 type f13Message struct {
@@ -92,7 +98,8 @@ type f13Message struct {
 }
 
 type f13Response struct {
-	Choices []f13Choice `json:"choices"`
+	Choices        []f13Choice     `json:"choices"`
+	GeneratedImage json.RawMessage `json:"generated_image"`
 }
 
 type f13Choice struct {
@@ -131,6 +138,7 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 
 	bodyBytes, err := json.Marshal(f13Request{
 		Model: DefaultF13Model,
+		Photo: req.Photo,
 		Messages: []f13Message{
 			{Role: "user", Content: userPrompt},
 		},
@@ -154,6 +162,9 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+f.APIKey)
 
+	if err := f.waitForRequestStart(reqCtx); err != nil {
+		return Result{}, fmt.Errorf("svggen: wait to start Espresso request: %w", err)
+	}
 	start := time.Now()
 	resp, err := f.httpClient().Do(httpReq)
 	elapsed := time.Since(start)
@@ -168,6 +179,9 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 
 	maxAsset := f.maxAssetBytes()
 	maxHTTPBody := maxAsset*2 + 64*1024
+	if req.Photo {
+		maxHTTPBody = maxAsset*5 + 64*1024
+	}
 	rawBody, readErr := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBody+1))
 	if readErr != nil {
 		f.logger().Warn("f13 read body error", "status", resp.StatusCode, "duration_ms", elapsed.Milliseconds())
@@ -230,7 +244,42 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 		"duration_ms", elapsed.Milliseconds(),
 	)
 
-	return buildResult(req, userPrompt, sanitized, info), nil
+	result := buildResult(req, userPrompt, sanitized, info)
+	if req.Photo && len(parsed.GeneratedImage) > 0 {
+		var photo struct {
+			Image struct {
+				Format string `json:"format"`
+				Bytes  []byte `json:"b64_json"`
+			} `json:"image"`
+		}
+		if json.Unmarshal(parsed.GeneratedImage, &photo) == nil && photo.Image.Format == "png" {
+			result.RasterPNG, err = shrinkComparisonPNG(photo.Image.Bytes)
+			if err != nil {
+				f.logger().Warn("f13 returned an unusable photo", "error", err)
+			}
+		}
+	}
+	return result, nil
+}
+
+func (f *F13) waitForRequestStart(ctx context.Context) error {
+	for ctx.Err() == nil {
+		f.startMu.Lock()
+		wait := time.Until(f.nextStart)
+		if wait <= 0 {
+			f.nextStart = time.Now().Add(f13RequestSpacing)
+			f.startMu.Unlock()
+			return nil
+		}
+		f.startMu.Unlock()
+		timer := time.NewTimer(wait)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+		}
+	}
+	return ctx.Err()
 }
 
 func (f *F13) fallbackResult(ctx context.Context, req Request, prompt string, maxAsset int64) (Result, error) {

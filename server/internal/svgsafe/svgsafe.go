@@ -112,7 +112,7 @@ func SanitizeWithLimit(raw []byte, maxBytes int64) ([]byte, Info, error) {
 				continue
 			}
 
-			cleanAttrs, w, h := sanitizeAttrs(t.Attr, depth == 1)
+			cleanAttrs, w, h := sanitizeAttrs(t.Attr, depth == 1, local == "image")
 			if depth == 1 {
 				width, height = w, h
 			}
@@ -185,7 +185,7 @@ func isForbiddenElement(localLower string) bool {
 	return localLower == "script" || localLower == "foreignobject"
 }
 
-func sanitizeAttrs(attrs []xml.Attr, isRoot bool) ([]xml.Attr, int, int) {
+func sanitizeAttrs(attrs []xml.Attr, isRoot, isImage bool) ([]xml.Attr, int, int) {
 	out := make([]xml.Attr, 0, len(attrs)+1)
 	var (
 		hasXMLNS bool
@@ -219,7 +219,7 @@ func sanitizeAttrs(attrs []xml.Attr, isRoot bool) ([]xml.Attr, int, int) {
 		// href / xlink:href: only allow local fragment references (#...).
 		if localLower == "href" {
 			val := strings.TrimSpace(a.Value)
-			if !strings.HasPrefix(val, "#") {
+			if !strings.HasPrefix(val, "#") && !(isImage && IsEmbeddedPNG(val)) {
 				continue
 			}
 			out = append(out, xml.Attr{

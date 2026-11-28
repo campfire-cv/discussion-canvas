@@ -69,9 +69,20 @@ visualization has a stable id so the agent can later focus, update, replace or r
 | `remove_viz(viz_id)` | Remove from canvas (kept in history) |
 | `focus_viz(viz_id)` | Ask FE to bring a viz into focus |
 | `get_canvas_state()` | Current topics, displayed viz ids/titles/kinds/placements, focus |
-| `generate_svg(topic_id, title, prompt, design_brief?, style?, series?, steps?, viz_id?)` | Create or revise an SVG visualization. For illustrated comparisons, Gemini plans the table, Espresso draws each icon, and the server assembles the SVG. Returns `{asset_id, viz_id, version}`. |
+| `generate_svg(topic_id, title, prompt, design_brief?, style?, series?, steps?, viz_id?)` | Create or revise an SVG visualization **in the background**: returns `{viz_id, version, status: "generating"}` at once; the job publishes `viz.replaced` (`status: ready`) or `viz.updated` (`status: failed`). For illustrated comparisons, Gemini plans the table, Espresso draws each icon, and the server assembles the SVG. |
 
 Implemented in `server/internal/mcp`; the agent loop sets `agent.status` (researching / visualizing) per tool call.
+
+**Async SVG generation.** Drawing takes up to a minute, so `generate_svg` doesn't block the agent
+turn: the handler creates a placeholder viz (`Engine.CreatePendingViz`, data `{}`) or flags an
+existing one (`Engine.MarkVizGenerating`), returns, and a goroutine bounded by
+`mcp.Deps.BackgroundContext` draws it (`runSVGJob` in `mcp/svg_asset.go`), then
+`ReplaceVizIfVersion` (or `FailViz`); a viz edited or removed meanwhile wins and the drawing is
+discarded. The turn ends and the loop keeps listening. The turn prompt marks such viz
+`generating for Ns` / `failed: reason`, and a repeat `generate_svg` for a generating viz (same
+`viz_id`, or same topic + title) returns the running job instead of starting another. Each status
+change is a new viz version (versions are immutable in the store). On engine load a viz left
+`generating` by a dead process shows as `failed`. Without `BackgroundContext` (tests) the tool blocks.
 
 Agent behaviour rules live in the system prompt, `server/prompts/system.md`.
 
@@ -118,6 +129,7 @@ type Viz struct {
     Sources  []string        // URLs
     Version  int             // bumps on update/replace
     Removed  bool
+    Status, StatusDetail string // "generating" | "failed" (+ reason) | "ready"/"" — see Async SVG generation
     CreatedSeq, UpdatedSeq int64 // session event seq of creation / latest change (internal, for the timeline)
 }
 ```
@@ -246,7 +258,7 @@ The FE decides where viz go; the server stores and shares it per session.
 ## Commands (fill in once scaffolded)
 
 ```bash
-./run-local.sh                 # server + mongo + web via compose (-s server only, -l logs, -d stop, -w wipe)
+./run-local.sh                 # server + mongo + web via compose (-s server only, -l logs, -b +test bench, -d stop, -w wipe)
 docker compose up --build      # same, without the helper; secrets from .env (server only)
 ```
 

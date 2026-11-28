@@ -30,6 +30,9 @@ func TestRenderTurn(t *testing.T) {
 			Visualizations: []VizLine{{ID: "v_1", Kind: "cards", Title: "Breeds", TopicID: "t_dogs", Version: 2, Placement: "x=40 y=60 640x400"}},
 			UserFocus:      "v_1",
 		}, []string{"Small apartment", `t_dogs "Dog breeds" (active) viz: v_1, v_2`, "v_1 [cards] \"Breeds\" topic=t_dogs v2 at x=40 y=60 640x400", "looking at: v_1"}},
+		{"with viz status", Turn{
+			Visualizations: []VizLine{{ID: "v_2", Kind: "svg", Title: "Sizes", TopicID: "t_dogs", Version: 1, Status: "generating for 12s"}},
+		}, []string{"v_2 [svg] \"Sizes\" topic=t_dogs v1 — generating for 12s"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

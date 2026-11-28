@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/yoavschneider/discussion-canvas/server/internal/research"
+	"github.com/yoavschneider/discussion-canvas/server/internal/svgsafe"
 )
 
 // Generator produces one SVG document per request.
@@ -47,6 +48,7 @@ type Request struct {
 	Findings    []research.Finding // shown on cards and carried into Sources
 	Width       int                // default 640
 	Height      int                // default derived from content
+	Photo       bool               // request an optional PNG alongside the SVG
 }
 
 // Point is one labelled value.
@@ -57,13 +59,15 @@ type Point struct {
 
 // Result is a generated SVG plus the metadata needed for Asset / SvgData.
 type Result struct {
-	SVG     []byte
-	Name    string // file name, e.g. "dog-breed-weights.svg"
-	Width   int
-	Height  int
-	Alt     string   // accessible description → SvgData.alt
-	Sources []string // finding URLs → Viz.Sources
-	Prompt  string   // exact prompt sent to the provider, if any
+	SVG       []byte
+	Name      string // file name, e.g. "dog-breed-weights.svg"
+	Width     int
+	Height    int
+	Alt       string                                // accessible description → SvgData.alt
+	Sources   []string                              // finding URLs → Viz.Sources
+	Prompt    string                                // exact prompt sent to the provider, if any
+	RasterPNG []byte                                // optional PNG returned for the requested illustration
+	Upgrade   func(context.Context) (Result, error) // optional asynchronous second revision
 }
 
 var (
@@ -127,7 +131,7 @@ func CheckSafe(svg []byte) error {
 			if strings.HasPrefix(an, "on") {
 				return fmt.Errorf("%w: %s attribute", ErrUnsafe, an)
 			}
-			if an == "href" && !strings.HasPrefix(a.Value, "#") {
+			if an == "href" && !strings.HasPrefix(a.Value, "#") && !(name == "image" && svgsafe.IsEmbeddedPNG(a.Value)) {
 				return fmt.Errorf("%w: external href %q", ErrUnsafe, a.Value)
 			}
 		}

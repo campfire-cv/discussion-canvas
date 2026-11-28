@@ -1,13 +1,16 @@
 package agent_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yoavschneider/discussion-canvas/server/internal/agent"
 	"github.com/yoavschneider/discussion-canvas/server/internal/blob"
@@ -18,7 +21,8 @@ import (
 )
 
 func TestSVGComposerStoresOneIllustratedComparison(t *testing.T) {
-	ctx := t.Context()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
 	plan := agent.Response{ToolCalls: []agent.ToolCall{{
 		Name: "compose_comparison",
 		Args: json.RawMessage(`{
@@ -31,8 +35,16 @@ func TestSVGComposerStoresOneIllustratedComparison(t *testing.T) {
 		}`),
 	}}}
 	model := agent.NewScripted(plan, plan)
-	var prompts []string
+	type drawingRequest struct {
+		prompt   string
+		started  time.Time
+		response chan *http.Response
+		canceled <-chan struct{}
+	}
+	started := make(chan drawingRequest, 3)
 	draw := &svggen.F13{APIKey: "test-key", HTTP: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		start := time.Now()
+		defer r.Body.Close()
 		var request struct{ Messages []struct{ Content string } }
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			return nil, err
@@ -40,19 +52,21 @@ func TestSVGComposerStoresOneIllustratedComparison(t *testing.T) {
 		if len(request.Messages) != 1 {
 			return nil, fmt.Errorf("expected one message per drawing")
 		}
-		prompts = append(prompts, request.Messages[0].Content)
-		if len(prompts) == 5 {
-			return &http.Response{
-				StatusCode: http.StatusBadGateway,
-				Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"generation_failed"}}`)),
-			}, nil
+		call := drawingRequest{
+			prompt: request.Messages[0].Content, started: start,
+			response: make(chan *http.Response, 1), canceled: r.Context().Done(),
 		}
-		const drawing = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><style>text{display:none}</style><defs><linearGradient id="paint"><stop offset="0" stop-color="red"/></linearGradient></defs><rect width="40" height="20" fill="url(#paint)"/></svg>`
-		data, err := json.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": drawing}}}})
-		if err != nil {
-			return nil, err
+		select {
+		case started <- call:
+		case <-call.canceled:
+			return nil, r.Context().Err()
 		}
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(data)))}, nil
+		select {
+		case response := <-call.response:
+			return response, nil
+		case <-call.canceled:
+			return nil, r.Context().Err()
+		}
 	})}}
 	st := store.NewMem()
 	eng, err := canvas.CreateSession(ctx, st, "Illustrated comparison", nil)
@@ -71,21 +85,66 @@ func TestSVGComposerStoresOneIllustratedComparison(t *testing.T) {
 	reg := mcp.NewRegistry()
 	mcp.RegisterCanvasTools(reg, mcp.Deps{Engines: mgr, SVGGenerator: agent.NewSVGComposer(model, draw), Blobs: blobs, Assets: st})
 	args := json.RawMessage(fmt.Sprintf(`{"topic_id":%q,"title":"Three dog breeds","prompt":"Compare the breeds and illustrate each one."}`, topic.ID))
-	raw, err := reg.Call(ctx, sid, "generate_svg", args)
-	if err != nil {
-		t.Fatal(err)
+	type toolResult struct {
+		raw json.RawMessage
+		err error
 	}
-	if want := []string{"A Beagle in side profile", "A Corgi in side profile", "A Poodle in side profile"}; !slices.Equal(prompts, want) {
-		t.Fatalf("Espresso prompts = %v, want %v", prompts, want)
+	callComparison := func() (<-chan toolResult, []drawingRequest) {
+		t.Helper()
+		done := make(chan toolResult, 1)
+		go func() {
+			raw, err := reg.Call(ctx, sid, "generate_svg", args)
+			done <- toolResult{raw: raw, err: err}
+		}()
+		// Wait for every request to start before answering any of them. Serial drawing would time out.
+		var calls []drawingRequest
+		for len(calls) < 3 {
+			select {
+			case call := <-started:
+				calls = append(calls, call)
+			case result := <-done:
+				t.Fatalf("comparison finished after only %d draws had started: %v", len(calls), result.err)
+			case <-ctx.Done():
+				t.Fatalf("only %d draws overlapped: %v", len(calls), ctx.Err())
+			}
+		}
+		return done, calls
 	}
-	if calls := model.Calls(); len(calls) != 1 || !strings.Contains(calls[0].System, "Each row needs a short") || strings.Contains(calls[0].History[0].Text, sid) {
+	done, calls := callComparison()
+	byPrompt := make(map[string]drawingRequest)
+	for _, call := range calls {
+		byPrompt[call.prompt] = call
+	}
+	slices.SortFunc(calls, func(a, b drawingRequest) int { return a.started.Compare(b.started) })
+	for i := 1; i < len(calls); i++ {
+		if gap := calls[i].started.Sub(calls[i-1].started); gap < 500*time.Millisecond {
+			t.Fatalf("Espresso requests started too close together: %s", gap)
+		}
+	}
+	subjects := []string{"Beagle", "Corgi", "Poodle"}
+	colors := []string{"red", "orange", "gray"}
+	for i := len(subjects) - 1; i >= 0; i-- {
+		call, ok := byPrompt["A "+subjects[i]+" in side profile"]
+		if !ok {
+			t.Fatalf("missing Espresso prompt for %s", subjects[i])
+		}
+		drawing := fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><style>text{display:none}</style><defs><linearGradient id="paint"><stop offset="0" stop-color="%s"/></linearGradient></defs><rect width="40" height="20" fill="url(#paint)"/></svg>`, colors[i])
+		body := fmt.Sprintf(`{"choices":[{"message":{"content":%q}}]}`, drawing)
+		call.response <- &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}
+		<-call.canceled
+	}
+	result := <-done
+	if result.err != nil {
+		t.Fatal(result.err)
+	}
+	if calls := model.Calls(); len(calls) != 1 || !strings.Contains(calls[0].System, "compose_comparison") || strings.Contains(calls[0].History[0].Text, sid) {
 		t.Fatal("expected one composition planning call with the planner prompt and no session id")
 	}
 	var out struct {
 		AssetID string `json:"asset_id"`
 		VizID   string `json:"viz_id"`
 	}
-	if err := json.Unmarshal(raw, &out); err != nil {
+	if err := json.Unmarshal(result.raw, &out); err != nil {
 		t.Fatal(err)
 	}
 	rc, _, err := blobs.Get(ctx, blob.AssetKey(sid, out.AssetID))
@@ -106,16 +165,33 @@ func TestSVGComposerStoresOneIllustratedComparison(t *testing.T) {
 	}
 	for i, trait := range []string{"Floppy ears", "Short legs", "Curly coat"} {
 		id := fmt.Sprintf("comparison-icon-%d-paint", i)
-		if !strings.Contains(markup, `id="`+id+`"`) || !strings.Contains(markup, "url(#"+id+")") || !strings.Contains(markup, ">"+trait+"</text>") {
+		if !strings.Contains(markup, `id="`+id+`"><stop offset="0" stop-color="`+colors[i]+`"`) || !strings.Contains(markup, "url(#"+id+")") || !strings.Contains(markup, ">"+trait+"</text>") {
 			t.Errorf("missing trait or namespaced drawing for row %d", i)
 		}
 	}
-	if _, err := reg.Call(ctx, sid, "generate_svg", args); err == nil {
-		t.Fatal("expected the second comparison to fail when its second drawing fails")
+
+	done, calls = callComparison()
+	for _, call := range calls {
+		if call.prompt == "A Corgi in side profile" {
+			call.response <- &http.Response{
+				StatusCode: http.StatusBadGateway,
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"generation_failed"}}`)),
+			}
+			break
+		}
+	}
+	select {
+	case result = <-done:
+		var failure *svggen.ProviderError
+		if !errors.As(result.err, &failure) || failure.StatusCode != http.StatusBadGateway {
+			t.Fatalf("expected the original provider failure, got %v", result.err)
+		}
+	case <-ctx.Done():
+		t.Fatal("failed draw did not cancel requests awaiting replies")
 	}
 	assets, _, err := st.ListAssets(ctx, sid, "", 10, "")
 	vizs := eng.Snapshot().Visualizations
-	if err != nil || len(assets) != 1 || len(vizs) != 1 || vizs[0].ID != out.VizID || len(prompts) != 5 {
-		t.Fatalf("expected just the completed comparison, got %d drawings, %d assets, %d visualizations, %v", len(prompts), len(assets), len(vizs), err)
+	if err != nil || len(assets) != 1 || len(vizs) != 1 || vizs[0].ID != out.VizID {
+		t.Fatalf("expected just the completed comparison, got %d assets, %d visualizations, %v", len(assets), len(vizs), err)
 	}
 }

@@ -112,6 +112,8 @@ func newLive(ctx context.Context, cfg config.Config, st store.Store, blobs blob.
 		Blobs:         blobs,
 		Assets:        st,
 		MaxAssetBytes: cfg.AssetMaxBytes,
+		// generate_svg draws in the background so agent turns stay short.
+		BackgroundContext: ctx,
 	})
 
 	var model agent.Model

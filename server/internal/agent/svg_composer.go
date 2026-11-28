@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/yoavschneider/discussion-canvas/server/internal/mcp"
 	"github.com/yoavschneider/discussion-canvas/server/internal/svggen"
@@ -38,6 +40,8 @@ var svgCompositionTools = []mcp.Tool{
 			"type": "object",
 			"required": ["columns", "rows"],
 			"properties": {
+				"layout": {"type": "string", "enum": ["table", "row", "grid", "circle", "triangle"]},
+				"show_title": {"type": "boolean", "description": "Show the canvas title as a visible heading when explicitly requested."},
 				"columns": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 5},
 				"rows": {"type": "array", "minItems": 2, "maxItems": 6, "items": {
 					"type": "object",
@@ -45,7 +49,8 @@ var svgCompositionTools = []mcp.Tool{
 					"properties": {
 						"subject": {"type": "string"},
 						"values": {"type": "array", "items": {"type": "string"}, "description": "One value per column in order."},
-						"icon_prompt": {"type": "string", "description": "A short drawing prompt for this subject alone."}
+						"icon_prompt": {"type": "string", "description": "A short drawing prompt for this subject alone."},
+						"icon_format": {"type": "string", "enum": ["vector", "color", "pixel_art", "photo"]}
 					}
 				}}
 			}
@@ -99,19 +104,68 @@ func (c *SVGComposer) Generate(ctx context.Context, req svggen.Request) (svggen.
 		if err := comparison.Validate(); err != nil {
 			return svggen.Result{}, err
 		}
-		icons := make([]svggen.Result, len(comparison.Rows))
-		for i, row := range comparison.Rows {
-			if err := ctx.Err(); err != nil {
-				return svggen.Result{}, err
-			}
-			icon, err := c.draw.Generate(ctx, svggen.Request{Title: strings.TrimSpace(row.Subject), Prompt: strings.TrimSpace(row.IconPrompt), Style: svggen.StyleCard})
-			if err != nil {
-				return svggen.Result{}, fmt.Errorf("draw comparison icon for %q: %w", row.Subject, err)
-			}
-			icons[i] = icon
+		icons, err := c.drawIcons(ctx, comparison.Rows, false)
+		if err != nil {
+			return svggen.Result{}, err
 		}
-		return svggen.RenderComparison(req, comparison, icons)
+		result, err := svggen.RenderComparison(req, comparison, icons)
+		if err == nil && slices.ContainsFunc(comparison.Rows, func(row svggen.ComparisonRow) bool { return row.IconFormat == "photo" }) {
+			result.Upgrade = func(ctx context.Context) (svggen.Result, error) {
+				pictures, err := c.drawIcons(ctx, comparison.Rows, true)
+				if err != nil {
+					return svggen.Result{}, err
+				}
+				updated := slices.Clone(icons)
+				available := false
+				for i, picture := range pictures {
+					if len(picture.RasterPNG) > 0 {
+						updated[i].RasterPNG = picture.RasterPNG
+						available = true
+					}
+				}
+				if !available {
+					return svggen.Result{}, fmt.Errorf("Espresso did not return any requested pictures")
+				}
+				return svggen.RenderComparison(req, comparison, updated)
+			}
+		}
+		return result, err
 	default:
 		return svggen.Result{}, fmt.Errorf("plan SVG: unknown tool %q", call.Name)
 	}
+}
+
+func (c *SVGComposer) drawIcons(ctx context.Context, rows []svggen.ComparisonRow, photos bool) ([]svggen.Result, error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	icons := make([]svggen.Result, len(rows))
+	var drawings sync.WaitGroup
+	for i, row := range rows {
+		if photos && row.IconFormat != "photo" {
+			continue
+		}
+		drawings.Go(func() {
+			if ctx.Err() != nil {
+				return
+			}
+			prompt := strings.TrimSpace(row.IconPrompt)
+			switch row.IconFormat {
+			case "color":
+				prompt += " Full-color illustration."
+			case "pixel_art":
+				prompt += " Full-color pixel art icon."
+			}
+			icon, err := c.draw.Generate(ctx, svggen.Request{Title: strings.TrimSpace(row.Subject), Prompt: prompt, Style: svggen.StyleCard, Photo: photos})
+			if err != nil {
+				cancel(fmt.Errorf("draw comparison icon for %q: %w", row.Subject, err))
+				return
+			}
+			icons[i] = icon
+		})
+	}
+	drawings.Wait()
+	if err := context.Cause(ctx); err != nil {
+		return nil, err
+	}
+	return icons, nil
 }

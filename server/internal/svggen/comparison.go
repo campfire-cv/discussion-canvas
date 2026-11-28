@@ -8,19 +8,39 @@ import (
 
 // Comparison gives the renderer a table and one illustration request per row.
 type Comparison struct {
-	Columns []string        `json:"columns"`
-	Rows    []ComparisonRow `json:"rows"`
+	Layout    string          `json:"layout"`
+	ShowTitle bool            `json:"show_title"`
+	Columns   []string        `json:"columns"`
+	Rows      []ComparisonRow `json:"rows"`
 }
 
 type ComparisonRow struct {
 	Subject    string   `json:"subject"`
 	Values     []string `json:"values"`
 	IconPrompt string   `json:"icon_prompt"`
+	IconFormat string   `json:"icon_format"`
 }
 
 func (c Comparison) Validate() error {
 	if len(c.Columns) < 1 || len(c.Columns) > 5 || len(c.Rows) < 2 || len(c.Rows) > 6 {
 		return fmt.Errorf("svg comparison requires 1–5 columns and 2–6 rows")
+	}
+	switch c.Layout {
+	case "", "table", "row":
+	case "grid":
+		if len(c.Rows) > 4 {
+			return fmt.Errorf("svg comparison: a 2×2 grid fits up to four rows")
+		}
+	case "circle":
+		if len(c.Rows) < 3 {
+			return fmt.Errorf("svg comparison: a circle needs at least three rows")
+		}
+	case "triangle":
+		if len(c.Rows) != 3 {
+			return fmt.Errorf("svg comparison: a triangle needs exactly three rows")
+		}
+	default:
+		return fmt.Errorf("svg comparison: unsupported layout %q", c.Layout)
 	}
 	for _, name := range c.Columns {
 		if strings.TrimSpace(name) == "" || utf8.RuneCountInString(name) > 60 {
@@ -28,6 +48,11 @@ func (c Comparison) Validate() error {
 		}
 	}
 	for i, row := range c.Rows {
+		switch row.IconFormat {
+		case "", "vector", "color", "pixel_art", "photo":
+		default:
+			return fmt.Errorf("svg comparison: unsupported icon format %q in row %d", row.IconFormat, i+1)
+		}
 		if strings.TrimSpace(row.Subject) == "" || utf8.RuneCountInString(row.Subject) > 120 ||
 			strings.TrimSpace(row.IconPrompt) == "" || utf8.RuneCountInString(row.IconPrompt) > 500 {
 			return fmt.Errorf("svg comparison: row %d needs a short subject name and icon prompt", i+1)
@@ -52,6 +77,9 @@ func RenderComparison(req Request, comparison Comparison, icons []Result) (Resul
 	if len(icons) != len(comparison.Rows) {
 		return Result{}, fmt.Errorf("svg comparison: expected one icon per row")
 	}
+	if comparison.Layout != "" && comparison.Layout != "table" {
+		return renderComparisonCards(req, comparison, icons)
+	}
 
 	const (
 		margin       = 28
@@ -73,9 +101,12 @@ func RenderComparison(req Request, comparison Comparison, icons []Result) (Resul
 		fmt.Fprintf(&contents, `<rect x="%d" y="%d" width="%d" height="%d" fill="%s"/>`, margin, y, tableWidth, h, color)
 	}
 
-	title := comparisonLines(req.Title, tableWidth/16)
-	writeLines(title, margin, margin+24, 25, 700, "#142826")
-	y := margin + len(title)*lineHeight + 28
+	y := margin
+	if comparison.ShowTitle {
+		title := comparisonLines(req.Title, tableWidth/16)
+		writeLines(title, margin, margin+24, 25, 700, "#142826")
+		y += len(title)*lineHeight + 28
+	}
 	headers := make([][]string, len(comparison.Columns))
 	headerHeight := 44
 	for i, name := range comparison.Columns {
@@ -89,26 +120,20 @@ func RenderComparison(req Request, comparison Comparison, icons []Result) (Resul
 	}
 	y += headerHeight
 
-	alt := make([]string, 0, len(comparison.Rows)+1)
-	alt = append(alt, req.Title)
-	iconPrompts := make([]string, 0, len(comparison.Rows)+1)
-	iconPrompts = append(iconPrompts, strings.TrimSpace(req.Prompt+"\n\n"+req.DesignBrief))
 	for i, row := range comparison.Rows {
 		name := comparisonLines(row.Subject, (subjectWidth-iconSize-3*cellPadding)/10)
 		cells := make([][]string, len(row.Values))
 		rowHeight := max(iconSize+24, 28+lineHeight*len(name))
-		facts := make([]string, len(row.Values))
 		for j, value := range row.Values {
 			cells[j] = comparisonLines(value, (columnWidth-2*cellPadding)/10)
 			rowHeight = max(rowHeight, 28+lineHeight*len(cells[j]))
-			facts[j] = comparison.Columns[j] + ": " + value
 		}
 		color := "#ffffff"
 		if i%2 == 1 {
 			color = "#f4f8f5"
 		}
 		writeBand(y, rowHeight, color)
-		icon, err := placeComparisonIcon(icons[i].SVG, i, margin+cellPadding, y+(rowHeight-iconSize)/2, iconSize)
+		icon, err := comparisonImage(icons[i], i, margin+cellPadding, y+(rowHeight-iconSize)/2, iconSize)
 		if err != nil {
 			return Result{}, fmt.Errorf("embed comparison icon for %q: %w", row.Subject, err)
 		}
@@ -118,6 +143,19 @@ func RenderComparison(req Request, comparison Comparison, icons []Result) (Resul
 			writeLines(cell, margin+subjectWidth+j*columnWidth+cellPadding, y+(rowHeight-len(cell)*lineHeight)/2+16, 16, 400, "#263a37")
 		}
 		y += rowHeight
+	}
+
+	return comparisonResult(req, comparison, icons, width, max(req.Height, y+margin), contents.String()), nil
+}
+
+func comparisonResult(req Request, comparison Comparison, icons []Result, width, height int, contents string) Result {
+	alt := []string{req.Title}
+	iconPrompts := []string{strings.TrimSpace(req.Prompt + "\n\n" + req.DesignBrief)}
+	for i, row := range comparison.Rows {
+		facts := make([]string, len(row.Values))
+		for j, value := range row.Values {
+			facts[j] = comparison.Columns[j] + ": " + value
+		}
 		alt = append(alt, row.Subject+" — "+strings.Join(facts, ", "))
 		prompt := icons[i].Prompt
 		if prompt == "" {
@@ -126,13 +164,12 @@ func RenderComparison(req Request, comparison Comparison, icons []Result) (Resul
 		iconPrompts = append(iconPrompts, row.Subject+": "+prompt)
 	}
 
-	height := max(req.Height, y+margin)
 	altText := strings.Join(alt, ". ")
 	var out strings.Builder
 	fmt.Fprintf(&out, `<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d" role="img" aria-labelledby="comparison-title comparison-desc">`, width, height, width, height)
 	fmt.Fprintf(&out, `<title id="comparison-title">%s</title><desc id="comparison-desc">%s</desc>`, esc(req.Title), esc(altText))
 	out.WriteString(`<rect width="100%" height="100%" rx="12" fill="#f9faf7"/><g font-family="system-ui, sans-serif">`)
-	out.WriteString(contents.String())
+	out.WriteString(contents)
 	out.WriteString(`</g></svg>`)
 	sources := make([]string, 0, len(req.Findings))
 	for _, finding := range req.Findings {
@@ -141,7 +178,7 @@ func RenderComparison(req Request, comparison Comparison, icons []Result) (Resul
 	return Result{
 		SVG: []byte(out.String()), Name: slug(req.Title) + ".svg", Width: width, Height: height,
 		Alt: altText, Sources: sources, Prompt: strings.Join(iconPrompts, "\n"),
-	}, nil
+	}
 }
 
 func comparisonLines(text string, limit int) []string {

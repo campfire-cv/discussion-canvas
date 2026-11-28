@@ -36,9 +36,14 @@ type Store interface {
 }
 
 var (
-	ErrTopicNotFound = errors.New("canvas: topic not found")
-	ErrVizNotFound   = errors.New("canvas: viz not found")
+	ErrTopicNotFound     = errors.New("canvas: topic not found")
+	ErrVizNotFound       = errors.New("canvas: viz not found")
+	ErrVizVersionChanged = errors.New("canvas: viz version changed")
+	ErrVizGenerating     = errors.New("canvas: viz is still generating")
 )
+
+// interruptedDetail marks a viz whose background job died with the previous server process.
+const interruptedDetail = "generation was interrupted (server restarted); generate it again if still needed"
 
 type subscriber struct {
 	ch      chan Event
@@ -130,6 +135,10 @@ func NewEngine(ctx context.Context, st Store, sessionID string) (*Engine, error)
 		}
 	}
 	for _, v := range vizs {
+		if v.Pending() {
+			// No job survives a restart; show it as failed so the agent can retry.
+			v.Status, v.StatusDetail = VizFailed, interruptedDetail
+		}
 		e.vizs[v.ID] = v
 		if !v.Removed {
 			e.vizOrder = append(e.vizOrder, v.ID)
@@ -466,11 +475,25 @@ func (e *Engine) RecordResearch(ctx context.Context, topicID string, findings []
 
 // CreateViz validates and creates a new visualization on the canvas.
 func (e *Engine) CreateViz(ctx context.Context, topicID, kind, title, subtitle string, data, options json.RawMessage, sources []Source) (Viz, error) {
-	if strings.TrimSpace(title) == "" {
-		return Viz{}, fmt.Errorf("viz title is required")
-	}
 	if err := ValidateVizData(kind, data); err != nil {
 		return Viz{}, err
+	}
+	return e.createViz(ctx, topicID, kind, title, subtitle, data, options, sources, "")
+}
+
+// CreatePendingViz creates a placeholder viz (data {}, status generating) that holds the
+// slot and id while a background job draws it. The job finishes it with
+// ReplaceVizIfVersion or FailViz.
+func (e *Engine) CreatePendingViz(ctx context.Context, topicID, kind, title string) (Viz, error) {
+	if !ValidKind(kind) {
+		return Viz{}, ValidateVizData(kind, nil)
+	}
+	return e.createViz(ctx, topicID, kind, title, "", json.RawMessage(`{}`), nil, nil, VizGenerating)
+}
+
+func (e *Engine) createViz(ctx context.Context, topicID, kind, title, subtitle string, data, options json.RawMessage, sources []Source, status string) (Viz, error) {
+	if strings.TrimSpace(title) == "" {
+		return Viz{}, fmt.Errorf("viz title is required")
 	}
 
 	e.mu.Lock()
@@ -507,6 +530,7 @@ func (e *Engine) CreateViz(ctx context.Context, topicID, kind, title, subtitle s
 		Sources:   slices.Clone(sources),
 		Options:   slices.Clone(options),
 		Data:      slices.Clone(data),
+		Status:    status,
 		Position:  pos,
 		CreatedAt: now,
 		UpdatedAt: now,
@@ -593,6 +617,15 @@ func (e *Engine) UpdateViz(ctx context.Context, vizID string, title, subtitle *s
 
 // ReplaceViz replaces a visualization's kind and data in place, preserving ID and slot.
 func (e *Engine) ReplaceViz(ctx context.Context, vizID, kind, title, subtitle string, data, options json.RawMessage, sources []Source) (Viz, error) {
+	return e.replaceViz(ctx, vizID, 0, kind, title, subtitle, data, options, sources)
+}
+
+// ReplaceVizIfVersion publishes a background revision only while its input revision is current.
+func (e *Engine) ReplaceVizIfVersion(ctx context.Context, vizID string, version int, kind, title, subtitle string, data, options json.RawMessage, sources []Source) (Viz, error) {
+	return e.replaceViz(ctx, vizID, version, kind, title, subtitle, data, options, sources)
+}
+
+func (e *Engine) replaceViz(ctx context.Context, vizID string, expectedVersion int, kind, title, subtitle string, data, options json.RawMessage, sources []Source) (Viz, error) {
 	if strings.TrimSpace(title) == "" {
 		return Viz{}, fmt.Errorf("viz title is required")
 	}
@@ -607,8 +640,12 @@ func (e *Engine) ReplaceViz(ctx context.Context, vizID, kind, title, subtitle st
 	if !ok || v.Removed {
 		return Viz{}, fmt.Errorf("%w: %q", ErrVizNotFound, vizID)
 	}
+	if expectedVersion > 0 && v.Version != expectedVersion {
+		return Viz{}, fmt.Errorf("%w: %q", ErrVizVersionChanged, vizID)
+	}
 
 	prevKind := v.Kind
+	v.Status, v.StatusDetail = VizReady, ""
 	v.Kind = kind
 	v.Title = title
 	v.Subtitle = subtitle
@@ -636,6 +673,51 @@ func (e *Engine) ReplaceViz(ctx context.Context, vizID, kind, title, subtitle st
 		Viz:          v,
 		PreviousKind: prevKind,
 	}); err != nil {
+		return Viz{}, err
+	}
+	return v, nil
+}
+
+// MarkVizGenerating flags an existing viz as being redrawn by a background job. Its
+// current picture stays visible until the job replaces it. Returns ErrVizGenerating if
+// a job is already running for it.
+func (e *Engine) MarkVizGenerating(ctx context.Context, vizID string) (Viz, error) {
+	return e.setVizStatus(ctx, vizID, 0, VizGenerating, "")
+}
+
+// FailViz records that the background job for the given viz revision failed. It is a
+// no-op error (ErrVizVersionChanged) if the viz moved on since the job started.
+func (e *Engine) FailViz(ctx context.Context, vizID string, version int, detail string) (Viz, error) {
+	return e.setVizStatus(ctx, vizID, version, VizFailed, detail)
+}
+
+func (e *Engine) setVizStatus(ctx context.Context, vizID string, expectedVersion int, status, detail string) (Viz, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	v, ok := e.vizs[vizID]
+	if !ok || v.Removed {
+		return Viz{}, fmt.Errorf("%w: %q", ErrVizNotFound, vizID)
+	}
+	if expectedVersion > 0 && v.Version != expectedVersion {
+		return Viz{}, fmt.Errorf("%w: %q", ErrVizVersionChanged, vizID)
+	}
+	if status == VizGenerating && v.Pending() {
+		return Viz{}, fmt.Errorf("%w: %q", ErrVizGenerating, vizID)
+	}
+	// Versions are immutable in the store, so a status change is a new version.
+	v.Status, v.StatusDetail = status, detail
+	v.Version++
+	v.UpdatedAt = e.now().UTC().Truncate(time.Millisecond)
+	seq, err := e.store.NextSeq(ctx, e.session.ID)
+	if err != nil {
+		return Viz{}, fmt.Errorf("next seq for viz.updated: %w", err)
+	}
+	if err := e.store.UpsertViz(ctx, &v); err != nil {
+		return Viz{}, fmt.Errorf("upsert viz status: %w", err)
+	}
+	e.vizs[v.ID] = v
+	if err := e.emitAtLocked(ctx, seq, EventVizUpdated, VizUpdatedPayload{Viz: v}); err != nil {
 		return Viz{}, err
 	}
 	return v, nil

@@ -45,6 +45,13 @@ button:disabled { opacity: .45; cursor: default; }
 .viz.agent-focus { border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 30%, transparent); }
 .viz.user-focus { outline: 2px dashed var(--accent); outline-offset: 2px; }
 .viz.removed { opacity: .35; }
+.viz .status { display: none; padding: 6px 8px; font-size: 12px; }
+.viz.generating .status { display: block; color: var(--accent); }
+.viz.generating .status::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: currentColor; animation: pulse 1s ease-in-out infinite alternate; }
+.viz.generating.empty-pending img, .viz.generating.empty-pending pre.nodata { display: none; }
+.viz.generating.empty-pending .status { min-height: 120px; display: flex; align-items: center; justify-content: center; }
+.viz.failed .status { display: block; color: #c0392b; }
+@keyframes pulse { from { opacity: .25; } to { opacity: 1; } }
 .viz img { display: block; width: 100%; background: #fff; min-height: 120px; }
 .viz pre.nodata { margin: 0; padding: 8px; font: 11px/1.4 var(--mono); color: var(--muted); max-height: 260px; overflow: auto; white-space: pre-wrap; }
 .viz .meta { padding: 6px 8px; font-size: 12px; display: flex; justify-content: space-between; gap: 6px; }
@@ -255,7 +262,7 @@ function onEvent(ev) {
       state.topics.set(p.topic.id, p.topic); break;
     case 'viz.created': case 'viz.updated': case 'viz.replaced':
       state.viz.set(p.viz.id, p.viz);
-      addCanvasLine(`${ev.type.split('.')[1]} ${p.viz.id} v${p.viz.version} "${p.viz.title}"`); break;
+      addCanvasLine(`${ev.type.split('.')[1]} ${p.viz.id} v${p.viz.version} "${p.viz.title}"${p.viz.status && p.viz.status !== 'ready' ? ' [' + p.viz.status + ']' : ''}`); break;
     case 'viz.removed': {
       const v = state.viz.get(p.viz_id); if (v) v.removed = true;
       addCanvasLine(`removed ${p.viz_id}${p.reason ? ' (' + p.reason + ')' : ''}`); break;
@@ -313,18 +320,40 @@ function render() {
       if (!el) {
         c.querySelector('.empty')?.remove();
         el = document.createElement('div'); el.className = 'viz'; el.dataset.id = v.id;
-        el.innerHTML = '<img alt=""><pre class="nodata" hidden></pre><div class="meta"><b></b><span class="pill"></span></div>';
+        el.innerHTML = '<img alt=""><pre class="nodata" hidden></pre><div class="status"></div><div class="meta"><b></b><span class="pill"></span></div>';
         el.querySelector('img').onerror = (ev) => { ev.target.alt = 'SVG failed to load: ' + ev.target.dataset.src; };
         el.onclick = () => setUserFocus(v.id);
         c.append(el);
       }
       const url = v.data && v.data.content_url;
       const img = el.querySelector('img');
-      if (url && img.dataset.src !== url) { img.dataset.src = url; img.src = url; }
+      if ((url || '') !== (img.dataset.requested || '')) {
+        img.dataset.requested = url || '';
+        if (url && img.dataset.src !== url) {
+          const replacement = new Image();
+          replacement.onload = () => {
+            if (img.dataset.requested !== url) return;
+            img.dataset.src = url;
+            img.alt = v.data.alt || v.title;
+            img.src = url;
+          };
+          replacement.onerror = () => {
+            if (img.dataset.requested === url && !img.dataset.src) img.alt = 'SVG failed to load';
+          };
+          replacement.src = url;
+        }
+      }
       img.hidden = !url;
       const nd = el.querySelector('pre.nodata');
       nd.hidden = !!url;
       if (!url) nd.textContent = `kind "${v.kind}" has no content_url — data:\n` + pretty(v.data);
+      // generate_svg draws in the background: status "generating" until viz.replaced brings the picture.
+      const st = el.querySelector('.status');
+      el.classList.toggle('generating', v.status === 'generating');
+      el.classList.toggle('empty-pending', v.status === 'generating' && !url);
+      el.classList.toggle('failed', v.status === 'failed');
+      st.textContent = v.status === 'generating' ? (url ? 'Redrawing…' : 'Drawing…')
+        : v.status === 'failed' ? 'Failed: ' + (v.status_detail || 'unknown error') : '';
       const topic = state.topics.get(v.topic_id);
       el.querySelector('b').textContent = v.title;
       el.querySelector('b').title = topic ? 'topic: ' + topic.title : '';

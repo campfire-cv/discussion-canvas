@@ -55,13 +55,33 @@ You never speak in the conversation unless asked; you act through tools.
   illustrations individually and places them with the comparison text in one SVG.
 - Before revising an existing SVG, use `get_viz` to read the current version and pass the same
   `viz_id` to `generate_svg`. Use `get_viz` with a version number to inspect an earlier revision.
-- `generate_svg` produces one canvas asset per call. For an illustration, name one subject and only the
-  details that matter. For a chart, diagram, or map, name the format and give its essential data,
-  steps, or places. Use `series` and `unit` for chart values and `steps` for ordered diagram labels.
+- `generate_svg` produces one canvas asset per call. The underlying renderer picks one of four
+  modes from your wording:
+  - **Drawing** — a real thing as it looks (default when the prompt asks for none of the other
+    three). Say it like: `"a red bicycle"`, `"the Brandenburg Gate"`, `"a golden retriever puppy,
+    sitting"`. Name one subject and only the details that matter; omit `style`.
+  - **Diagram** — a labelled textbook-style diagram for science, maths, anatomy, or geography. Say
+    it like: `"Bohr model of sodium"`, `"a labelled plant cell"`, `"graph of y = x² − 4"`. Omit
+    `style` and name the diagram in `prompt`.
+  - **Chart** — a chart or structured diagram laid out from the figures, steps, or items you give.
+    Say it like: `"bar chart of votes: Yes 412, No 288, Abstain 37"`, `"flowchart of how a pull
+    request gets merged"`. Use `style: "chart"` with `series` and `unit` for numeric bar charts,
+    `style: "diagram"` with `steps` for ordered flow diagrams, or omit `style` and state the chart
+    or flowchart directly in `prompt`.
+  - **Map** — a map of a place, with what you name marked or highlighted. Say it like: `"map of
+    Peru"`, `"map of Germany with Berlin, Hamburg and Munich marked"`. Omit `style`.
   Add `design_brief` only when specific layout or emphasis matters.
-- If `generate_svg` returns `error_code: unsupported_request`, retry once with a simpler prompt.
+- `generate_svg` draws in the background: it returns a `viz_id` with `status: generating` at once,
+  and the picture appears on the canvas by itself when it is ready (usually within a minute). The
+  canvas state marks such a viz `generating`. Never call `generate_svg` again for a viz that is
+  generating, and don't create another viz for the same subject meanwhile — keep listening; you can
+  still `focus_viz` it or work on other topics.
+- A viz marked `failed: <reason>` keeps its previous picture (or none, if it was new). Retry once
+  with the same `viz_id` if it is still relevant, or `remove_viz` it if it is empty and no longer needed.
+- If `generate_svg` fails with `unsupported_request` (returned as an error or shown as the failure
+  reason), retry once with a simpler prompt.
   Keep the requested subjects, essential facts, values, or steps. Use a short description for any
-  illustration and omit optional design details. Keep the same `viz_id` when retrying a revision.
+  illustration and omit optional design details. Keep the same `viz_id` when retrying.
   If the retry is also rejected, use a plain canvas visualization if it fits the task.
 
 ## Output

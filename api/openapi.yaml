@@ -934,8 +934,24 @@ components:
           description: Renderer hints (colors, sort, axis labels). Kind-specific; unknown keys ignored.
           additionalProperties: true
         removed: { type: boolean, default: false }
+        status: { $ref: "#/components/schemas/VizStatus" }
+        status_detail:
+          type: string
+          description: Why generation failed (only with `status: failed`).
         created_at: { $ref: "#/components/schemas/Timestamp" }
         updated_at: { $ref: "#/components/schemas/Timestamp" }
+
+    VizStatus:
+      type: string
+      description: |
+        `generate_svg` draws in the background. A new viz arrives (`viz.created`) with
+        `status: generating` and `data: {}` — show a placeholder in its slot. A revision arrives as
+        `viz.updated` with `status: generating` and the previous `data` — keep showing it, marked as
+        redrawing. When the drawing is ready the server sends `viz.replaced` with `status: ready`
+        and the new `content_url`; on failure `viz.updated` with `status: failed` and `status_detail`
+        (previous `data` kept). Absent = `ready` (visualizations from before this field).
+      enum: [ready, generating, failed]
+      default: ready
 
     Visualization:
       oneOf:
@@ -952,7 +968,11 @@ components:
           required: [kind, data]
           properties:
             kind: { type: string, const: svg }
-            data: { $ref: "#/components/schemas/SvgData" }
+            data:
+              description: The SVG asset; an empty object while a new viz is still `generating`.
+              oneOf:
+                - $ref: "#/components/schemas/SvgData"
+                - { type: object, maxProperties: 0 }
 
     SvgData:
       type: object
