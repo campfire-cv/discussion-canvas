@@ -1,0 +1,51 @@
+# Three friends talking through German history across periods, correcting each other and bringing up new things
+[+0.5s] A: I've lived in Berlin for five years and I still can't keep German history straight. Can we walk through it from the start?
+[+1.0s] B: Sure. Start with the Holy Roman Empire. Charlemagne was crowned emperor in 800.
+[+1.0s] C: Well, Charlemagne was Frankish. The Holy Roman Empire really starts with Otto the First in 962.
+[+4.0s] A: Okay, so show me a timeline of the big periods, from Otto the First to reunification.
+[+5.0s] B: And it wasn't one country, right? It was hundreds of little states.
+[+1.0s] C: Around three hundred territories at one point. Kingdoms, duchies, bishoprics, free imperial cities.
+[+1.0s] A: How was the emperor even chosen? I read something about prince electors.
+[+5.0s] B: Seven electors, fixed by the Golden Bull of 1356. Three archbishops and four secular princes.
+[+1.0s] C: Then Luther comes along. He nailed the ninety-five theses to the door in Wittenberg in 1517.
+[+1.0s] B: If he nailed them at all. Historians argue he may just have mailed them to the archbishop.
+[+4.0s] A: Let's go to the Thirty Years' War. How bad was it for the German lands?
+[+5.0s] C: Brutal. Some regions lost a third of their population, and the Peace of Westphalia in 1648 ended it.
+[+1.0s] B: Wait, a third overall? I thought it was more like half in places like Württemberg.
+[+1.0s] C: Right, regionally it was up to half. Can we see the population losses by region?
+[+5.0s] A: Wow, so the north-east and the south-west were hit hardest.
+[+1.5s] B: Let's jump ahead. Napoleon ends the Holy Roman Empire in 1806.
+[+1.0s] C: And then the Congress of Vienna creates the German Confederation in 1815. Thirty-nine states.
+[+1.0s] A: Where does Prussia come in? How did it get so powerful?
+[+5.0s] B: Frederick the Great, the army, Silesia. And then Bismarck with his three wars.
+[+1.0s] C: The Danish war in 1864, Austria in 1866, and France in 1870.
+[+1.0s] A: Can we compare those three wars of unification — who fought, how long they lasted, what Prussia got?
+[+5.0s] B: And the empire was proclaimed in 1870 at Versailles.
+[+1.0s] C: No, January 1871. In the Hall of Mirrors. The war started in 1870 but the proclamation was 1871.
+[+1.0s] B: Right, the eighteenth of January 1871. Please fix that on the timeline.
+[+4.0s] A: Something I never understood — what about 1848? Wasn't there a revolution before Bismarck?
+[+5.0s] C: The Frankfurt Parliament. They offered the crown to the Prussian king and he refused it.
+[+1.0s] B: He called it a crown from the gutter. That's where the black, red and gold flag comes from, too.
+[+1.0s] A: Add 1848 to the timeline then, between the Confederation and Bismarck.
+[+5.0s] C: Okay, the First World War. Germany and Austria against France, Britain and Russia.
+[+1.0s] B: And later the US. What were the main causes? Everyone just says the assassination in Sarajevo.
+[+5.0s] A: The Weimar Republic is next. That was proclaimed in 1919, right?
+[+1.0s] C: Proclaimed in November 1918, from the Reichstag balcony. The constitution was signed in Weimar in 1919.
+[+1.0s] B: And the hyperinflation in 1923. Show how fast the mark collapsed against the dollar that year.
+[+5.0s] A: Four trillion marks for one dollar by November. That's insane.
+[+1.0s] C: People forget the Golden Twenties in between, before the 1929 crash. Berlin was the cultural capital.
+[+1.0s] A: How did the Nazis go from a fringe party to power? Show their vote share in the Reichstag elections.
+[+5.0s] B: They peaked at about thirty-seven percent in July 1932. They never had a free majority.
+[+1.0s] C: Then Hindenburg appointed Hitler chancellor in January 1933, and the Enabling Act came two months later.
+[+1.0s] B: I think we should keep the Second World War and the Holocaust short here but accurate. The main dates.
+[+5.0s] A: Then 1945, and Germany is split into four occupation zones. Can we see a map of the zones and Berlin?
+[+5.0s] C: And the Berlin Airlift in 1948 when the Soviets blockaded West Berlin.
+[+1.0s] B: Then two states in 1949, the Federal Republic and the GDR.
+[+1.0s] A: The Wall went up in 1961. How long was it, and how many people died trying to cross?
+[+5.0s] C: At least a hundred and forty people died at the Berlin Wall itself. Many more on the inner German border.
+[+1.0s] B: Hmm, that map shows the Wall going around East Berlin. It went around West Berlin.
+[+1.0s] C: Yes, West Berlin was the island. Please correct the map.
+[+4.0s] A: How did the economies of East and West compare? The Wirtschaftswunder versus the planned economy.
+[+5.0s] B: The Wall fell on the ninth of November 1989, and reunification was the third of October 1990.
+[+1.0s] C: Fun fact, the ninth of November is also 1918, 1923 and the 1938 pogrom. That's why it isn't the national holiday.
+[+1.0s] A: Let's finish with the full timeline again, with all the corrections, from 962 to 1990.
