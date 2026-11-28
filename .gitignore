@@ -20,3 +20,6 @@ dist/
 .idea/
 .vscode/
 /data/
+
+# svggen sample output (SVGGEN_DUMP=1 go test)
+server/internal/svggen/testdata/out/

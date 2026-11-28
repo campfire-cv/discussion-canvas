@@ -15,7 +15,8 @@ visualization has a stable id so the agent can later focus, update, replace or r
   - `mcp` — MCP tool schemas + handlers (the only way the agent mutates state)
   - `canvas` — per-session state: topics, viz registry, event log; source of truth
   - `speech` — Gradium streaming STT (and optional TTS)
-  - `research` — Tavily client
+  - `research` — Tavily client (`Searcher` interface; `Mock` + `FakeTavilyServer` for tests/offline)
+  - `svggen` — F13 SVG generation (`Generator` interface; deterministic `Mock`; `CheckSafe` sanitizer check)
   - `store` — MongoDB persistence (sessions, topics, visualizations, transcript, asset metadata)
   - `blob` — `BlobStore` interface for SVG bytes; `local` (disk) driver now, `r2` driver later
   - `api` — REST handlers implementing `api/openapi.yaml`
