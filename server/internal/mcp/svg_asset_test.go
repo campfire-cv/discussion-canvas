@@ -158,6 +158,52 @@ func TestGenerateSVGReturnsPendingVizAndPublishesWhenReady(t *testing.T) {
 	}
 }
 
+func TestGenerateSVGStartsDistinctVisualizationsInParallel(t *testing.T) {
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	f := newSVGFixture(t, svgGeneratorFunc(func(ctx context.Context, _ svggen.Request) (svggen.Result, error) {
+		started <- struct{}{}
+		select {
+		case <-release:
+			return svggen.Result{Name: "diagram.svg", SVG: []byte(testSVG)}, nil
+		case <-ctx.Done():
+			return svggen.Result{}, ctx.Err()
+		}
+	}))
+
+	first := f.generate(t, "")
+	args := json.RawMessage(fmt.Sprintf(`{"topic_id":%q,"title":"Assembly sequence","prompt":"Diagram the order of assembly."}`, f.topic.ID))
+	raw, err := f.reg.Call(f.ctx, f.eng.Session().ID, "generate_svg", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var second generateResponse
+	if err := json.Unmarshal(raw, &second); err != nil {
+		t.Fatal(err)
+	}
+	if first.Status != canvas.VizGenerating || second.Status != canvas.VizGenerating || second.ID == "" || second.ID == first.ID {
+		t.Fatalf("want two distinct generating visualizations, got %+v and %+v", first, second)
+	}
+
+	for range 2 {
+		select {
+		case <-started:
+		case <-f.ctx.Done():
+			t.Fatal("both visualizations should start before either finishes")
+		}
+	}
+	close(release)
+
+	waiting := map[string]bool{first.ID: true, second.ID: true}
+	for range 2 {
+		typ, v := f.nextVizEvent(t)
+		if typ != canvas.EventVizReplaced || !waiting[v.ID] || v.Status != canvas.VizReady {
+			t.Fatalf("want one ready event per visualization, got %s %+v", typ, v)
+		}
+		delete(waiting, v.ID)
+	}
+}
+
 func TestGenerateSVGFailureMarksVizFailed(t *testing.T) {
 	f := newSVGFixture(t, svgGeneratorFunc(func(context.Context, svggen.Request) (svggen.Result, error) {
 		return svggen.Result{}, &svggen.ProviderError{StatusCode: http.StatusUnprocessableEntity, Code: "unsupported_request"}
