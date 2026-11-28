@@ -27,6 +27,29 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Browser test bench for the agent loop (transcript-sim -serve): new session, type or
+  # play lines, watch tool calls + canvas. Not started by plain `docker compose up`:
+  #   docker compose up --build bench      or      ./run-local.sh -b
+  bench:
+    profiles: [bench]
+    build:
+      context: ./server
+      args:
+        CMD: transcript-sim
+    command: ["-serve", ":8090"]
+    env_file:
+      - path: .env
+        required: true
+    environment:
+      MONGO_URI: ""                         # in-memory store: bench sessions stay out of Mongo
+      STORAGE_DRIVER: local                 # r2 driver not implemented yet
+      ASSETS_DIR: /data/assets
+    ports:
+      - "${BENCH_PORT:-8090}:8090"
+    volumes:
+      - assets:/data/assets
+    restart: unless-stopped
+
   mongo:
     image: mongo:8.0
     ports:

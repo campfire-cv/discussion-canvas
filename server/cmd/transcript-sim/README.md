@@ -19,6 +19,17 @@ MONGO_URI= STORAGE_DRIVER=local ASSETS_DIR=/tmp/dc-assets \
 open http://localhost:8090/
 ```
 
+Or in Docker (from the repo root; same overrides are set in `docker-compose.yml`):
+
+```bash
+./run-local.sh -b                      # whole stack + bench → http://localhost:8090
+docker compose up --build bench        # bench only (BENCH_PORT=8092 … if 8090 is taken)
+```
+
+The `bench` service is behind the `bench` compose profile, so plain `docker compose up` doesn't start it.
+It builds this command from `server/Dockerfile` (`--build-arg CMD=transcript-sim`), reads keys from
+`.env`, and shares the `assets` volume. `run-local.sh` moves to the next free port if 8090 is taken.
+
 The overrides keep the bench self-contained: `MONGO_URI=` → in-memory store (sessions vanish when the
 process exits; drop the override to use Mongo), `STORAGE_DRIVER=local` because `r2` isn't implemented yet.
 

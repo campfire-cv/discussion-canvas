@@ -4,6 +4,7 @@
 #   ./run-local.sh        # build and start the whole stack, then wait for the server
 #   ./run-local.sh -s     # server + mongo only (no web)
 #   ./run-local.sh -l     # start, then follow the logs
+#   ./run-local.sh -b     # also start the agent-loop test bench (http://localhost:8090)
 #   ./run-local.sh -d     # stop the stack (data volumes are kept)
 #   ./run-local.sh -w     # stop the stack and wipe mongo + asset volumes
 #
@@ -27,11 +28,12 @@ fi
 
 ARG="${1:-}"
 case "$ARG" in
-  -d) docker compose down; exit 0 ;;
-  -w) docker compose down -v; exit 0 ;;
+  -d) docker compose --profile bench down; exit 0 ;;
+  -w) docker compose --profile bench down -v; exit 0 ;;
 esac
 SERVER_ONLY=; [[ $ARG == -*s* ]] && SERVER_ONLY=1
 LOGS=;        [[ $ARG == -*l* ]] && LOGS=1
+BENCH=;       [[ $ARG == -*b* ]] && BENCH=1
 
 if [ ! -f .env ]; then
   cp .env.example .env
@@ -42,10 +44,14 @@ set -a; . ./.env; set +a
 # If a host port is taken (another project's stack), use the next free one.
 free_port() {
   local p=$1
-  while lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1; do p=$((p + 1)); done
+  # lsof misses ports Docker Desktop publishes for other projects' containers, so ask docker too
+  # (this project's own containers are skipped: re-running keeps their ports).
+  local docker_ports
+  docker_ports=$(docker ps --format '{{.Label "com.docker.compose.project"}} {{.Ports}}' 2>/dev/null | grep -v '^discussion-canvas ')
+  while lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1 || grep -q ":$p->" <<<"$docker_ports"; do p=$((p + 1)); done
   echo "$p"
 }
-for var in SERVER_PORT:8080 WEB_PORT:5173 MONGO_PORT:27017; do
+for var in SERVER_PORT:8080 WEB_PORT:5173 MONGO_PORT:27017 BENCH_PORT:8090; do
   name=${var%%:*}; want=${!name:-${var#*:}}; got=$(free_port "$want")
   [ "$got" != "$want" ] && echo "→ port $want busy; $name=$got"
   export "$name=$got"
@@ -59,6 +65,8 @@ if [ -z "$SERVER_ONLY" ]; then
     echo "→ web/package.json not found yet; starting server + mongo only"
   fi
 fi
+
+[ -n "$BENCH" ] && SERVICES+=(bench)
 
 echo "→ docker compose up: ${SERVICES[*]}"
 docker compose up -d --build "${SERVICES[@]}"
@@ -77,6 +85,7 @@ curl -fsS "$SERVER_URL/api/health" >/dev/null 2>&1 || {
 echo "  server  $SERVER_URL"
 echo "  mongo   mongodb://127.0.0.1:${MONGO_PORT:-27017}"
 [[ " ${SERVICES[*]} " == *" web "* ]] && echo "  web     http://localhost:${WEB_PORT:-5173}"
+[ -n "$BENCH" ] && echo "  bench   http://localhost:${BENCH_PORT:-8090}"
 echo "  stop:   ./run-local.sh -d"
 
 [ -n "$LOGS" ] && docker compose logs -f "${SERVICES[@]}"
