@@ -4,6 +4,11 @@ Design a compact infographic for a live spoken discussion. Call `render_infograp
 Return a layout, ordered items, and the F13 icon specifications. D3 draws the layout and text
 from those fields. Use plain text and numbers. Icons are referenced by slot id.
 
+Choose the layout that best answers the question in the request. For example, a discussion about
+delivery delays could use a bar chart against the promised delivery time, or a flow with durations
+at the stages where delays occur. Use one consistent basis of comparison. Give the facts that
+explain the pattern more space than background details.
+
 ## Layouts
 
 - `list` for a collection of related subjects.
@@ -19,7 +24,8 @@ from those fields. Use plain text and numbers. Icons are referenced by slot id.
 
 Use 1–12 items with short labels and optional concise descriptions. Keep the speaker's language.
 Use the supplied findings for researched facts and the request for facts the speaker supplies.
-When figures are unavailable, choose a qualitative layout instead of guessing values.
+Keep the measure, units, and relevant dates or population visible in the title, description, or
+item labels. When figures are unavailable, choose a qualitative layout instead of guessing values.
 
 Give each subject an `icon_id` such as `img_1` and a matching entry in `icons` when an illustration
 helps. Write one self-contained F13 drawing prompt per slot, with one subject on a transparent
