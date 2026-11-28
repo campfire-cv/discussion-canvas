@@ -485,7 +485,7 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 
 	r.Register(Tool{
 		Name:        "generate_svg",
-		Description: "Generate a custom SVG illustration, chart, or diagram. Pass viz_id to save a new version of an existing visualization in the same canvas slot. Returns asset_id, viz_id, and version.",
+		Description: "Generate one SVG illustration, chart, diagram, or illustrated comparison. For an illustrated comparison, omit style and supply the subjects and their traits. Pass viz_id to revise an existing visualization in the same slot. Returns asset_id, viz_id, and version.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"required": ["topic_id", "title", "prompt"],
@@ -593,7 +593,7 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 				if errors.As(err, &providerErr) && providerErr.StatusCode == http.StatusUnprocessableEntity && providerErr.Code == "unsupported_request" {
 					return nil, &ToolError{
 						Code:    providerErr.Code,
-						Message: "Retry generate_svg once with a simpler prompt naming one drawable subject or a specific chart, diagram, or map. Keep essential values or steps and omit optional design details.",
+						Message: "Retry generate_svg once with a simpler prompt. Keep the requested subjects, essential data, and steps, and omit optional design details.",
 						cause:   err,
 					}
 				}

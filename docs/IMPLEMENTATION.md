@@ -30,7 +30,7 @@ implement or use, and how to know it's done.
 | Package | State |
 | --- | --- |
 | `server/internal/research` | `Searcher` interface, `SearchRequest/Result`, `Finding`, Tavily wire types, `Mock` (fixtures), `FakeTavilyServer`. **No real HTTP client yet.** |
-| `server/internal/svggen` | `Generator` interface, `Request/Result`, `Mock` (chart/card/diagram), `CheckSafe`. **No F13 client yet.** |
+| `server/internal/svggen` | `Generator`, Espresso client, deterministic mock, SVG checks, and illustrated comparison rendering. |
 | `server/internal/blob` | `BlobStore` interface, `AssetKey`, `MemStore`. **No local-disk or R2 driver yet.** |
 | `server/prompts` | `system.md`, `turn.md`, `prompts.System()`, `prompts.RenderTurn()` |
 | `api/openapi.yaml` | Full REST + WS contract |
@@ -162,6 +162,8 @@ context cancel, and domain filters.
 - Implement the [F13 Espresso API specification](f13-api.md). Render the drawing prompt as one
   user message and validate the SVG received in `choices[0].message.content` using WP2.
 - `svggen.New(cfg)`: `F13` if `F13_API_KEY` is set, else `Mock`.
+- `agent.SVGComposer` uses Gemini to plan an illustrated comparison, calls Espresso for each icon,
+  and renders one combined SVG through `svggen.RenderComparison`.
 
 **Accept:** tests with an `httptest` fake of `/chat/completions` cover the `espresso` request,
 SVG safety and metadata, fallback for unusable output, provider errors, and timeout.

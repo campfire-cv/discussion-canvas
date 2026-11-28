@@ -1,8 +1,9 @@
 # F13 Espresso API specification
 
-Discussion Canvas uses Espresso to generate one SVG for the `generate_svg` MCP tool. The server
-adapter implements [`svggen.Generator`](../server/internal/svggen/svggen.go). The MCP handler owns
-the asset and visualization lifecycle.
+Discussion Canvas uses Espresso to draw SVGs for the `generate_svg` MCP tool. The server adapter
+implements [`svggen.Generator`](../server/internal/svggen/svggen.go). For illustrated comparisons,
+Gemini plans the rows and text, Espresso draws each row's icon, and the server assembles one SVG
+asset. The MCP handler owns the asset and visualization lifecycle.
 
 Provider reference is the supplied *F13 Espresso API* guide (`f13-espresso-api.pdf`, pp. 1–6).
 
@@ -41,8 +42,19 @@ Espresso produces one picture per request and chooses the format from the wordin
 illustration, name one drawable subject and include only the view, pose, color, or identifying
 details that matter. For a chart, diagram, or map, name that format and supply its essential data,
 steps, or places. The guide's examples use short prompts such as “a red bicycle,” “cross-section of
-a volcano,” and “map of Iceland with Reykjavík marked” (pp. 7–11). Use native canvas visualizations
-such as cards or comparison tables when the comparison needs several separate subjects.
+a volcano,” and “map of Iceland with Reykjavík marked” (pp. 7–11).
+
+## Illustrated comparisons
+
+Send the subjects, traits, and request for illustrations in `generate_svg.prompt`, with `style`
+omitted. Gemini selects an illustrated table and supplies its columns, ordered rows, and individual
+drawing prompts. The composer sends one Espresso request per row and embeds the sanitized icons in
+separate SVG viewports. The renderer places the names and facts as SVG text. The final asset uses
+the same sanitization, storage, and revision path as a standalone SVG.
+
+The transcript simulator enables the composer with `GEMINI_API_KEY` and `F13_API_KEY`, using
+`gemini-3.6-flash` for composition. Explicit charts and diagrams with structured data continue to
+use the single-request path.
 
 Keep the title, prompt, design brief, labels, values, and steps intact when shortening optional context. Return
 a validation error if the required text alone exceeds the limit. Keep session and topic IDs local.

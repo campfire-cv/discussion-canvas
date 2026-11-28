@@ -15,6 +15,9 @@ var files embed.FS
 // System returns the agent loop's system prompt.
 func System() string { return mustRead("system.md") }
 
+// SVGComposition returns the planner prompt for a single SVG request.
+func SVGComposition() string { return mustRead("svg-composition.md") }
+
 // Turn is the data rendered into turn.md for each agent turn.
 type Turn struct {
 	Context        string

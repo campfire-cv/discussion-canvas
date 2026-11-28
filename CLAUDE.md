@@ -66,7 +66,7 @@ visualization has a stable id so the agent can later focus, update, replace or r
 | `remove_viz(viz_id)` | Remove from canvas (kept in history) |
 | `focus_viz(viz_id)` | Ask FE to bring a viz into focus |
 | `get_canvas_state()` | Current topics, displayed viz ids/titles/kinds/placements, focus |
-| `generate_svg(topic_id, title, prompt, design_brief?, style?, series?, steps?, viz_id?)` | Create an SVG asset and visualization, or revise an existing visualization in place. Returns `{asset_id, viz_id, version}`. |
+| `generate_svg(topic_id, title, prompt, design_brief?, style?, series?, steps?, viz_id?)` | Create or revise an SVG visualization. For illustrated comparisons, Gemini plans the table, Espresso draws each icon, and the server assembles the SVG. Returns `{asset_id, viz_id, version}`. |
 
 Implemented in `server/internal/mcp`; the agent loop sets `agent.status` (researching / visualizing) per tool call.
 
@@ -79,6 +79,7 @@ Edit the `.md` files; never inline prompt text in Go.
 - `system.md` — agent loop system prompt (when/how to act, tool usage rules)
 - `turn.md` — per-turn input (`text/template`, data = `prompts.Turn`): context, canvas state, transcript
 - `svggen.md` — generator prompt (`text/template`, data = `prompts.SVGGen`): subject, art direction, data, and research
+- `svg-composition.md` — Gemini planning rules for illustrated SVG comparisons
 Add a new prompt = new `.md` file + an accessor in `prompts.go` + a render test.
 
 ## Data model

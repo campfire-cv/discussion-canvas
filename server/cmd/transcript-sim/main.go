@@ -152,10 +152,18 @@ func run(ctx context.Context, opts simOptions, out io.Writer, logger *slog.Logge
 	if err != nil {
 		return err
 	}
+	generator := svggen.New(cfg)
+	if cfg.GeminiAPIKey != "" && cfg.F13APIKey != "" {
+		planner, err := agent.NewGemini(ctx, agent.GeminiOptions{APIKey: cfg.GeminiAPIKey, Model: agent.DefaultSVGPlannerModel})
+		if err != nil {
+			return fmt.Errorf("configure SVG composition planner: %w", err)
+		}
+		generator = agent.NewSVGComposer(planner, generator)
+	}
 	mcp.RegisterCanvasTools(reg, mcp.Deps{
 		Engines:       mgr,
 		Searcher:      searcher,
-		SVGGenerator:  svggen.New(cfg),
+		SVGGenerator:  generator,
 		Blobs:         blobs,
 		Assets:        st,
 		MaxAssetBytes: cfg.AssetMaxBytes,
