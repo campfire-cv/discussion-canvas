@@ -25,6 +25,109 @@ const infographicGenerationTimeout = 4 * time.Minute
 type infographicJob struct {
 	eng *canvas.Engine
 	req infographic.Request
+	// early is the start_page announcement this job takes over: its hero may already be drawing.
+	early *announcedInfographic
+}
+
+// drawnImage is the outcome of one F13 drawing.
+type drawnImage struct {
+	asset *canvas.Asset
+	w, h  int
+	err   error
+}
+
+// drawInfographicImage generates and stores one illustration into its pre-allocated slot.
+func (d Deps) drawInfographicImage(ctx context.Context, req infographic.Request, spec htmlgen.ImageState) drawnImage {
+	if err := ctx.Err(); err != nil {
+		return drawnImage{err: err}
+	}
+	f13Req := svggen.Request{
+		SessionID: req.SessionID,
+		TopicID:   req.TopicID,
+		Title:     spec.Alt,
+		Prompt:    htmlgen.F13Prompt(spec.Prompt, spec.Format),
+		Style:     svggen.StyleCard,
+	}
+	res, err := d.imageGenerator().Generate(ctx, f13Req)
+	if err != nil {
+		return drawnImage{err: err}
+	}
+	asset, w, h, err := d.storeInfographicIcon(ctx, req, spec, f13Req.Prompt, res)
+	return drawnImage{asset: asset, w: w, h: h, err: err}
+}
+
+// newImageSlot allocates the asset id and URL an illustration will be stored under.
+func (d Deps) newImageSlot(ctx context.Context, sessionID string, spec htmlgen.ImageSpec) (htmlgen.ImageState, error) {
+	assetID := ids.NewAsset()
+	contentURL, err := d.Blobs.URL(ctx, blob.AssetKey(sessionID, assetID))
+	if err != nil {
+		return htmlgen.ImageState{}, err
+	}
+	return htmlgen.ImageState{
+		ID:         spec.ID,
+		AssetID:    assetID,
+		ContentURL: contentURL,
+		Alt:        spec.Alt,
+		Prompt:     spec.Prompt,
+		Format:     spec.Format,
+		Status:     htmlgen.ImageStatusGenerating,
+	}, nil
+}
+
+// announcedInfographic is an infographic start_page put on the canvas before research
+// finished. Its hero illustration starts drawing at announcement, so the slowest part of
+// the page (an F13 drawing, 20–40 s) overlaps the research instead of following it.
+type announcedInfographic struct {
+	heroPrompt string
+	hero       *htmlgen.ImageState
+	result     chan drawnImage
+}
+
+// announcedInfographics maps a pending infographic's viz id to its announcement until
+// generate_infographic takes it over (or the announcement times out).
+var announcedInfographics sync.Map
+
+// announceInfographic puts a titled infographic placeholder on the canvas and, given a
+// hero prompt, starts drawing the hero right away.
+func (d Deps) announceInfographic(ctx context.Context, eng *canvas.Engine, sessionID, topicID, title, heroPrompt string) (canvas.Viz, error) {
+	v, err := eng.CreatePendingViz(ctx, topicID, canvas.KindInfographic, title)
+	if err != nil {
+		return canvas.Viz{}, err
+	}
+	a := &announcedInfographic{}
+	bg := d.BackgroundContext
+	if hero, ok := infographic.HeroSpec(heroPrompt, title); ok && bg != nil {
+		if st, err := d.newImageSlot(ctx, sessionID, hero); err != nil {
+			slog.Warn("announced infographic hero URL allocation failed", "viz_id", v.ID, "error", err)
+		} else {
+			a.heroPrompt, a.hero, a.result = hero.Prompt, &st, make(chan drawnImage, 1)
+			req := infographic.Request{SessionID: sessionID, TopicID: topicID, Title: title}
+			go func() {
+				drawCtx, cancel := context.WithTimeout(bg, infographicGenerationTimeout)
+				defer cancel()
+				a.result <- d.drawInfographicImage(drawCtx, req, st)
+			}()
+		}
+	}
+	announcedInfographics.Store(v.ID, a)
+	if bg != nil {
+		// An announcement the agent never follows up must not spin forever.
+		time.AfterFunc(infographicGenerationTimeout, func() {
+			if _, ok := announcedInfographics.LoadAndDelete(v.ID); ok {
+				_, _ = eng.FailViz(context.WithoutCancel(bg), v.ID, v.Version, "the page was announced but its infographic was never generated")
+			}
+		})
+	}
+	return v, nil
+}
+
+// claimAnnouncedInfographic hands an announcement to the generate_infographic call that
+// fills it, at most once.
+func claimAnnouncedInfographic(vizID string) *announcedInfographic {
+	if a, ok := announcedInfographics.LoadAndDelete(vizID); ok {
+		return a.(*announcedInfographic)
+	}
+	return nil
 }
 
 // storedInfographicData decodes infographic.Data from an existing infographic visualization, if present.
@@ -67,63 +170,30 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 		}
 	}
 
-	imgGen := d.imageGenerator()
 	genCtx, cancelGen := context.WithCancelCause(ctx)
 	defer cancelGen(nil)
 
-	// draw generates and stores one illustration.
-	type drawn struct {
-		asset *canvas.Asset
-		w, h  int
-		err   error
-	}
-	draw := func(spec htmlgen.ImageState) drawn {
-		if err := genCtx.Err(); err != nil {
-			return drawn{err: err}
-		}
-		f13Req := svggen.Request{
-			SessionID: job.req.SessionID,
-			TopicID:   job.req.TopicID,
-			Title:     spec.Alt,
-			Prompt:    htmlgen.F13Prompt(spec.Prompt, spec.Format),
-			Style:     svggen.StyleCard,
-		}
-		res, err := imgGen.Generate(genCtx, f13Req)
-		if err != nil {
-			return drawn{err: err}
-		}
-		asset, w, h, err := d.storeInfographicIcon(genCtx, job.req, spec, f13Req.Prompt, res)
-		return drawn{asset: asset, w: w, h: h, err: err}
-	}
+	draw := func(spec htmlgen.ImageState) drawnImage { return d.drawInfographicImage(genCtx, job.req, spec) }
 	newSlot := func(spec htmlgen.ImageSpec) (htmlgen.ImageState, error) {
-		assetID := ids.NewAsset()
-		contentURL, err := d.Blobs.URL(ctx, blob.AssetKey(job.req.SessionID, assetID))
-		if err != nil {
-			return htmlgen.ImageState{}, err
-		}
-		return htmlgen.ImageState{
-			ID:         spec.ID,
-			AssetID:    assetID,
-			ContentURL: contentURL,
-			Alt:        spec.Alt,
-			Prompt:     spec.Prompt,
-			Format:     spec.Format,
-			Status:     htmlgen.ImageStatusGenerating,
-		}, nil
+		return d.newImageSlot(ctx, job.req.SessionID, spec)
 	}
 
 	// A hero prompt from the caller starts drawing now, while the layout is planned:
 	// planning takes several seconds that the lead illustration would otherwise wait out.
 	var (
 		earlyHero   *htmlgen.ImageState
-		earlyResult chan drawn
+		earlyResult chan drawnImage
 	)
-	if hero, ok := infographic.HeroSpec(job.req.HeroPrompt, job.req.Title); ok {
+	if a := job.early; a != nil && a.hero != nil {
+		// start_page began this hero while the agent was still researching.
+		earlyHero, earlyResult = a.hero, a.result
+		job.req.HeroPrompt = a.heroPrompt
+	} else if hero, ok := infographic.HeroSpec(job.req.HeroPrompt, job.req.Title); ok {
 		if _, reused := reuse[htmlReuseKey(hero.Format, hero.Prompt)]; !reused {
 			if st, err := newSlot(hero); err != nil {
 				log.Warn("infographic hero URL allocation failed", "error", err)
 			} else {
-				earlyHero, earlyResult = &st, make(chan drawn, 1)
+				earlyHero, earlyResult = &st, make(chan drawnImage, 1)
 				go func() { earlyResult <- draw(st) }()
 			}
 		}
@@ -137,14 +207,31 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 	if err := plan.Validate(); err != nil {
 		return fail("validation", err)
 	}
+	// Maps pin each place to its researched street address rather than the model's guess.
+	// Geocoding is rate-limited (about a second per address), so when the planner already
+	// placed some items the map is published with those guesses at once and the located
+	// pins follow as an update, alongside the drawings.
+	var locate *infographic.Spec
 	if plan.Layout == "map" {
-		// Pin each place to its researched street address rather than the model's guess.
-		notes, err := infographic.Locate(ctx, d.Geocoder, &plan.Spec)
-		if len(notes) > 0 {
-			log.Info("infographic map located", "notes", notes)
+		guessed := make([]infographic.Item, 0, len(plan.Items))
+		for _, item := range plan.Items {
+			if item.Lat != nil && item.Lon != nil {
+				guessed = append(guessed, item)
+			}
 		}
-		if err != nil {
-			return fail("location", err)
+		if d.Geocoder != nil && len(guessed) > 0 {
+			full := plan.Spec
+			full.Items = slices.Clone(plan.Items)
+			locate = &full
+			plan.Items = guessed
+		} else {
+			notes, err := infographic.Locate(ctx, d.Geocoder, &plan.Spec)
+			if len(notes) > 0 {
+				log.Info("infographic map located", "notes", notes)
+			}
+			if err != nil {
+				return fail("location", err)
+			}
 		}
 		if err := plan.Validate(); err != nil {
 			return fail("validation", err)
@@ -220,8 +307,8 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 	}
 
 	log.Info("infographic layout published", "plan_ms", planMs, "layout", plan.Layout,
-		"icons", len(icons), "drawing", drawing, "hero_started_early", heroIdx >= 0)
-	if drawing == 0 {
+		"icons", len(icons), "drawing", drawing, "hero_started_early", heroIdx >= 0, "locating", locate != nil)
+	if drawing == 0 && locate == nil {
 		return current, nil
 	}
 
@@ -230,9 +317,31 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 		curViz    = current
 		remaining = drawing
 	)
+	// republish writes the current spec and icon states as a new revision; stateMu held.
+	republish := func(what string) {
+		nextStatus := canvas.VizGenerating
+		if remaining == 0 {
+			nextStatus = canvas.VizReady
+		}
+		dataBytes, merr := json.Marshal(infographic.Data{Spec: plan.Spec, Icons: icons})
+		if merr != nil {
+			log.Warn("could not marshal updated infographic data", "error", merr)
+			return
+		}
+		nextViz, uerr := job.eng.UpdateProgressiveVizIfVersion(context.WithoutCancel(ctx), canvas.KindInfographic, curViz.ID, curViz.Version, "", "", dataBytes, nil, nextStatus)
+		if uerr != nil {
+			if errors.Is(uerr, canvas.ErrVizVersionChanged) || errors.Is(uerr, canvas.ErrVizNotFound) {
+				cancelGen(uerr)
+			} else {
+				log.Warn("could not publish infographic progress", "update", what, "error", uerr)
+			}
+			return
+		}
+		curViz = nextViz
+	}
 
 	// publish records one finished drawing as a new visualization revision.
-	publish := func(idx int, res drawn) {
+	publish := func(idx int, res drawnImage) {
 		spec := icons[idx]
 		asset, w, h, genErr := res.asset, res.w, res.h, res.err
 
@@ -259,28 +368,7 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 		}
 
 		remaining--
-		nextStatus := canvas.VizGenerating
-		if remaining == 0 {
-			nextStatus = canvas.VizReady
-		}
-		dataBytes, merr := json.Marshal(infographic.Data{
-			Spec:  plan.Spec,
-			Icons: icons,
-		})
-		if merr != nil {
-			log.Warn("could not marshal updated infographic data", "error", merr)
-			return
-		}
-		nextViz, uerr := job.eng.UpdateProgressiveVizIfVersion(context.WithoutCancel(ctx), canvas.KindInfographic, curViz.ID, curViz.Version, "", "", dataBytes, nil, nextStatus)
-		if uerr != nil {
-			if errors.Is(uerr, canvas.ErrVizVersionChanged) || errors.Is(uerr, canvas.ErrVizNotFound) {
-				cancelGen(uerr)
-			} else {
-				log.Warn("could not publish infographic icon progress", "icon_id", spec.ID, "error", uerr)
-			}
-			return
-		}
-		curViz = nextViz
+		republish("icon " + spec.ID)
 	}
 	// The first illustrated item leads. A component diagram starts with its root.
 	lead := ""
@@ -296,6 +384,27 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 		pendingIdx[0], pendingIdx[idx] = pendingIdx[idx], pendingIdx[0]
 	}
 	var wg sync.WaitGroup
+	if locate != nil {
+		wg.Go(func() {
+			notes, lerr := infographic.Locate(genCtx, d.Geocoder, locate)
+			if len(notes) > 0 {
+				log.Info("infographic map located", "notes", notes)
+			}
+			stateMu.Lock()
+			defer stateMu.Unlock()
+			if lerr != nil || context.Cause(genCtx) != nil {
+				return // keep the planner's pins
+			}
+			placed := plan.Spec
+			placed.Items = locate.Items
+			if err := placed.Validate(); err != nil {
+				log.Warn("located map failed validation; keeping planner pins", "error", err)
+				return
+			}
+			plan.Spec = placed
+			republish("map pins")
+		})
+	}
 	if heroIdx >= 0 {
 		wg.Go(func() { publish(heroIdx, <-earlyResult) })
 	}
@@ -375,8 +484,30 @@ func registerInfographicTool(r *Registry, d Deps, getEngine func(context.Context
 			var (
 				previous *infographic.Data
 				pending  canvas.Viz
+				early    *announcedInfographic
 			)
-			if in.VizID != "" {
+			if in.VizID == "" && d.BackgroundContext != nil {
+				// The page start_page announced under this title, if the viz_id was left out.
+				if dup, ok := pendingVizByTitle(eng, in.TopicID, in.Title); ok {
+					if early = claimAnnouncedInfographic(dup.ID); early == nil {
+						return generatingResult(dup, true)
+					}
+					pending = dup
+				}
+			} else if in.VizID != "" {
+				early = claimAnnouncedInfographic(in.VizID)
+			}
+			if early != nil && pending.ID == "" {
+				// Fill the page start_page announced: it is already on the canvas, generating.
+				if pending, err = eng.GetVizVersion(ctx, in.VizID, 0); err != nil {
+					return nil, err
+				}
+			}
+			if early != nil {
+				if pending.Removed || pending.TopicID != in.TopicID {
+					return nil, fmt.Errorf("%w in topic %q: %q", canvas.ErrVizNotFound, in.TopicID, pending.ID)
+				}
+			} else if in.VizID != "" {
 				existing, err := eng.GetVizVersion(ctx, in.VizID, 0)
 				if err != nil {
 					return nil, err
@@ -393,11 +524,6 @@ func registerInfographicTool(r *Registry, d Deps, getEngine func(context.Context
 					return nil, err
 				}
 			} else {
-				if d.BackgroundContext != nil {
-					if dup, ok := pendingVizByTitle(eng, in.TopicID, in.Title); ok {
-						return generatingResult(dup, true)
-					}
-				}
 				pending, err = eng.CreatePendingViz(ctx, in.TopicID, canvas.KindInfographic, in.Title)
 				if err != nil {
 					return nil, err
@@ -417,6 +543,7 @@ func registerInfographicTool(r *Registry, d Deps, getEngine func(context.Context
 					Edit:        in.Edit,
 					Previous:    previous,
 				},
+				early: early,
 			}
 
 			if d.BackgroundContext == nil {

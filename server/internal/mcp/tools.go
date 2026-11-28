@@ -665,21 +665,25 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 
 	r.Register(Tool{
 		Name:        "start_page",
-		Description: "Immediately announce the title of a new HTML page / drawing on the canvas as soon as you decide what to draw (even before research finishes). Emits viz.created and page.title right away and returns viz_id to pass to generate_html.",
+		Description: "Immediately put a new page on the canvas as soon as you decide what to show, before research finishes, in the same step as research. Returns viz_id to pass to generate_html or generate_infographic once you have the facts. For an infographic, pass kind \"infographic\" and hero_prompt: the lead illustration starts drawing now, while you research, so the page fills in much sooner.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"required": ["topic_id", "title"],
 			"properties": {
 				"topic_id": {"type": "string"},
 				"title": {"type": "string", "description": "Short, clear title for the upcoming page/drawing"},
-				"subtitle": {"type": "string", "description": "Optional brief subtitle"}
+				"subtitle": {"type": "string", "description": "Optional brief subtitle"},
+				"kind": {"type": "string", "enum": ["html", "infographic"], "description": "Which generator will fill the page; default html."},
+				"hero_prompt": {"type": "string", "description": "Infographic only: art direction for the page's large lead illustration (one wide scene of the topic, its style, plain light background, no text). It starts drawing immediately."}
 			}
 		}`),
 		Handler: func(ctx context.Context, sessionID string, args json.RawMessage) (json.RawMessage, error) {
 			var in struct {
-				TopicID  string `json:"topic_id"`
-				Title    string `json:"title"`
-				Subtitle string `json:"subtitle"`
+				TopicID    string `json:"topic_id"`
+				Title      string `json:"title"`
+				Subtitle   string `json:"subtitle"`
+				Kind       string `json:"kind"`
+				HeroPrompt string `json:"hero_prompt"`
 			}
 			if err := json.Unmarshal(args, &in); err != nil {
 				return nil, fmt.Errorf("invalid arguments: %w", err)
@@ -687,6 +691,22 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 			eng, err := getEngine(ctx, sessionID)
 			if err != nil {
 				return nil, err
+			}
+			if in.Kind == canvas.KindInfographic {
+				if dup, ok := pendingVizByTitle(eng, in.TopicID, in.Title); ok && dup.Kind == canvas.KindInfographic {
+					return json.Marshal(map[string]any{"viz_id": dup.ID, "title": dup.Title, "version": dup.Version, "status": canvas.VizGenerating})
+				}
+				v, err := d.announceInfographic(ctx, eng, sessionID, in.TopicID, in.Title, in.HeroPrompt)
+				if err != nil {
+					return nil, err
+				}
+				return json.Marshal(map[string]any{
+					"viz_id":  v.ID,
+					"title":   v.Title,
+					"version": v.Version,
+					"status":  canvas.VizGenerating,
+					"note":    "Page is on the canvas and its hero illustration is drawing. Call generate_infographic with this viz_id (same title) once research is in; leave hero_prompt out there.",
+				})
 			}
 			if dup, ok := pendingVizByTitle(eng, in.TopicID, in.Title); ok && dup.Kind == canvas.KindHTML {
 				return json.Marshal(map[string]any{

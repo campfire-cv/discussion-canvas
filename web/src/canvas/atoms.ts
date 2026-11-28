@@ -111,7 +111,8 @@ function picture(viz: Viz): CanvasPicture | null {
     const raw = viz.data as Partial<InfographicData> | undefined
     const data = raw?.layout && raw.items?.length && Array.isArray(raw.icons)
       ? raw as InfographicData : undefined
-    if (!data && viz.status === 'generating') return null
+    // A pending infographic shows at once as a titled placeholder card, so the page
+    // appears when generation starts rather than when the layout is planned.
     const layout = data && positionInfographic(data, viz.title)
     const width = layout?.width ?? infographicWidth
     const height = layout ? layout.height + (viz.status === 'failed' ? 32 : 0) : 108
@@ -130,7 +131,19 @@ function picture(viz: Viz): CanvasPicture | null {
   }
   if (viz.kind !== 'svg') return null
   const data = (viz.data ?? null) as SvgVizData | null
-  if (!data?.content_url) return null
+  if (!data?.content_url) {
+    if (viz.status !== 'generating') return null
+    // A drawing in progress (up to a minute) holds its slide with the same placeholder card.
+    return {
+      kind: 'infographic',
+      data: undefined,
+      status: viz.status,
+      statusDetail: 'Drawing…',
+      width: infographicWidth,
+      height: 108,
+      title: viz.title,
+    }
+  }
   const { width = 0, height = 0 } = data
   // Intrinsic dimensions describe the drawing's shape. The canvas sets its scale.
   const aspect = width > 0 && height > 0 ? width / height : 1

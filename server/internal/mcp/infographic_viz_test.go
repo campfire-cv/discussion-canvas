@@ -309,3 +309,111 @@ func TestInfographicHeroPromptDrawsWhileLayoutIsPlanned(t *testing.T) {
 		}
 	}
 }
+
+func TestStartPageInfographicDrawsHeroDuringResearch(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	st := store.NewMem()
+	eng, err := canvas.CreateSession(ctx, st, "Announce test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := canvas.NewManager(st)
+	mgr.Register(eng)
+	topic, err := eng.SetTopic(ctx, "Coffee", "From bean to cup", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const heroPrompt = "A roaster's counter with sacks of green beans, warm editorial illustration"
+	started := make(chan string, 8)
+	var mu sync.Mutex
+	prompts := map[string]int{}
+	gen := stubSVG{fn: func(_ context.Context, req svggen.Request) (svggen.Result, error) {
+		mu.Lock()
+		prompts[req.Prompt]++
+		mu.Unlock()
+		started <- req.Prompt
+		return validTestSVG(req.Title), nil
+	}}
+	reg := mcp.NewRegistry()
+	mcp.RegisterCanvasTools(reg, mcp.Deps{
+		Engines: mgr, InfographicPlanner: infographic.MockPlanner{}, ImageGenerator: gen,
+		Blobs: &blob.Local{Dir: t.TempDir()}, Assets: st, BackgroundContext: ctx,
+	})
+	sid := eng.Session().ID
+
+	raw, _ := json.Marshal(map[string]string{"topic_id": topic.ID, "title": "Coffee", "kind": "infographic", "hero_prompt": heroPrompt})
+	out, err := reg.Call(ctx, sid, "start_page", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var announced struct {
+		ID string `json:"viz_id"`
+	}
+	if err := json.Unmarshal(out, &announced); err != nil || announced.ID == "" {
+		t.Fatalf("start_page: %s, %v", out, err)
+	}
+	if v, err := eng.GetVizVersion(ctx, announced.ID, 0); err != nil || v.Kind != canvas.KindInfographic || v.Status != canvas.VizGenerating {
+		t.Fatalf("announced viz = %+v, %v", v, err)
+	}
+	// The hero starts drawing before any layout is requested.
+	select {
+	case p := <-started:
+		if !strings.HasPrefix(p, heroPrompt) {
+			t.Fatalf("first drawing = %q, want the hero", p)
+		}
+	case <-ctx.Done():
+		t.Fatal("hero did not start at announcement")
+	}
+
+	// Research done: the agent fills the announced page (here by title, without viz_id).
+	raw, _ = json.Marshal(map[string]string{"topic_id": topic.ID, "title": "Coffee", "prompt": "From bean to cup"})
+	if out, err = reg.Call(ctx, sid, "generate_infographic", raw); err != nil {
+		t.Fatal(err)
+	}
+	var filled struct {
+		ID string `json:"viz_id"`
+	}
+	if err := json.Unmarshal(out, &filled); err != nil || filled.ID != announced.ID {
+		t.Fatalf("generate_infographic used %s, want the announced %s", out, announced.ID)
+	}
+	var viz canvas.Viz
+	for {
+		if viz, err = eng.GetVizVersion(ctx, announced.ID, 0); err != nil {
+			t.Fatal(err)
+		}
+		if viz.Status == canvas.VizReady {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("infographic never finished: %+v", viz)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	var data infographic.Data
+	if err := json.Unmarshal(viz.Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	hero := slicesIndex(data.Icons, data.HeroIconID)
+	if hero < 0 || data.Icons[hero].Prompt != heroPrompt || data.Icons[hero].Status != "ready" {
+		t.Fatalf("announced hero not used: %s", viz.Data)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for p, n := range prompts {
+		if strings.HasPrefix(p, heroPrompt) && n != 1 {
+			t.Fatalf("hero drawn %d times, want once", n)
+		}
+	}
+}
+
+func slicesIndex(icons []htmlgen.ImageState, id string) int {
+	for i, icon := range icons {
+		if icon.ID == id {
+			return i
+		}
+	}
+	return -1
+}

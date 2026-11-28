@@ -220,7 +220,7 @@ export function Infographic({ title, data, status, statusDetail }: Props) {
   const isProcess = data?.layout === 'steps'
   const pendingText = status === 'failed'
     ? statusDetail || 'Infographic generation failed'
-    : status === 'generating' ? 'Planning layout…' : 'Infographic data is unavailable'
+    : status === 'generating' ? statusDetail || 'Planning the layout…' : 'Infographic data is unavailable'
 
   return (
     <svg className="infographic" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={title}>
@@ -237,6 +237,9 @@ export function Infographic({ title, data, status, statusDetail }: Props) {
         <>
           <TextBlock text={title} x={24} y={48} columns={(width - 48) / 14.5} className="infographic-title" />
           <TextBlock text={pendingText} x={24} y={80} columns={76} rows={2} className="infographic-detail" />
+          {status === 'generating' && (
+            <rect x={width - 24 - 160} y={66} width={160} height={10} rx={5} className="infographic-slot infographic-pending" />
+          )}
         </>
       )}
       {layout && <HeaderView header={layout.header} icons={icons} title={title} />}
