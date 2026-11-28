@@ -59,6 +59,7 @@ sessions, canvas state and per-session SVG assets, plus schemas for the WebSocke
 ```
 server/            Go module
   cmd/server/      main: HTTP + WS entrypoint
+  prompts/         LLM prompts as .md files (embedded with go:embed)
   internal/agent/  agent loop, prompt, LLM client
   internal/mcp/    MCP tool definitions + handlers
   internal/canvas/ session state: topics, viz registry, event log

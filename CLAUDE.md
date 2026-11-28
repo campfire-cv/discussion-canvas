@@ -10,6 +10,7 @@ visualization has a stable id so the agent can later focus, update, replace or r
 
 ## Repo layout (target)
 
+- `server/prompts/` — LLM prompts as `.md` files (embedded; see Prompts below)
 - `server/` — Go module. Entrypoint `server/cmd/server`. Packages under `server/internal/`:
   - `agent` — the loop, system prompt, LLM client (Gemini, function calling)
   - `mcp` — MCP tool schemas + handlers (the only way the agent mutates state)
@@ -52,11 +53,15 @@ visualization has a stable id so the agent can later focus, update, replace or r
 | `focus_viz(viz_id)` | Ask FE to bring a viz into focus |
 | `get_canvas_state()` | Current topics, displayed viz ids/titles/kinds, focus |
 
-Rules for the agent (encode in the system prompt):
-- Don't act on every utterance. Act when a topic is new, clearly shifts, or a question can be answered visually.
-- Prefer `update_viz`/`replace_viz` over creating near-duplicates. Check `get_canvas_state` first.
-- Research before visualizing factual content; carry source URLs into the viz spec.
-- When the conversation returns to an earlier topic, `focus_viz` the existing viz instead of re-creating it.
+Agent behaviour rules live in the system prompt, `server/prompts/system.md`.
+
+## Prompts
+
+All LLM prompts are Markdown files in `server/prompts/`, embedded via `go:embed` (package `prompts`).
+Edit the `.md` files; never inline prompt text in Go.
+- `system.md` — agent loop system prompt (when/how to act, tool usage rules)
+- `turn.md` — per-turn input (`text/template`, data = `prompts.Turn`): context, canvas state, transcript
+Add a new prompt = new `.md` file + an accessor in `prompts.go` + a render test.
 
 ## Data model
 
