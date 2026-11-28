@@ -1,0 +1,16 @@
+# Simulated family discussion about choosing an apartment dog
+[+0.5s] A: We should get a dog now that the kids are older.
+[+1.0s] B: Yeah, a low-shedding dog breed that fits our small apartment.
+[+0.8s] A: Which dog breeds should we compare first?
+[+4.0s] B: Those look great. We should also budget for puppy training classes.
+[+4.0s] A: Let's check classes later — back to the breeds, let's look closely at the Poodle and French Bulldog.
+[+1.0s] B: Can we get more details on the Poodle? I mean the miniature size, not the standard.
+[+4.0s] A: Okay, so it barely sheds and it's really smart. What about the French Bulldog's details?
+[+4.0s] B: Hmm, Frenchies shed more and they have breathing problems. Can we compare the Poodle and French Bulldog side by side?
+[+4.0s] A: The Poodle needs more exercise and grooming, but the Frenchie has more health issues.
+[+1.2s] B: Right, and what would each one actually cost us here in Berlin?
+[+4.0s] A: Wow, the breeder prices are high for both. Don't forget the Berlin dog tax, the Hundesteuer.
+[+1.0s] B: And the dog liability insurance, the Hundehaftpflicht, is mandatory in Berlin too.
+[+4.0s] A: So with grooming every six weeks, the Poodle costs more per month, but the Frenchie's vet bills could be bigger.
+[+1.0s] B: Let's add up the first-year cost in Berlin for both breeds.
+[+4.0s] A: Okay, the Miniature Poodle looks like the better fit for us overall.

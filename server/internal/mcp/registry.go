@@ -13,6 +13,16 @@ import (
 // Handler executes a tool call for a given session and returns compact JSON.
 type Handler func(ctx context.Context, sessionID string, args json.RawMessage) (json.RawMessage, error)
 
+// ToolError carries a stable code and a recovery message for the caller.
+type ToolError struct {
+	Code    string
+	Message string
+	cause   error
+}
+
+func (e *ToolError) Error() string { return e.Code + ": " + e.Message }
+func (e *ToolError) Unwrap() error { return e.cause }
+
 // Tool describes one callable tool in the agent's schema.
 type Tool struct {
 	Name        string
