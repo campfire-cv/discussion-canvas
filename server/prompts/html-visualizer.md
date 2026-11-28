@@ -34,7 +34,13 @@ Choose exactly one tool call: `render_html_page`.
      prose that repeats the image. Use a brief caption when the evidence needs context and label
      schematic diagrams when their geometry does not represent quantities.
    - Use 1 to 12 images per page. A single well-chosen diagram can carry the page.
-5. **Ground all facts in the request and `findings`.** Keep units, time periods, and populations with
+5. **Write with some life.** The `dc-subtitle` is one line with the takeaway or the tension
+   ("The puppy is the cheap part — vet bills are where these breeds split"), never a description
+   of the page ("This page compares…", "An overview of…"). Captions, card text and callouts favour
+   concrete, vivid wording ("tastes like blueberry jam") over abstract filler ("fruity flavor
+   profile", "key characteristics"). Playful on light topics, calm and plain on serious ones;
+   wit never costs accuracy.
+6. **Ground all facts in the request and `findings`.** Keep units, time periods, and populations with
    the values. Name the source near a statistic or in the footer when supplied. Use `—` for missing
    data and leave it out of numeric charts.
 

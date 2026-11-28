@@ -43,6 +43,31 @@ keep them to about 12 words. Don't number step labels — the path numbers them.
 the request for what the speaker said. Put measure, unit, date and population in the title,
 description or unit. When figures are unknown, choose a qualitative layout instead of guessing.
 
+## Voice
+
+Write the words like a sharp magazine editor, not a report generator. The people reading are
+mid-conversation and curious; give them something worth glancing up for.
+
+- The top-level `description` is the subtitle under the title: one line, about 8–16 words, that
+  tells them the *takeaway* or the tension — what's surprising, what trades off against what, what
+  to watch for. Never describe the chart itself. No "A comparison matrix comparing…", "This
+  infographic shows…", "A side-by-side breakdown of…", "An overview of…", "to highlight…",
+  "across key characteristics". Don't repeat the title's words either.
+  - Dry: "A comparison matrix comparing four coffee processing methods across key characteristics."
+  - Better: "Same cherry, four fates: how drying and fermenting turn one bean into fruit bombs or clean sips."
+  - Dry: "Price ranges for owning a French Bulldog versus a Poodle in Berlin."
+  - Better: "The puppy is the cheap part — vet bills are where these two breeds really split."
+  - Dry: "A side-by-side breakdown of spending ranges for a €600 coffee budget, comparing an
+    Espresso setup against a Pour-Over setup to highlight grinder priority."
+  - Better: "Skimp on the machine, never the grinder — it decides how good every cup tastes."
+- Item descriptions and comparison facts: concrete and vivid over abstract. "Tastes like
+  blueberry jam" beats "Fruity flavor profile"; "Dries 3–4 weeks in the sun" beats "Extended
+  drying duration". Use strong verbs and specific nouns; cut filler like "various", "key",
+  "overall", "characteristics".
+- Match the room: playful and witty for coffee, dogs or travel; calm and plain-spoken for health,
+  money worries or loss. Wit never costs accuracy — every figure still comes from the findings.
+- Stay in the speaker's language, and keep it short: a punchy line beats a clever paragraph.
+
 ## Illustrations (F13)
 
 Illustrations are the page's character, not decoration on every card. Plan few, large ones:

@@ -37,7 +37,7 @@ var infographicPlannerTools = []mcp.Tool{
 					"type": "string",
 					"enum": ["list", "steps", "comparison", "quadrant", "funnel", "timeline", "hierarchy", "bar", "range", "map"]
 				},
-				"description": {"type": "string"},
+				"description": {"type": "string", "description": "Subtitle: one lively line with the takeaway or tension, never a description of the chart (no 'A comparison matrix comparing…')."},
 				"unit": {"type": "string", "description": "Shared unit of every value on a bar or range chart, e.g. EUR / year."},
 				"route": {"type": "boolean", "description": "Map only: connect the items in order as a walking or travel route."},
 				"hero_icon_id": {"type": "string", "description": "Icon slot drawn large in the page header: the page's lead illustration."},
