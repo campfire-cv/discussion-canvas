@@ -1,0 +1,59 @@
+import { useAtomValue, useSetAtom } from 'jotai'
+import { useMicStream } from './audio/useMicStream'
+import { itemsAtom, moveItemAtom, raiseItemAtom } from './canvas/atoms'
+import { InfiniteCanvas } from './canvas/InfiniteCanvas'
+import { useSession } from './session/useSession'
+import { ListeningIndicator } from './ui/ListeningIndicator'
+import { Waveform } from './ui/Waveform'
+import { useCanvasEvents } from './ws/useCanvasEvents'
+
+function App() {
+  // Canvas state lives in atoms (see `canvas/atoms.ts`). The setters below are
+  // stable, so the handlers need no `useCallback`. The canvas starts empty and
+  // only the server puts anything on it.
+  const items = useAtomValue(itemsAtom)
+  const moveItem = useSetAtom(moveItemAtom)
+  const raiseItem = useSetAtom(raiseItemAtom)
+
+  // Opens (or reopens) the canvas session and its WebSocket. `socket` is only
+  // non-null once it is open, which is what gates the microphone below.
+  const { socket, error: sessionError } = useSession()
+
+  // Asks for the mic as soon as the session is live and streams it to the
+  // server as 24 kHz PCM16; the waveform taps the same stream to show that
+  // something is being heard.
+  const { status: micStatus, stream } = useMicStream(socket)
+
+  // Puts the server's visualizations on the canvas: the snapshot on connect,
+  // then each `viz.*` event as the agent draws. The camera follows whatever
+  // just arrived (see `upsertVizAtom`).
+  useCanvasEvents(socket)
+
+  // `onMoveItemEnd` is where `layout.update { reason: "user" }` would hook in,
+  // once the FE starts reporting placements back to the server.
+
+  return (
+    <>
+      <h1 className='absolute z-10 top-0 left-0 pointer-events-none pt-5 pl-8 text-3xl font-medium tracking-wider'>precis</h1>
+      {sessionError && (
+        <p
+          role='alert'
+          className='absolute z-10 top-16 left-8 pointer-events-none max-w-md text-sm opacity-60'
+        >
+          {sessionError}
+        </p>
+      )}
+      <InfiniteCanvas
+        items={items}
+        onMoveItem={moveItem}
+        onDragStart={raiseItem}
+      />
+      <ListeningIndicator status={micStatus} />
+      {/* Nothing on the canvas yet: the waveform holds the middle of the
+          screen until the first viz arrives, then docks to the bottom. */}
+      <Waveform stream={stream} centered={items.length === 0} />
+    </>
+  )
+}
+
+export default App

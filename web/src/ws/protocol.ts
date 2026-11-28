@@ -1,0 +1,134 @@
+/**
+ * The WebSocket contract, mirroring `ServerEvent` / `ClientMessage` in
+ * `api/openapi.yaml` (Go: `canvas.Event`, `canvas.ClientMessage` and the
+ * payload structs in `server/internal/canvas/events.go`).
+ *
+ * Keep this file and the Go structs in step — per CLAUDE.md they change in the
+ * same commit. Only the events the canvas acts on are typed out; the rest
+ * arrive as `unknown` payloads and are ignored.
+ */
+
+export type ServerEventType =
+  | 'canvas.snapshot'
+  | 'transcript'
+  | 'topic.set'
+  | 'topic.updated'
+  | 'viz.created'
+  | 'viz.updated'
+  | 'viz.replaced'
+  | 'viz.removed'
+  | 'viz.focus'
+  | 'layout.updated'
+  | 'asset.created'
+  | 'asset.deleted'
+  | 'agent.status'
+  | 'agent.say'
+  | 'error'
+  | 'pong'
+
+/** The envelope every server event arrives in. */
+export type ServerEvent = {
+  type: ServerEventType | string
+  session_id: string
+  /**
+   * Monotonic and gapless per session across persisted events. `ephemeral`
+   * events reuse the latest seq, so they must not count towards gap detection.
+   */
+  seq: number
+  at: string
+  payload?: unknown
+  ephemeral?: boolean
+}
+
+export type VizStatus = 'ready' | 'generating' | 'failed'
+
+export type Source = { url: string; title?: string }
+
+/** `Visualization` in `api/openapi.yaml`. Only `kind: "svg"` exists today. */
+export type Viz = {
+  id: string
+  topic_id: string
+  kind: string
+  title: string
+  subtitle?: string
+  version: number
+  sources: Source[]
+  data: unknown
+  options?: unknown
+  removed?: boolean
+  /**
+   * `generating` while a background `generate_svg` job is drawing: `data` is
+   * `{}` for a new viz, or still the previous picture for an edit. `failed`
+   * means the job gave up (`status_detail` says why).
+   */
+  status?: VizStatus
+  status_detail?: string
+  created_at: string
+  updated_at: string
+}
+
+/** The `data` of a `kind: "svg"` visualization. */
+export type SvgVizData = {
+  asset_id?: string
+  /** Where to fetch the SVG; absent while the first version is generating. */
+  content_url?: string
+  alt?: string
+  width?: number
+  height?: number
+}
+
+export type VizPlacement = {
+  viz_id: string
+  x: number
+  y: number
+  w: number
+  h: number
+  z: number
+  collapsed: boolean
+}
+
+export type CanvasLayout = {
+  version: number
+  placements: VizPlacement[]
+  updated_at?: string
+}
+
+export type Topic = {
+  id: string
+  title: string
+  summary: string
+  parent_id?: string
+  status: 'active' | 'discussed'
+  viz_ids: string[]
+  source_count?: number
+  created_at: string
+  last_discussed_at?: string
+}
+
+/** `canvas.snapshot` — the whole canvas, sent as the first frame. */
+export type CanvasSnapshot = {
+  session_id: string
+  seq: number
+  active_topic_id: string | null
+  topics: Topic[]
+  visualizations: Viz[]
+  layout: CanvasLayout
+  agent_focus: string | null
+  user_focus: string | null
+  agent_status: string
+}
+
+export type VizCreatedPayload = { viz: Viz; near_viz_id?: string }
+export type VizUpdatedPayload = { viz: Viz }
+export type VizReplacedPayload = { viz: Viz; previous_kind: string }
+export type VizRemovedPayload = { viz_id: string; reason?: string }
+export type VizFocusPayload = { viz_id: string; highlight?: string[] }
+export type ErrorPayload = { code: string; message: string; retryable?: boolean }
+
+/** Client → server messages. Audio frames go as binary, not as JSON. */
+export type ClientMessage =
+  | { type: 'audio.start'; sample_rate: number; encoding: string; channels: number; language?: string }
+  | { type: 'audio.stop' }
+  | { type: 'user.focus'; viz_id: string | null }
+  | { type: 'snapshot.request' }
+  | { type: 'ping' }

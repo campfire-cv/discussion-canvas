@@ -1,0 +1,197 @@
+import { useAtom, useSetAtom } from 'jotai'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { stopFlightAtom, viewportAtom } from './atoms'
+import type { CanvasItem } from './types'
+import { pan, zoomAt } from './viewport'
+import './canvas.css'
+
+type Props = {
+  items: CanvasItem[]
+  /** Fires continuously while an item is dragged (world coords). */
+  onMoveItem: (id: string, x: number, y: number) => void
+  /** Fires once when a drag ends — the point to persist layout from. */
+  onMoveItemEnd?: (id: string, x: number, y: number) => void
+  /** Fires when a drag starts, so the caller can raise the item's z-order. */
+  onDragStart?: (id: string) => void
+}
+
+type ItemDrag = {
+  pointerId: number
+  id: string
+  /** Pointer position in screen px when the drag started. */
+  screenX: number
+  screenY: number
+  /** Item position in world px when the drag started. */
+  originX: number
+  originY: number
+  /** Zoom at drag start: screen deltas divide by this to get world deltas. */
+  scale: number
+  /** Last position reported, so the end of the drag can be reported too. */
+  lastX: number
+  lastY: number
+  moved: boolean
+}
+
+type PanDrag = {
+  pointerId: number
+  screenX: number
+  screenY: number
+}
+
+export function InfiniteCanvas({
+  items,
+  onMoveItem,
+  onMoveItemEnd,
+  onDragStart,
+}: Props) {
+  // Pan/zoom is shared state: auto-placement reads it to drop new items into
+  // the current view. `setViewport` takes the same updater function as before.
+  const [viewport, setViewport] = useAtom(viewportAtom)
+  const [panning, setPanning] = useState(false)
+
+  // Touching the canvas by hand beats whatever the camera was doing.
+  const stopFlight = useSetAtom(stopFlightAtom)
+
+  const rootRef = useRef<HTMLDivElement>(null)
+  const itemDrag = useRef<ItemDrag | null>(null)
+  const panDrag = useRef<PanDrag | null>(null)
+
+  // Wheel: ctrl/cmd (and trackpad pinch) zooms about the cursor, plain scroll
+  // pans. Bound by hand because React's onWheel is passive, so it could not
+  // preventDefault the browser's own page zoom and overscroll.
+  useEffect(() => {
+    const el = rootRef.current
+    if (!el) return
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      stopFlight()
+      const rect = el.getBoundingClientRect()
+      const px = e.clientX - rect.left
+      const py = e.clientY - rect.top
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? rect.height : 1
+
+      if (e.ctrlKey || e.metaKey) {
+        const factor = Math.exp(-e.deltaY * unit * 0.01)
+        setViewport((vp) => zoomAt(vp, factor, px, py))
+      } else {
+        setViewport((vp) => pan(vp, -e.deltaX * unit, -e.deltaY * unit))
+      }
+    }
+
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [setViewport, stopFlight])
+
+  // Primary button on the background pans; so does the middle button anywhere
+  // (items stop propagation of their own primary-button presses).
+  const onRootPointerDown = useCallback(
+    (e: React.PointerEvent) => {
+      if (e.button !== 0 && e.button !== 1) return
+      stopFlight()
+      rootRef.current?.setPointerCapture(e.pointerId)
+      panDrag.current = {
+        pointerId: e.pointerId,
+        screenX: e.clientX,
+        screenY: e.clientY,
+      }
+      setPanning(true)
+    },
+    [stopFlight],
+  )
+
+  const onRootPointerMove = useCallback(
+    (e: React.PointerEvent) => {
+      const drag = itemDrag.current
+      if (drag && drag.pointerId === e.pointerId) {
+        drag.lastX = drag.originX + (e.clientX - drag.screenX) / drag.scale
+        drag.lastY = drag.originY + (e.clientY - drag.screenY) / drag.scale
+        drag.moved = true
+        onMoveItem(drag.id, drag.lastX, drag.lastY)
+        return
+      }
+      const p = panDrag.current
+      if (p && p.pointerId === e.pointerId) {
+        const dx = e.clientX - p.screenX
+        const dy = e.clientY - p.screenY
+        p.screenX = e.clientX
+        p.screenY = e.clientY
+        setViewport((vp) => pan(vp, dx, dy))
+      }
+    },
+    [onMoveItem, setViewport],
+  )
+
+  const onRootPointerUp = useCallback(
+    (e: React.PointerEvent) => {
+      const drag = itemDrag.current
+      if (drag && drag.pointerId === e.pointerId) {
+        itemDrag.current = null
+        if (drag.moved) onMoveItemEnd?.(drag.id, drag.lastX, drag.lastY)
+      }
+      if (panDrag.current?.pointerId === e.pointerId) {
+        panDrag.current = null
+        setPanning(false)
+      }
+      rootRef.current?.releasePointerCapture(e.pointerId)
+    },
+    [onMoveItemEnd],
+  )
+
+  const onItemPointerDown = useCallback(
+    (e: React.PointerEvent, item: CanvasItem) => {
+      if (e.button !== 0) return // let middle/right through to panning
+      e.stopPropagation()
+      stopFlight()
+      rootRef.current?.setPointerCapture(e.pointerId)
+      itemDrag.current = {
+        pointerId: e.pointerId,
+        id: item.id,
+        screenX: e.clientX,
+        screenY: e.clientY,
+        originX: item.x,
+        originY: item.y,
+        scale: viewport.scale,
+        lastX: item.x,
+        lastY: item.y,
+        moved: false,
+      }
+      onDragStart?.(item.id)
+    },
+    [viewport.scale, onDragStart, stopFlight],
+  )
+
+  return (
+    <div
+      ref={rootRef}
+      className={`canvas${panning ? ' is-panning' : ''}`}
+      onPointerDown={onRootPointerDown}
+      onPointerMove={onRootPointerMove}
+      onPointerUp={onRootPointerUp}
+      onPointerCancel={onRootPointerUp}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <div
+        className="canvas-world"
+        style={{
+          transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.scale})`,
+        }}
+      >
+        {items.map((item) => (
+          <div
+            key={item.id}
+            className="canvas-item"
+            onPointerDown={(e) => onItemPointerDown(e, item)}
+            style={{
+              transform: `translate(${item.x}px, ${item.y}px)`,
+              width: item.width,
+              height: item.height,
+            }}
+          >
+            <img src={item.url} width={item.width} height={item.height} alt={item.title} />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}

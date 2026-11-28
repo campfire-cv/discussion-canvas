@@ -41,8 +41,14 @@ export class MicStreamer {
   private queue: ArrayBuffer[] = [];
   private dropped = 0; // frames dropped from a full buffer since the last flush
   private unbind?: () => void;
+  // Reassigned by attach() on a reconnect, so not readonly. Written out as a
+  // field rather than a constructor parameter property: the app builds with
+  // `erasableSyntaxOnly`, which rejects that shorthand.
+  private ws: WebSocket;
 
-  constructor(private ws: WebSocket) {}
+  constructor(ws: WebSocket) {
+    this.ws = ws;
+  }
 
   get active(): boolean {
     return this.state !== 'idle';
@@ -50,6 +56,14 @@ export class MicStreamer {
 
   get currentState(): MicState {
     return this.state;
+  }
+
+  /**
+   * The capture stream, while one is open. Exposed so the UI can tap it for a
+   * level meter instead of asking for the microphone a second time.
+   */
+  get mediaStream(): MediaStream | null {
+    return this.stream ?? null;
   }
 
   async start(opts: MicOptions = {}): Promise<void> {

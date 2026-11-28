@@ -1,0 +1,104 @@
+/**
+ * The session REST calls from `docs/frontend-integration.md`.
+ *
+ * Everything is same-origin: in dev Vite proxies `/api` and `/ws` to the Go
+ * server (`VITE_PROXY_TARGET`, default `http://localhost:8080`), so there is
+ * no base URL to configure and no CORS.
+ */
+
+/** A timestamped piece of seed context, as the server records it. */
+export type ContextEntry = {
+  text?: string
+  urls?: string[]
+  added_at: string
+}
+
+/** Optional seed context for a new canvas. */
+export type SessionContext = {
+  text?: string
+  urls?: string[]
+}
+
+export type SessionStatus = 'idle' | 'listening' | 'ended'
+
+/** `Session` in `api/openapi.yaml`. */
+export type Session = {
+  id: string
+  title: string
+  status: SessionStatus
+  created_at: string
+  updated_at: string
+  topic_count: number
+  viz_count: number
+  context: ContextEntry[]
+  /** Path of the session WebSocket, e.g. `/ws/sessions/s_8f2kq1`. */
+  ws_url: string
+}
+
+/** An `{ error: { code, message } }` response from the server. */
+export class ApiError extends Error {
+  readonly status: number
+  readonly code: string
+
+  constructor(status: number, code: string, message: string) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.code = code
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    ...init,
+    headers: { accept: 'application/json', ...init?.headers },
+  })
+  if (!res.ok) throw await apiError(res)
+  return (await res.json()) as T
+}
+
+async function apiError(res: Response): Promise<ApiError> {
+  // The server answers errors as { error: { code, message } }, but a proxy or
+  // a crash can return anything, so fall back to the status line.
+  let code = 'http_' + res.status
+  let message = res.statusText || `request failed with ${res.status}`
+  try {
+    const body = (await res.json()) as { error?: { code?: string; message?: string } }
+    if (body.error?.code) code = body.error.code
+    if (body.error?.message) message = body.error.message
+  } catch {
+    // not JSON; keep the status line
+  }
+  return new ApiError(res.status, code, message)
+}
+
+/**
+ * `POST /api/sessions` — a new canvas. An empty body is a blank one; pass a
+ * title or seed context to start the agent off with something.
+ */
+export function createSession(init: { title?: string; context?: SessionContext } = {}): Promise<Session> {
+  return request<Session>('/api/sessions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(init),
+  })
+}
+
+/** `GET /api/sessions/{id}` — reopen a canvas. Rejects with 404 if unknown. */
+export function getSession(id: string): Promise<Session> {
+  return request<Session>(`/api/sessions/${encodeURIComponent(id)}`)
+}
+
+/**
+ * The absolute `ws(s)://` URL for a session's socket.
+ *
+ * `ws_url` is a path, so it resolves against the page — which keeps the
+ * socket on the same origin as the page and the dev proxy. Pass `afterSeq` to
+ * replay the events missed since that seq instead of taking a fresh snapshot.
+ */
+export function socketUrl(session: Session, afterSeq?: number): string {
+  const url = new URL(session.ws_url, window.location.href)
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+  if (afterSeq !== undefined) url.searchParams.set('after_seq', String(afterSeq))
+  return url.toString()
+}

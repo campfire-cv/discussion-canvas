@@ -1,0 +1,69 @@
+.mic {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  width: 12px;
+  height: 12px;
+  z-index: 10;
+  pointer-events: none; /* never steals a drag near the corner */
+}
+
+.mic-dot,
+.mic-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+}
+
+.mic-dot {
+  background: var(--mic-idle);
+}
+
+.mic-ring {
+  background: var(--mic-live);
+  opacity: 0;
+}
+
+/* Live: solid red dot breathing inside an expanding halo. */
+.mic--listening .mic-dot {
+  background: var(--mic-live);
+  box-shadow: 0 0 0 1px var(--canvas-bg);
+  animation: mic-breathe 1.9s ease-in-out infinite;
+}
+
+.mic--listening .mic-ring {
+  animation: mic-pulse 1.9s ease-out infinite;
+}
+
+/* Asking: faint, no pulse — nothing is being heard yet. */
+.mic--requesting .mic-dot {
+  opacity: 0.45;
+}
+
+@keyframes mic-pulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.5;
+  }
+  100% {
+    transform: scale(3);
+    opacity: 0;
+  }
+}
+
+@keyframes mic-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(0.82);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mic--listening .mic-dot,
+  .mic--listening .mic-ring {
+    animation: none;
+  }
+}
