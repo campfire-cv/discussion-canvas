@@ -25,7 +25,8 @@ header h1 { font-size: 15px; margin: 0; font-weight: 600; }
 main { display: grid; grid-template-columns: 340px 1fr 320px; gap: 12px; padding: 12px 16px; height: calc(100vh - 50px); }
 @media (max-width: 1100px) { main { grid-template-columns: 1fr; height: auto; } }
 section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; min-height: 0; gap: 8px; }
-.col { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.col { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; }
+.col > section { flex-shrink: 0; }
 h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0; display: flex; justify-content: space-between; align-items: center; }
 input, textarea, select { width: 100%; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
 textarea { resize: vertical; font-family: var(--mono); font-size: 12px; }
@@ -80,6 +81,30 @@ button:disabled { opacity: .45; cursor: default; }
 .trace pre { margin: 2px 0 4px 12px; white-space: pre-wrap; word-break: break-word; font: 11px/1.4 var(--mono); color: var(--muted); max-height: 320px; overflow: auto; }
 .transcript .tool { color: var(--muted); font: 12px var(--mono); }
 .hint { color: var(--muted); font-size: 12px; margin: 0; }
+.composer { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--line); padding-top: 8px; }
+.spk { display: flex; gap: 2px; }
+.spk button { padding: 4px 8px; font-size: 12px; min-width: 28px; }
+.spk button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.composer-status { font: 11px var(--mono); color: var(--muted); min-height: 15px; }
+.badge { font: 10px var(--mono); padding: 0 6px; border-radius: 999px; background: var(--chip); color: var(--muted); margin-left: 6px; white-space: nowrap; }
+.badge.queued { color: var(--warn); } .badge.turn { color: var(--accent); cursor: pointer; }
+.trace .turn.flash { background: color-mix(in srgb, var(--focus) 25%, transparent); }
+.next-line { font: 11px var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.timings table { width: 100%; border-collapse: collapse; font: 12px var(--mono); }
+.timings th, .timings td { text-align: right; padding: 2px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.timings th:first-child, .timings td:first-child { text-align: left; }
+.timings th { color: var(--muted); font-weight: 500; }
+.timings tr.sub td:first-child { padding-left: 18px; color: var(--muted); }
+.timings tr.run td { color: var(--warn); }
+.viz .expand { padding: 0 6px; font-size: 13px; line-height: 18px; }
+dialog#viewer { width: 96vw; height: 94vh; max-width: none; max-height: none; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); }
+dialog#viewer::backdrop { background: rgb(0 0 0 / .6); }
+#viewer .bar { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); height: 48px; }
+#viewer .bar b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#viewer .bar a { color: var(--accent); font-size: 12px; }
+#viewer .stage { overflow: auto; height: calc(100% - 48px); background: #fff; display: flex; }
+#viewer .stage img { margin: auto; display: block; flex: none; }
+#viewer.fit .stage img { width: 100%; height: 100%; object-fit: contain; }
 kbd { font: 11px var(--mono); background: var(--chip); padding: 0 4px; border-radius: 3px; }
 </style>
 </head>
@@ -101,32 +126,49 @@ kbd { font: 11px var(--mono); background: var(--chip); padding: 0 4px; border-ra
     </section>
     <section>
       <h2>2 · Conversation</h2>
-      <div class="row">
-        <select id="speaker" style="width:70px"><option>A</option><option>B</option><option>C</option><option value="">—</option></select>
-        <input class="grow" id="line" placeholder="Type a line, Enter to send" disabled>
-      </div>
-      <p class="hint"><kbd>Enter</kbd> sends · <kbd>Tab</kbd> in the field switches speaker · the loop fires after 2.5 s quiet or 25 words</p>
+      <p class="hint">Type your own lines under the timeline. The loop fires after 2.5 s quiet or 25 words.</p>
       <div class="row"><button id="flushBtn" disabled>Flush turn now</button><button id="focusClear" disabled>Clear user focus</button></div>
       <details open>
         <summary class="hint" style="cursor:pointer">Play a script (one line each, optional <code>[+2s] A:</code> prefix)</summary>
         <select id="preset" style="margin-top:6px"></select>
-        <textarea id="script" rows="8" style="margin-top:6px"></textarea>
+        <textarea id="script" rows="5" style="margin-top:6px"></textarea>
         <div class="row" style="margin-top:6px">
           <label class="hint">default gap s</label><input id="gap" type="number" value="1.5" step="0.5" min="0" style="width:70px">
-          <button id="playBtn" disabled>Play</button><button id="stopBtn" disabled>Stop</button>
+          <button id="playBtn" disabled>Play</button><button id="stopBtn" disabled>Pause</button>
         </div>
+        <div class="row" style="margin-top:6px">
+          <button id="stepBtn" disabled title="Send the next script line now">Step ▸</button>
+          <button id="resetBtn" title="Rewind to the first line">⟲</button>
+          <span class="next-line grow" id="nextLine"></span>
+        </div>
+        <p class="hint" style="margin-top:4px">Pause or step through a script and type your own lines in between.</p>
       </details>
     </section>
-    <section style="flex:1">
+    <section style="flex:1 0 320px">
       <h2>Timeline <span id="lineCount" class="pill">0</span></h2>
       <div class="scroll transcript" id="transcript"></div>
+      <div class="composer">
+        <div class="row">
+          <span class="spk" id="spk"><button class="on" data-sp="A">A</button><button data-sp="B">B</button><button data-sp="C">C</button><button data-sp="" title="no speaker">—</button></span>
+          <input class="grow" id="line" placeholder="Say something…" disabled>
+          <button id="sendBtn" class="primary" disabled>Send</button>
+        </div>
+        <div class="composer-status" id="composerStatus"></div>
+        <p class="hint"><kbd>Enter</kbd> send · <kbd>Shift</kbd>+<kbd>Enter</kbd> send &amp; run turn now · <kbd>Tab</kbd> next speaker · <kbd>↑</kbd> recall last line</p>
+      </div>
     </section>
   </div>
 
-  <section>
-    <h2>Canvas <span class="hint" style="text-transform:none;letter-spacing:0">click a viz to set user focus</span></h2>
-    <div class="scroll"><div id="canvas"><div class="empty">Start a session and talk — visualizations land here.</div></div></div>
-  </section>
+  <div class="col">
+    <section style="flex:1">
+      <h2>Canvas <span class="hint" style="text-transform:none;letter-spacing:0">click: user focus · ⤢ or double-click: full size</span></h2>
+      <div class="scroll"><div id="canvas"><div class="empty">Start a session and talk — visualizations land here.</div></div></div>
+    </section>
+    <section class="timings" style="flex:none">
+      <h2>Timings <span class="pill" id="sessTime">—</span></h2>
+      <div id="timings"><p class="hint">Turn, model, tool and SVG drawing times appear here.</p></div>
+    </section>
+  </div>
 
   <div class="col">
     <section style="max-height:40%">
@@ -147,6 +189,16 @@ kbd { font: 11px var(--mono); background: var(--chip); padding: 0 4px; border-ra
   </div>
 </main>
 
+<dialog id="viewer" class="fit">
+  <div class="bar">
+    <b id="viewerTitle"></b>
+    <span class="tabs modes" id="viewerModes"><button class="on" data-mode="fit">Fit</button><button data-mode="1">1:1</button><button data-mode="2">2×</button></span>
+    <a id="viewerOpen" target="_blank" rel="noopener">open in new tab ↗</a>
+    <button id="viewerClose" title="Close (Esc)">✕</button>
+  </div>
+  <div class="stage"><img id="viewerImg" alt=""></div>
+</dialog>
+
 <script>
 const $ = (id) => document.getElementById(id);
 let sid = null, es = null, playing = null, startedAt = 0;
@@ -163,7 +215,7 @@ async function api(path, body) {
 }
 
 function setEnabled(on) {
-  for (const id of ['line', 'flushBtn', 'focusClear', 'playBtn']) $(id).disabled = !on;
+  for (const id of ['line', 'sendBtn', 'flushBtn', 'focusClear', 'playBtn', 'stepBtn']) $(id).disabled = !on;
 }
 
 async function newSession() {
@@ -177,13 +229,14 @@ async function newSession() {
     $('sessPill').textContent = session.id + ' · ' + session.title;
     connect(0);
     setEnabled(true);
+    cursor = 0; stopPlay();
     $('line').focus();
   } catch (e) { logLocal('error', 'create session: ' + e.message); }
 }
 
 function connect(after) {
   if (es) es.close();
-  state = fresh(); startedAt = Date.now();
+  state = fresh(); startedAt = Date.now(); tm = freshTimings(); lastLocalLine = 0;
   $('transcript').innerHTML = ''; $('log').innerHTML = ''; resetTrace();
   render();
   es = new EventSource(`/api/sessions/${sid}/events?after_seq=${after}`);
@@ -202,8 +255,9 @@ function onTrace(e) {
   const box = $('trace');
   box.querySelector('p.hint')?.remove();
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  trackTrace(e);
   if (e.kind === 'turn.start') {
-    const h = document.createElement('div'); h.className = 'turn';
+    const h = document.createElement('div'); h.className = 'turn'; h.id = 'turn-' + e.turn;
     h.innerHTML = `<span>Turn ${e.turn}</span><span class="step">${new Date(e.at).toLocaleTimeString()}</span>`;
     box.append(h);
     box.append(details('summary', `turn input · ${e.prompt.length} chars`, e.prompt, 'res'));
@@ -253,7 +307,7 @@ function onEvent(ev) {
   const p = ev.payload || {};
   switch (ev.type) {
     case 'transcript':
-      if (p.final) { state.lines++; addLine(p); }
+      if (p.final) { state.lines++; addLine(p, ev.at); }
       break;
     case 'topic.set':
       state.topics.set(p.topic.id, p.topic); state.active = p.topic.id;
@@ -261,6 +315,7 @@ function onEvent(ev) {
     case 'topic.updated':
       state.topics.set(p.topic.id, p.topic); break;
     case 'viz.created': case 'viz.updated': case 'viz.replaced':
+      trackViz(p.viz, ev.at);
       state.viz.set(p.viz.id, p.viz);
       addCanvasLine(`${ev.type.split('.')[1]} ${p.viz.id} v${p.viz.version} "${p.viz.title}"${p.viz.status && p.viz.status !== 'ready' ? ' [' + p.viz.status + ']' : ''}`); break;
     case 'viz.removed': {
@@ -270,6 +325,7 @@ function onEvent(ev) {
     case 'viz.focus':
       state.agentFocus = p.viz_id; addCanvasLine(`focus ${p.viz_id}${p.highlight ? ' [' + p.highlight.join(', ') + ']' : ''}`); break;
     case 'agent.status':
+      state.agentStatus = p.status;
       pill('agentPill', 'agent: ' + p.status + (p.detail ? ' · ' + p.detail : ''), p.status === 'idle' || p.status === 'listening' ? 'live' : 'busy'); break;
     case 'agent.say':
       addLine({ text: p.text, say: true }); break;
@@ -280,16 +336,39 @@ function onEvent(ev) {
   }
   logEvent(ev);
   render();
+  scheduleTimings();
 }
 
 function stamp(ms) { const s = Math.floor(ms / 1000); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }
 
-function addLine(seg) {
+function addLine(seg, at) {
   const d = document.createElement('div');
   if (seg.say) d.innerHTML = `<span class="say">🗣 agent: </span>`;
   else d.innerHTML = `<span class="t">${stamp(seg.start_ms || 0)}</span>${seg.speaker ? `<span class="sp">${esc(seg.speaker)}:</span>` : ''}`;
   d.append(seg.text);
+  if (at) {
+    // Which agent turn picked this line up: the first turn that started after it.
+    d.dataset.at = Date.parse(at);
+    const b = document.createElement('span'); b.className = 'badge'; d.append(b);
+    tm.lineAts.push(+d.dataset.at);
+  }
   appendTimeline(d);
+  assignBadges();
+}
+function assignBadges() {
+  const starts = [...tm.turns.entries()].map(([n, t]) => [n, t.start]).sort((a, b) => a[1] - b[1]);
+  for (const d of $('transcript').querySelectorAll('div[data-at]')) {
+    const at = +d.dataset.at, b = d.querySelector('.badge');
+    const hit = starts.find(([, s]) => s >= at);
+    if (hit) { b.className = 'badge turn'; b.textContent = '→ turn ' + hit[0]; b.title = 'show in Agent trace'; b.onclick = () => showTurn(hit[0]); }
+    else { b.className = 'badge queued'; b.textContent = 'queued'; b.title = 'waiting for the next agent turn'; b.onclick = null; }
+  }
+}
+function showTurn(n) {
+  document.querySelector('.tabs button[data-tab="trace"]').click();
+  const h = $('turn-' + n); if (!h) return;
+  h.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  h.classList.add('flash'); setTimeout(() => h.classList.remove('flash'), 1200);
 }
 function addCanvasLine(text) { const d = document.createElement('div'); d.className = 'canvas'; d.textContent = '>> canvas: ' + text; appendTimeline(d); }
 function appendTimeline(d) { const t = $('transcript'); t.append(d); t.scrollTop = t.scrollHeight; }
@@ -320,7 +399,9 @@ function render() {
       if (!el) {
         c.querySelector('.empty')?.remove();
         el = document.createElement('div'); el.className = 'viz'; el.dataset.id = v.id;
-        el.innerHTML = '<img alt=""><pre class="nodata" hidden></pre><div class="status"></div><div class="meta"><b></b><span class="pill"></span></div>';
+        el.innerHTML = '<img alt=""><pre class="nodata" hidden></pre><div class="status"></div><div class="meta"><b></b><span class="row"><span class="pill"></span><button class="expand" title="Show full size">⤢</button></span></div>';
+        el.querySelector('.expand').onclick = (ev) => { ev.stopPropagation(); openViewer(state.viz.get(v.id)); };
+        el.ondblclick = () => openViewer(state.viz.get(v.id));
         el.querySelector('img').onerror = (ev) => { ev.target.alt = 'SVG failed to load: ' + ev.target.dataset.src; };
         el.onclick = () => setUserFocus(v.id);
         c.append(el);
@@ -358,6 +439,7 @@ function render() {
       el.querySelector('b').textContent = v.title;
       el.querySelector('b').title = topic ? 'topic: ' + topic.title : '';
       el.querySelector('.pill').textContent = `${v.id} · v${v.version}`;
+      el.querySelector('.expand').disabled = !url;
       el.classList.toggle('removed', !!v.removed);
       el.classList.toggle('agent-focus', state.agentFocus === v.id);
       el.classList.toggle('user-focus', state.userFocus === v.id);
@@ -385,9 +467,116 @@ async function setUserFocus(vizId) {
 
 async function sendLine(text, speaker) {
   text = text.trim(); if (!text || !sid) return;
+  lastLocalLine = Date.now();
   try { await api(`/api/sessions/${sid}/lines`, { speaker, text }); }
   catch (e) { logLocal('error', 'send line: ' + e.message); }
 }
+
+// ---- composer: speaker chips, send, send + flush, history ----
+let speaker = 'A', lastLocalLine = 0, sentHistory = [], histIdx = -1;
+function setSpeaker(sp) { speaker = sp; for (const b of $('spk').children) b.classList.toggle('on', b.dataset.sp === sp); }
+for (const b of $('spk').children) b.onclick = () => { setSpeaker(b.dataset.sp); $('line').focus(); };
+async function submitComposer(flush) {
+  const inp = $('line'), text = inp.value.trim(); if (!text) return;
+  sentHistory.push(text); histIdx = -1; inp.value = '';
+  await sendLine(text, speaker);
+  if (flush) api(`/api/sessions/${sid}/flush`, {}).catch(e => logLocal('error', e.message));
+  inp.focus();
+}
+function updateComposerStatus() {
+  const el = $('composerStatus'); if (!sid) { el.textContent = ''; return; }
+  const queued = $('transcript').querySelectorAll('.badge.queued').length;
+  const st = state.agentStatus || 'idle';
+  const busy = st !== 'idle' && st !== 'listening';
+  if (busy) el.textContent = `agent ${st}…` + (queued ? ` · ${queued} line(s) queued for the next turn` : '');
+  else if (queued && lastLocalLine) {
+    const left = 2.5 - (Date.now() - lastLocalLine) / 1000;
+    el.textContent = left > 0 ? `${queued} line(s) queued · turn fires in ${left.toFixed(1)}s (Shift+Enter to run now)` : `${queued} line(s) queued · turn starting…`;
+  } else el.textContent = queued ? `${queued} line(s) queued` : 'agent idle — say something';
+  $('sessTime').textContent = 'session ' + fmtDur(Date.now() - startedAt);
+}
+setInterval(updateComposerStatus, 200);
+
+// ---- timings ----
+let tm = freshTimings(), timingsQueued = false;
+function freshTimings() { return { turns: new Map(), steps: [], tools: new Map(), svg: new Map(), lineAts: [] }; }
+function trackTrace(e) {
+  const at = Date.parse(e.at);
+  let t = tm.turns.get(e.turn);
+  if (e.kind === 'turn.start') { t = { start: at, end: null, model: 0, tools: 0, steps: 0, done: false }; tm.turns.set(e.turn, t); assignBadges(); }
+  if (!t) return;
+  if (e.kind === 'model.response') {
+    tm.steps.push(e.duration_ms || 0); t.model += e.duration_ms || 0; t.steps++; t.end = at;
+    t.done = !(e.tool_calls && e.tool_calls.length) || !!e.error;
+  } else if (e.kind === 'tool.results') {
+    for (const r of e.tool_results || []) {
+      if (!tm.tools.has(r.name)) tm.tools.set(r.name, []);
+      tm.tools.get(r.name).push(r.duration_ms || 0); t.tools += r.duration_ms || 0;
+    }
+    t.end = at;
+  }
+  scheduleTimings();
+}
+function trackViz(v, at) {
+  const ts = Date.parse(at), job = tm.svg.get(v.id);
+  if (v.status === 'generating') { if (!job || job.end) tm.svg.set(v.id, { start: ts, end: null, failed: false }); }
+  else if (job && !job.end) { job.end = ts; job.failed = v.status === 'failed'; }
+}
+function scheduleTimings() { if (!timingsQueued) { timingsQueued = true; requestAnimationFrame(() => { timingsQueued = false; renderTimings(); }); } }
+function fmtDur(ms) {
+  if (ms == null || isNaN(ms)) return '—';
+  if (ms < 1000) return Math.round(ms) + 'ms';
+  if (ms < 60000) return (ms / 1000).toFixed(1) + 's';
+  const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+function stats(xs) { if (!xs.length) return null; const sum = xs.reduce((a, b) => a + b, 0); return { n: xs.length, avg: sum / xs.length, max: Math.max(...xs), sum }; }
+function renderTimings() {
+  const turns = [...tm.turns.values()].sort((a, b) => a.start - b.start);
+  if (!turns.length && !tm.svg.size) { $('timings').innerHTML = '<p class="hint">Turn, model, tool and SVG drawing times appear here.</p>'; return; }
+  const done = turns.filter(t => t.done && t.end);
+  // Wait = from the last line a turn picked up to the turn starting (debounce + queueing).
+  const waits = [], lines = [...tm.lineAts].sort((a, b) => a - b);
+  let prev = -Infinity;
+  for (const t of turns) { const mine = lines.filter(a => a > prev && a <= t.start); if (mine.length) waits.push(t.start - mine[mine.length - 1]); prev = t.start; }
+  const svgDone = [...tm.svg.values()].filter(j => j.end && !j.failed).map(j => j.end - j.start);
+  const svgFailed = [...tm.svg.values()].filter(j => j.failed).length;
+  const svgRunning = [...tm.svg.values()].filter(j => !j.end);
+  const rows = [];
+  const row = (label, st, cls = '', extra = '') => rows.push(`<tr class="${cls}"><td>${label}</td><td>${st ? st.n : 0}</td><td>${st ? fmtDur(st.avg) : '—'}</td><td>${st ? fmtDur(st.max) : '—'}</td><td>${st ? fmtDur(st.sum) : '—'}</td><td style="text-align:left;color:var(--muted)">${extra}</td></tr>`);
+  const running = turns.filter(t => !t.done);
+  row('Agent turns', stats(done.map(t => t.end - t.start)), '', running.length ? `${running.length} running` : '');
+  row('wait before turn', stats(waits), 'sub', 'last line → turn start');
+  row('model steps', stats(tm.steps), 'sub', `${(tm.steps.length / Math.max(turns.length, 1)).toFixed(1)} / turn`);
+  for (const [name, xs] of [...tm.tools.entries()].sort((a, b) => stats(b[1]).sum - stats(a[1]).sum)) row(esc(name), stats(xs), 'sub');
+  if (tm.svg.size) row('SVG drawing', stats(svgDone), svgRunning.length ? 'run' : '',
+    [svgRunning.length ? `${svgRunning.length} drawing (${svgRunning.map(j => fmtDur(Date.now() - j.start)).join(', ')})` : '', svgFailed ? `${svgFailed} failed` : ''].filter(Boolean).join(' · '));
+  const busy = done.reduce((a, t) => a + (t.end - t.start), 0), wall = Date.now() - startedAt;
+  $('timings').innerHTML = `<table><thead><tr><th></th><th>n</th><th>avg</th><th>max</th><th>total</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table>
+    <p class="hint" style="margin-top:6px">Agent busy ${fmtDur(busy)} of ${fmtDur(wall)} (${wall ? Math.round(100 * busy / wall) : 0}%) · model ${fmtDur(turns.reduce((a, t) => a + t.model, 0))} · tools ${fmtDur(turns.reduce((a, t) => a + t.tools, 0))} · SVG drawing runs in the background</p>`;
+}
+setInterval(() => { if ([...tm.svg.values()].some(j => !j.end)) scheduleTimings(); }, 1000);
+
+// ---- full-size SVG viewer ----
+function openViewer(v) {
+  const url = v.data && v.data.content_url; if (!url) return;
+  $('viewerTitle').textContent = `${v.title} · ${v.id} v${v.version}`;
+  $('viewerImg').src = url; $('viewerImg').alt = v.title; $('viewerOpen').href = url;
+  setViewerMode('fit');
+  $('viewer').showModal();
+}
+function setViewerMode(mode) {
+  const img = $('viewerImg'), dlg = $('viewer');
+  for (const b of $('viewerModes').children) b.classList.toggle('on', b.dataset.mode === mode);
+  dlg.classList.toggle('fit', mode === 'fit');
+  const apply = () => {
+    if (mode === 'fit') { img.style.width = img.style.height = ''; return; }
+    const k = +mode; img.style.width = (img.naturalWidth || 800) * k + 'px'; img.style.height = (img.naturalHeight || 600) * k + 'px';
+  };
+  img.complete ? apply() : (img.onload = apply);
+}
+for (const b of $('viewerModes').children) b.onclick = () => setViewerMode(b.dataset.mode);
+$('viewerClose').onclick = () => $('viewer').close();
+$('viewer').addEventListener('click', (e) => { if (e.target === $('viewer')) $('viewer').close(); });
 
 function parseScript(src, gap) {
   const re = /^\[\+?([\d.]+)s?\]\s*(?:([A-Za-z0-9_-]+):\s*)?(.+)$/;
@@ -396,23 +585,39 @@ function parseScript(src, gap) {
     let m = l.match(re);
     if (m) return { delay: parseFloat(m[1]) * 1000, speaker: m[2] || '', text: m[3] };
     m = l.match(sp);
-    return m ? { delay: gap, speaker: m[1], text: m[2] } : { delay: gap, speaker: $('speaker').value, text: l };
+    return m ? { delay: gap, speaker: m[1], text: m[2] } : { delay: gap, speaker, text: l };
   });
 }
 
+// Play and Step share a cursor, so you can pause, type your own lines, and continue.
+let cursor = 0;
+function scriptLines() { return parseScript($('script').value, parseFloat($('gap').value || '0') * 1000); }
+function updateNextLine() {
+  const lines = scriptLines(); cursor = Math.min(cursor, lines.length);
+  const ln = lines[cursor];
+  $('nextLine').textContent = ln ? `next ${cursor + 1}/${lines.length} · ${ln.speaker ? ln.speaker + ': ' : ''}${ln.text}` : (lines.length ? `end of script (${lines.length} lines)` : '');
+  $('nextLine').title = $('nextLine').textContent;
+  $('stepBtn').disabled = !sid || !ln;
+}
+async function step() {
+  const ln = scriptLines()[cursor]; if (!ln) return;
+  cursor++; updateNextLine();
+  await sendLine(ln.text, ln.speaker);
+}
 async function play() {
-  const lines = parseScript($('script').value, parseFloat($('gap').value || '0') * 1000);
   const token = playing = {};
   $('playBtn').disabled = true; $('stopBtn').disabled = false;
-  for (const [i, ln] of lines.entries()) {
-    $('playBtn').textContent = `Playing ${i + 1}/${lines.length}`;
+  for (;;) {
+    const lines = scriptLines(), ln = lines[cursor];
+    if (!ln) break;
+    $('playBtn').textContent = `Playing ${cursor + 1}/${lines.length}`;
     await new Promise(r => setTimeout(r, ln.delay));
     if (playing !== token) return;
-    await sendLine(ln.text, ln.speaker);
+    await step();
   }
   stopPlay();
 }
-function stopPlay() { playing = null; $('playBtn').textContent = 'Play'; $('playBtn').disabled = !sid; $('stopBtn').disabled = true; }
+function stopPlay() { playing = null; $('playBtn').textContent = cursor ? 'Resume' : 'Play'; $('playBtn').disabled = !sid; $('stopBtn').disabled = true; updateNextLine(); }
 
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
@@ -426,7 +631,21 @@ const SCRIPTS = {
 [+5.0s] B: Those look great. We should also budget for puppy training classes.
 [+5.0s] A: Let's check classes later — back to the breeds, let's look closely at the Poodle and French Bulldog.
 [+1.0s] B: Can we get more details on the Poodle? I mean the miniature size, not the standard.
-[+4.0s] A: Okay, so it barely sheds and it's really smart. What about the French Bulldog's details?`,
+[+4.0s] A: Okay, so it barely sheds and it's really smart. What about the French Bulldog's details?
+[+4.0s] B: Hmm, Frenchies shed more and they have breathing problems. Can we compare the Poodle and French Bulldog side by side?
+[+5.0s] A: The Poodle needs more exercise and grooming, but the Frenchie has more health issues.
+[+1.2s] B: Right, and what would each one actually cost us here in Berlin?
+[+5.0s] A: Wow, the breeder prices are high for both. Don't forget the Berlin dog tax, the Hundesteuer.
+[+1.0s] B: And the dog liability insurance, the Hundehaftpflicht, is mandatory in Berlin too.
+[+5.0s] A: So with grooming every six weeks, the Poodle costs more per month, but the Frenchie's vet bills could be bigger.
+[+1.0s] B: Let's add up the first-year cost in Berlin for both breeds.
+[+6.0s] A: Okay, the Miniature Poodle looks like the better fit for us overall.
+[+2.0s] B: Now can we go back to the puppy training classes? What do they cost in Berlin?
+[+5.0s] A: Group classes seem fine for a start. Do we need the Hundeführerschein too?
+[+5.0s] B: What about adopting from the Tierheim instead of a breeder? Do they ever have poodle mixes?
+[+5.0s] A: Add the adoption option to the cost comparison as a third column.
+[+5.0s] B: Great. And what do we need to buy before the puppy arrives — crate, bed, leash, that kind of thing?
+[+5.0s] A: Let's make that a checklist, sorted by what we need on day one.`,
   },
   'Trip — a week in Japan in spring': {
     seed: 'Two friends planning a 7-day trip to Japan in April.',
@@ -436,7 +655,16 @@ const SCRIPTS = {
 [+5.0s] B: How long is the shinkansen from Tokyo to Kyoto, and is the JR pass still worth it?
 [+5.0s] A: Let's also look at budget. What does a mid-range hotel cost per night in each city?
 [+5.0s] B: Okay, and for Kyoto I really want to see Fushimi Inari and Arashiyama.
-[+4.0s] A: Can we see a rough day-by-day plan for the Kyoto part?`,
+[+4.0s] A: Can we see a rough day-by-day plan for the Kyoto part?
+[+6.0s] B: Arashiyama in the morning makes sense, the bamboo grove gets packed by ten.
+[+4.0s] A: What about a day trip to Nara from Kyoto? How far is it?
+[+5.0s] B: Yes, add Nara to the plan, swap it with the second Kyoto temple day.
+[+5.0s] A: For Tokyo, I want one day for Shibuya and Harajuku, one for Asakusa and Ueno.
+[+4.0s] B: And maybe a day trip to Hakone to see Mount Fuji, if the weather is clear.
+[+5.0s] A: Can you put the Tokyo days in a plan too, like the Kyoto one?
+[+5.0s] B: Let's total it up — flights from Berlin, hotels, rail, food — for two people.
+[+5.0s] A: Hmm, that's more than I thought. Where could we save the most?
+[+5.0s] B: Okay, update the budget with a cheaper business hotel in Tokyo.`,
   },
   'Laptop — choosing a dev machine (comparison + update)': {
     seed: '',
@@ -445,7 +673,14 @@ const SCRIPTS = {
 [+5.0s] A: Battery life matters most to me, then weight.
 [+4.0s] B: Compare those three on battery, weight and price.
 [+6.0s] A: Actually drop the ThinkPad and add the Dell XPS 14 instead.
-[+5.0s] B: And how much RAM do I really need for Docker and a few VMs?`,
+[+5.0s] B: And how much RAM do I really need for Docker and a few VMs?
+[+5.0s] A: Thirty-two gigs then. Update the comparison with the thirty-two gig configs and their prices.
+[+5.0s] B: What about the screens? I stare at code all day, brightness and resolution matter.
+[+5.0s] A: Add a screen row to the comparison.
+[+5.0s] B: The Framework is repairable though, that counts for something long term.
+[+4.0s] A: How do they compare on Linux support? I'd want to dual boot.
+[+5.0s] B: Okay, I think it's between the MacBook and the Framework. Highlight those two.
+[+5.0s] A: Let's go with the MacBook Pro. When is the next refresh expected, should I wait?`,
   },
   'Topic hopping — switch away and come back': {
     seed: '',
@@ -453,7 +688,12 @@ const SCRIPTS = {
 [+5.0s] B: Interesting. Totally different question — how do heat pumps compare to gas boilers on running cost?
 [+5.0s] A: Right, and what's the installation cost of a heat pump in Germany?
 [+5.0s] B: Going back to the cities — which of those has grown fastest in the last ten years?
-[+4.0s] A: Can you highlight London and Paris on that city chart?`,
+[+4.0s] A: Can you highlight London and Paris on that city chart?
+[+5.0s] B: Back to heat pumps — are there subsidies in Germany? I heard about the KfW grant.
+[+5.0s] A: So with the subsidy, how many years until it pays off versus the gas boiler?
+[+5.0s] B: Okay, new thing: what's the tallest building in each of those European cities?
+[+5.0s] A: Remove the population growth chart, we don't need it anymore.
+[+5.0s] B: And show the heat pump payback as a simple timeline.`,
   },
   'Smoke test — 3 quick lines': {
     seed: '',
@@ -466,13 +706,19 @@ A: Show it as a chart.`,
     lines: `A: Hey, how was your weekend?
 B: Pretty good, we just stayed home mostly.
 A: Nice. Did you finally fix the bike?
-B: Not yet, maybe next week.`,
+B: Not yet, maybe next week.
+A: The weather was terrible anyway.
+B: Yeah, it rained all Sunday. We watched movies.
+A: Anything good?
+B: An old one, nothing special. Coffee?
+A: Sure, let's grab one before the meeting.`,
   },
 };
 function loadPreset(name) {
   const p = SCRIPTS[name]; if (!p) return;
   $('script').value = p.lines;
   if (p.seed && !sid) $('seed').value = p.seed;
+  stopPlay(); cursor = 0; stopPlay();
 }
 for (const name of Object.keys(SCRIPTS)) $('preset').append(new Option(name, name));
 $('preset').onchange = (e) => loadPreset(e.target.value);
@@ -480,8 +726,8 @@ loadPreset(Object.keys(SCRIPTS)[0]);
 
 $('newBtn').onclick = newSession;
 $('refetchTrace').onclick = refetchTrace;
-for (const b of document.querySelectorAll('.tabs button')) b.onclick = () => {
-  for (const o of document.querySelectorAll('.tabs button')) o.classList.toggle('on', o === b);
+for (const b of document.querySelectorAll('.tabs:not(.modes) button')) b.onclick = () => {
+  for (const o of document.querySelectorAll('.tabs:not(.modes) button')) o.classList.toggle('on', o === b);
   $('trace').hidden = b.dataset.tab !== 'trace'; $('log').hidden = b.dataset.tab !== 'log';
   $('hideTLabel').hidden = b.dataset.tab !== 'log'; $('refetchTrace').hidden = b.dataset.tab !== 'trace';
 };
@@ -490,9 +736,22 @@ $('flushBtn').onclick = () => sid && api(`/api/sessions/${sid}/flush`, {}).catch
 $('focusClear').onclick = () => sid && api(`/api/sessions/${sid}/focus`, { viz_id: null }).then(() => { state.userFocus = null; render(); });
 $('playBtn').onclick = play;
 $('stopBtn').onclick = stopPlay;
+$('stepBtn').onclick = step;
+$('resetBtn').onclick = () => { stopPlay(); cursor = 0; stopPlay(); };
+$('script').addEventListener('input', updateNextLine);
+$('sendBtn').onclick = () => submitComposer(false);
 $('line').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') { e.preventDefault(); sendLine(e.target.value, $('speaker').value); e.target.value = ''; }
-  if (e.key === 'Tab') { e.preventDefault(); const s = $('speaker'); s.selectedIndex = (s.selectedIndex + 1) % s.options.length; }
+  if (e.key === 'Enter') { e.preventDefault(); submitComposer(e.shiftKey); }
+  if (e.key === 'Tab') {
+    e.preventDefault(); const order = [...$('spk').children].map(b => b.dataset.sp);
+    setSpeaker(order[(order.indexOf(speaker) + (e.shiftKey ? order.length - 1 : 1)) % order.length]);
+  }
+  if (e.key === 'ArrowUp' && sentHistory.length && (!e.target.value || histIdx >= 0)) {
+    e.preventDefault(); histIdx = histIdx < 0 ? sentHistory.length - 1 : Math.max(0, histIdx - 1); e.target.value = sentHistory[histIdx];
+  }
+  if (e.key === 'ArrowDown' && histIdx >= 0) {
+    e.preventDefault(); histIdx++; if (histIdx >= sentHistory.length) { histIdx = -1; e.target.value = ''; } else e.target.value = sentHistory[histIdx];
+  }
 });
 </script>
 </body>

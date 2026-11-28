@@ -354,8 +354,9 @@ func (l *Loop) executeTurn(seenSeq int64) int64 {
 		results := make([]ToolResult, 0, len(resp.ToolCalls))
 		for _, tc := range resp.ToolCalls {
 			l.updateStatusForTool(turnCtx, tc.Name)
+			callStart := time.Now()
 			out, callErr := l.tools.Call(turnCtx, sessionID, tc.Name, tc.Args)
-			result := ToolResult{CallID: tc.ID, Name: tc.Name}
+			result := ToolResult{CallID: tc.ID, Name: tc.Name, DurationMs: time.Since(callStart).Milliseconds()}
 			if callErr != nil {
 				l.cfg.Logger.Info("tool call returned error to model", "session_id", sessionID, "tool", tc.Name, "error", callErr)
 				result.Error = callErr.Error()

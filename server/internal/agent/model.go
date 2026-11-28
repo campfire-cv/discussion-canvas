@@ -30,6 +30,8 @@ type ToolResult struct {
 	Output    json.RawMessage `json:"output,omitempty"`
 	Error     string          `json:"error,omitempty"`
 	ErrorCode string          `json:"error_code,omitempty"`
+	// DurationMs is how long the tool handler ran (for traces; not sent to the model).
+	DurationMs int64 `json:"duration_ms,omitempty"`
 }
 
 // Message is one entry in the current turn's message history.
