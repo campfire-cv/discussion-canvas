@@ -9,6 +9,8 @@
 #   ./run-local.sh -w     # stop the stack and wipe mongo + asset volumes
 #
 # Secrets come from .env (copied from .env.example on first run).
+# web/package.json changed since the last run? the web container's node_modules is
+# rebuilt automatically; nothing to install on the host.
 set -e
 cd "$(dirname "$0")"
 
@@ -68,8 +70,24 @@ fi
 
 [ -n "$BENCH" ] && SERVICES+=(bench)
 
+# The web container keeps its node_modules in an anonymous volume (see web/Dockerfile),
+# and compose hands that volume to the recreated container — so --build alone installs
+# new dependencies into the image where Vite never sees them ("Failed to resolve import").
+# Renew it when the manifests change. -V touches anonymous volumes only; mongo-data and
+# assets are named, so they are never affected. The stamp is gitignored via *.local.
+RENEW=()
+WEB_STAMP=.web-deps.local
+if [[ " ${SERVICES[*]} " == *" web "* ]]; then
+  deps=$(cat web/package.json web/package-lock.json 2>/dev/null | shasum | cut -d' ' -f1)
+  if [ "$deps" != "$(cat "$WEB_STAMP" 2>/dev/null)" ]; then
+    echo "→ web dependencies changed; reinstalling in the web container"
+    RENEW=(-V)
+  fi
+fi
+
 echo "→ docker compose up: ${SERVICES[*]}"
-docker compose up -d --build "${SERVICES[@]}"
+docker compose up -d --build "${RENEW[@]}" "${SERVICES[@]}"
+[ -n "${deps:-}" ] && printf '%s' "$deps" >"$WEB_STAMP"
 
 SERVER_URL="http://localhost:${SERVER_PORT:-8080}"
 printf "→ waiting for %s/api/health " "$SERVER_URL"
