@@ -2,7 +2,7 @@ import { useId, useMemo } from 'react'
 import type { InfographicData, InfographicIcon, VizStatus } from '../ws/protocol'
 import {
   drawingSize, drawingTop, infographicWidth, positionInfographic, wrap,
-  illustratedLabelY, type Chart, type Frame, type Header, type Matrix, type TextLines,
+  cardIconSize, illustratedLabelY, type Chart, type Frame, type Header, type Matrix, type TextLines,
 } from './infographicLayout'
 import './infographic.css'
 
@@ -209,6 +209,9 @@ export function Infographic({ title, data, status, statusDetail }: Props) {
         const icon = item.icon_id ? icons.get(item.icon_id) : undefined
         if (illustrated) {
           const center = width / 2
+          // Step badges already number the path; drop "1." / "Step 1:" from labels.
+          const label = marker ? item.label.replace(/^\s*(step\s*)?\d+\s*[.):-]\s*/i, '') : item.label
+          const labelLines = wrap(label, width / 8, 1, 2).length
           return (
             <g key={item.id} transform={`translate(${x},${y})`} className="infographic-illustrated">
               <title>{[item.label, item.description].filter(Boolean).join('\n')}</title>
@@ -223,15 +226,15 @@ export function Infographic({ title, data, status, statusDetail }: Props) {
                   <text textAnchor="middle" dominantBaseline="central" className="infographic-marker">{marker}</text>
                 </g>
               )}
-              <TextBlock text={item.label} x={center} y={illustratedLabelY} columns={width / 8} rows={2} centered className="infographic-label" />
+              <TextBlock text={label} x={center} y={illustratedLabelY} columns={width / 8} rows={2} centered className="infographic-label" />
               {item.description && (
-                <TextBlock text={item.description} x={center} y={illustratedLabelY + 36} columns={width / 6.8} centered className="infographic-small" />
+                <TextBlock text={item.description} x={center} y={illustratedLabelY + labelLines * 20 + 4} columns={width / 6.6} rows={3} centered className="infographic-small" />
               )}
             </g>
           )
         }
         const date = data?.layout === 'timeline' ? item.date : undefined
-        const textX = icon ? 76 : 16
+        const textX = item.icon_id ? cardIconSize + 28 : 16
         const textWidth = width - textX - 16
         return (
           <g key={item.id} transform={`translate(${x},${y})`}>
@@ -243,7 +246,7 @@ export function Infographic({ title, data, status, statusDetail }: Props) {
               </g>
             )}
             <rect width={width} height={height} rx={12} className="infographic-card" />
-            {item.icon_id && <Drawing icon={icon} frame={{ x: 12, y: 12, width: 56, height: 56 }} label={item.label} radius={10} />}
+            {item.icon_id && <Drawing icon={icon} frame={{ x: 14, y: 14, width: cardIconSize, height: cardIconSize }} label={item.label} radius={12} />}
             <TextBlock text={item.label} x={textX} y={34} columns={textWidth / 9} className="infographic-label" />
             {date && <TextBlock text={date} x={textX} y={54} columns={textWidth / 7} className="infographic-date" />}
             {item.description && (

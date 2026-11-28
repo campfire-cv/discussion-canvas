@@ -1,8 +1,9 @@
 // Dev-only gallery of infographic layouts: open /fixtures.html on the Vite dev server.
 /* eslint-disable react-refresh/only-export-components -- page entry, not a component module */
+import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '../index.css'
-import type { InfographicData, InfographicIcon } from '../ws/protocol'
+import type { InfographicData, InfographicIcon, Viz, VizStatus } from '../ws/protocol'
 import { positionInfographic } from './infographicLayout'
 import { Infographic } from './Infographic'
 
@@ -97,14 +98,36 @@ const fixtures: { title: string; data: InfographicData }[] = [
   },
 ]
 
+type Shown = { title: string; data: InfographicData; status?: VizStatus }
+
+/** `?sessions=id,id` shows the live infographics of those sessions (via the /api proxy). */
+async function loadSessions(ids: string[]): Promise<Shown[]> {
+  const shown: Shown[] = []
+  for (const id of ids) {
+    const res = await fetch(`/api/sessions/${id}`)
+    const { snapshot } = await res.json() as { snapshot: { visualizations?: Viz[] } }
+    for (const viz of snapshot.visualizations ?? []) {
+      const data = viz.data as InfographicData | undefined
+      if (viz.kind === 'infographic' && !viz.removed && data?.items?.length) shown.push({ title: viz.title, data, status: viz.status })
+    }
+  }
+  return shown
+}
+
 function Gallery() {
+  const sessions = new URLSearchParams(location.search).get('sessions')
+  const [live, setLive] = useState<Shown[]>()
+  useEffect(() => {
+    if (sessions) void loadSessions(sessions.split(',').filter(Boolean)).then(setLive)
+  }, [sessions])
+  const shown: Shown[] = sessions ? live ?? [] : fixtures
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 32, padding: 32, alignItems: 'flex-start' }}>
-      {fixtures.map(({ title, data }) => {
+      {shown.map(({ title, data, status }) => {
         const { width, height } = positionInfographic(data, title)
         return (
           <div key={title} style={{ width, height }}>
-            <Infographic title={title} data={data} status="ready" />
+            <Infographic title={title} data={data} status={status ?? 'ready'} />
           </div>
         )
       })}

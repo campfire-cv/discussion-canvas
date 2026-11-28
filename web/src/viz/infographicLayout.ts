@@ -104,7 +104,9 @@ export const infographicWidth = 640
 export const drawingSize = 132
 export const drawingTop = 8
 export const illustratedLabelY = drawingTop + drawingSize + 26
-const illustratedHeight = illustratedLabelY + 46
+/** Two label lines and up to three description lines under each drawing. */
+const illustratedHeight = illustratedLabelY + 2 * 20 + 3 * 17 + 10
+export const cardIconSize = 80
 const padding = 24
 const gap = 16
 const heroHeight = 260
@@ -155,6 +157,9 @@ const iconOf = (data: InfographicData, id?: string) => (id ? data.icons.find((ic
 
 const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 })
 export const formatNumber = (v: number) => numberFormat.format(v)
+const compactFormat = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
+/** Large magnitudes read as 45K / 1.2M so ticks and value labels stay short. */
+const formatterFor = (magnitude: number) => (magnitude >= 10_000 ? (v: number) => compactFormat.format(v) : formatNumber)
 
 function header(data: InfographicData, title: string, width: number): Header {
   const textWidth = width - 2 * padding
@@ -279,7 +284,7 @@ export function positionInfographic(data: InfographicData, title = ''): Infograp
   const columns = layout === 'quadrant' ? 2 : 1
   const indent = timeline ? 44 : 0
   const cardWidth = (bodyWidth - (columns - 1) * gap - indent) / columns
-  const cardHeight = funnel ? 122 : 106
+  const cardHeight = funnel ? 122 : items.some((item) => item.icon_id) ? cardIconSize + 28 : 106
   const high = Math.max(0, ...items.map((item) => item.value ?? 0)) || 1
   const funnelScale = scaleLinear([0, high], [0, cardWidth - 32])
   const positions = items.map((item, i): PositionedItem => ({
@@ -325,15 +330,21 @@ function positionChart(data: InfographicData, title: string): InfographicLayout 
   const iconSize = 60
   const labelWidth = 208
   const plotX0 = padding + labelWidth + 16
-  const plotX1 = width - padding - 78
   const all = data.items.flatMap((item) => measures(data, item))
   const numbers = all.flatMap((m) => [m.value, m.low, m.high]).filter((v): v is number => v !== undefined)
   const min = Math.min(...numbers)
   const max = Math.max(...numbers)
+  const format = formatterFor(Math.max(Math.abs(min), Math.abs(max)))
+  // Leave room right of the plot for the longest value label so none overflows the card.
+  const longest = Math.max(...all.map((m) => {
+    const range = m.low !== undefined && m.high !== undefined ? `${format(m.low)}–${format(m.high)}` : ''
+    return Array.from(m.value !== undefined ? `${format(m.value)}  (${range})` : range).length
+  }))
+  const plotX1 = width - padding - Math.max(48, longest * 7.4 + 14)
   // Bars always start at zero; ranges do too unless every interval sits far from it.
   const fromZero = data.layout === 'bar' || min <= 0 || min < max * 0.5
   const x = scaleLinear([fromZero ? Math.min(0, min) : min, Math.max(fromZero ? 0 : max, max)], [plotX0, plotX1]).nice(5)
-  const ticks = x.ticks(5).map((t) => ({ x: x(t), label: formatNumber(t) }))
+  const ticks = x.ticks(5).map((t) => ({ x: x(t), label: format(t) }))
   const axisY = head.bottom + 4
   const laneHeight = 14
   const laneGap = 6
@@ -359,8 +370,8 @@ function positionChart(data: InfographicData, title: string): InfographicLayout 
       const whisker = !interval && hasRange ? [x(m.low!), x(m.high!)] as [number, number] : undefined
       const x0 = interval ? x(m.low!) : data.layout === 'range' ? x(point!) : x(Math.min(0, point!))
       const x1 = interval ? x(m.high!) : data.layout === 'range' ? x(point!) : x(Math.max(0, point!))
-      const range = hasRange ? `${formatNumber(m.low!)}–${formatNumber(m.high!)}` : ''
-      const text = interval ? range : whisker ? `${formatNumber(point!)}  (${range})` : formatNumber(point!)
+      const range = hasRange ? `${format(m.low!)}–${format(m.high!)}` : ''
+      const text = interval ? range : whisker ? `${format(point!)}  (${range})` : format(point!)
       const end = Math.max(x1, whisker?.[1] ?? x1)
       return {
         series: m.series,

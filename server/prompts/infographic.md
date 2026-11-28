@@ -30,7 +30,8 @@ field can carry them. Use the `design_brief` to steer layout and illustration st
 - `list` — only for a genuine unordered collection with nothing to measure or rank.
 
 Use 2–12 items with short labels (≤ 28 characters) in the speaker's language. Descriptions are
-optional short phrases, never a second label. Use the supplied findings for researched facts and
+optional short phrases, never a second label; under drawings (steps, parts, illustrated lists)
+keep them to about 12 words. Don't number step labels — the path numbers them. Use the supplied findings for researched facts and
 the request for what the speaker said. Put measure, unit, date and population in the title,
 description or unit. When figures are unknown, choose a qualitative layout instead of guessing.
 
