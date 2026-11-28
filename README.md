@@ -5,7 +5,8 @@ agent listens in, figures out what you're discussing, researches it, and keeps a
 D3 visualizations in sync with the conversation.
 
 > Status: empty scaffold. Only docs and config exist so far — see [CLAUDE.md](CLAUDE.md) for the
-> architecture and conventions to build against.
+> architecture and conventions to build against, and [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md)
+> for the work-package plan to hand to agents.
 
 ## How it works
 

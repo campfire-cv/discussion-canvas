@@ -1,6 +1,7 @@
 # CLAUDE.md — agent context for Discussion Canvas
 
 Read this before changing code. Keep it current when architecture or conventions change.
+Building a piece of the system? Pick a work package in [`docs/IMPLEMENTATION.md`](docs/IMPLEMENTATION.md).
 
 ## What this is
 
@@ -52,6 +53,7 @@ visualization has a stable id so the agent can later focus, update, replace or r
 | `remove_viz(viz_id)` | Remove from canvas (kept in history) |
 | `focus_viz(viz_id)` | Ask FE to bring a viz into focus |
 | `get_canvas_state()` | Current topics, displayed viz ids/titles/kinds, focus |
+| `generate_svg(topic_id, title, prompt, style?, series?, steps?)` | F13 SVG → sanitize → blob + asset → `svg` viz; returns `{asset_id, viz_id}` |
 
 Agent behaviour rules live in the system prompt, `server/prompts/system.md`.
 
