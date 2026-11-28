@@ -19,7 +19,7 @@ GET  /api/sessions/{id}/assets/{assetId}/content                 each image asse
 | --- | --- |
 | `POST /api/sessions` | New canvas. Body optional: `{}` = blank, or `{ title?, context?: { text?, urls? } }`. `201` → `Session` (`id`, `title`, `status`, `context`, `ws_url`, counts). |
 | `GET /api/sessions/{id}` | Reopen a canvas (route on the id; e.g. `/c/{id}`). `404` if unknown. |
-| `GET /api/sessions?limit=20&cursor=` | Session list, newest first → `{ items, next_cursor }`. |
+| `GET /api/sessions?limit=20&cursor=` | Earlier canvases, newest first → `{ items: SessionSummary[], next_cursor }` (`null` on the last page). Client: `listSessions()` in `web/src/session/api.ts`. Open one = `GET /api/sessions/{id}` + WS. Untitled canvases take their first topic's title. |
 | `GET /api/sessions/{id}/canvas` | Full snapshot (same payload as `canvas.snapshot`), for resync. |
 
 Errors: `{ "error": { "code", "message" } }` with 400 / 404 / 409.

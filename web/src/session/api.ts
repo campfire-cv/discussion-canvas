@@ -21,8 +21,8 @@ export type SessionContext = {
 
 export type SessionStatus = 'idle' | 'listening' | 'ended'
 
-/** `Session` in `api/openapi.yaml`. */
-export type Session = {
+/** `SessionSummary` in `api/openapi.yaml` — one row of the session list. */
+export type SessionSummary = {
   id: string
   title: string
   status: SessionStatus
@@ -30,6 +30,16 @@ export type Session = {
   updated_at: string
   topic_count: number
   viz_count: number
+}
+
+/** A page of `GET /api/sessions`; `next_cursor` is null on the last page. */
+export type SessionPage = {
+  items: SessionSummary[]
+  next_cursor: string | null
+}
+
+/** `Session` in `api/openapi.yaml`. */
+export type Session = SessionSummary & {
   context: ContextEntry[]
   /** Path of the session WebSocket, e.g. `/ws/sessions/s_8f2kq1`. */
   ws_url: string
@@ -82,6 +92,18 @@ export function createSession(init: { title?: string; context?: SessionContext }
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(init),
   })
+}
+
+/**
+ * `GET /api/sessions` — earlier canvases, newest first. Pass the previous
+ * page's `next_cursor` to get the next page. Open one with `getSession(id)`.
+ */
+export function listSessions(opts: { limit?: number; cursor?: string } = {}): Promise<SessionPage> {
+  const q = new URLSearchParams()
+  if (opts.limit !== undefined) q.set('limit', String(opts.limit))
+  if (opts.cursor) q.set('cursor', opts.cursor)
+  const qs = q.toString()
+  return request<SessionPage>('/api/sessions' + (qs ? '?' + qs : ''))
 }
 
 /** `GET /api/sessions/{id}` — reopen a canvas. Rejects with 404 if unknown. */

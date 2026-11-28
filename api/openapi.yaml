@@ -67,6 +67,10 @@ paths:
       tags: [sessions]
       operationId: listSessions
       summary: List discussion canvases, newest first
+      description: |
+        For a "recent canvases" picker. Items are `SessionSummary` (no context). Page with `limit` +
+        `next_cursor`; `next_cursor` is `null` on the last page. Open one with
+        `GET /api/sessions/{sessionId}` + the WebSocket, which sends a `canvas.snapshot`.
       parameters:
         - name: limit
           in: query
@@ -688,7 +692,11 @@ components:
       required: [id, title, status, created_at, updated_at, topic_count, viz_count]
       properties:
         id: { $ref: "#/components/schemas/SessionIdValue" }
-        title: { type: string, description: Agent-generated if not provided }
+        title:
+          type: string
+          description: |
+            As given at creation. A session created without one is titled `Untitled discussion`
+            until the agent sets its first topic, whose title it then takes.
         status: { $ref: "#/components/schemas/SessionStatus" }
         created_at: { $ref: "#/components/schemas/Timestamp" }
         updated_at: { $ref: "#/components/schemas/Timestamp" }

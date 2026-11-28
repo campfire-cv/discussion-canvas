@@ -165,3 +165,29 @@ func TestEngineConcurrentSeqMonotonic(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+func TestUntitledSessionTakesFirstTopicTitle(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct{ given, want string }{
+		{"", "Dog breeds"},
+		{"My canvas", "My canvas"},
+	} {
+		st := store.NewMem()
+		eng, err := canvas.CreateSession(ctx, st, tc.given, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, title := range []string{"Dog breeds", "Cat breeds"} {
+			if _, err := eng.SetTopic(ctx, title, "", ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		stored, err := st.GetSession(ctx, eng.Session().ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if eng.Session().Title != tc.want || stored.Title != tc.want {
+			t.Errorf("given %q: engine %q, stored %q, want %q", tc.given, eng.Session().Title, stored.Title, tc.want)
+		}
+	}
+}

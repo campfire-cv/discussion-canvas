@@ -162,12 +162,16 @@ func NewEngine(ctx context.Context, st Store, sessionID string) (*Engine, error)
 	return e, nil
 }
 
+// UntitledSession is the title of a session created without one. The first
+// topic the agent sets replaces it.
+const UntitledSession = "Untitled discussion"
+
 // CreateSession creates a new session in Store and returns its Engine.
 func CreateSession(ctx context.Context, st Store, title string, seed *SessionContext) (*Engine, error) {
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	sid := ids.NewSession()
 	if strings.TrimSpace(title) == "" {
-		title = "Untitled discussion"
+		title = UntitledSession
 	}
 	ctxEntries := []ContextEntry{}
 	if seed != nil && (strings.TrimSpace(seed.Text) != "" || len(seed.URLs) > 0) {
@@ -414,6 +418,11 @@ func (e *Engine) SetTopic(ctx context.Context, title, summary, parentID string) 
 		e.topics = append(e.topics, t)
 		e.session.TopicCount = len(e.topics)
 		e.session.UpdatedAt = now
+		if t := strings.TrimSpace(e.session.Title); t == "" || t == UntitledSession {
+			// An untitled canvas takes its first topic's title, so session
+			// lists have something to show.
+			e.session.Title = title
+		}
 		if err := e.store.UpdateSession(ctx, &e.session); err != nil {
 			return Topic{}, fmt.Errorf("update session topic count: %w", err)
 		}
