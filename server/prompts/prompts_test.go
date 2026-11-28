@@ -12,6 +12,9 @@ func TestSystemNotEmpty(t *testing.T) {
 	if !strings.Contains(HTMLVisualizer(), "render_html_page") {
 		t.Fatal("html-visualizer prompt missing expected content")
 	}
+	if !strings.Contains(Infographic(), "render_infographic") {
+		t.Fatal("infographic prompt missing expected content")
+	}
 }
 
 func TestRenderTurn(t *testing.T) {

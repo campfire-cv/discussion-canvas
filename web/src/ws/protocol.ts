@@ -44,7 +44,7 @@ export type VizStatus = 'ready' | 'generating' | 'failed'
 
 export type Source = { url: string; title?: string }
 
-/** `Visualization` in `api/openapi.yaml`. Only `kind: "svg"` exists today. */
+/** `Visualization` in `api/openapi.yaml`. Data is interpreted by kind. */
 export type Viz = {
   id: string
   topic_id: string
@@ -75,6 +75,33 @@ export type SvgVizData = {
   alt?: string
   width?: number
   height?: number
+}
+
+export type InfographicItem = {
+  id: string
+  label: string
+  description?: string
+  value?: number
+  date?: string
+  parent_id?: string
+  icon_id?: string
+}
+
+export type InfographicData = {
+  layout: 'list' | 'steps' | 'comparison' | 'quadrant' | 'funnel' | 'timeline' | 'hierarchy' | 'bar'
+  description?: string
+  unit?: string
+  items: InfographicItem[]
+  icons: InfographicIcon[]
+}
+
+export type InfographicIcon = {
+  id: string
+  asset_id: string
+  content_url: string
+  status: VizStatus
+  alt?: string
+  error?: string
 }
 
 export type VizPlacement = {

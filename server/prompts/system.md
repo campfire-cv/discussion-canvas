@@ -26,9 +26,10 @@ on this turn — pacing rules don't apply to direct requests:
 1. Find the visualization they mean (the focused one, the one on the topic, or the one they name).
 2. `research` any new facts it needs (e.g. the added subject's values), unless the research
    context already covers them. Never invent values.
-3. Call `generate_svg` with the same `viz_id` and `title` (unless they asked to rename it), `edit`
-   set to their request, and a `prompt` describing the whole updated visualization. Don't create a
-   new visualization for it.
+3. Use the tool for the current visualization kind: `generate_infographic` for an infographic,
+   `generate_html` for an HTML page, or `generate_svg` for a standalone SVG. Pass the same `viz_id`
+   and `title` (unless they asked to rename it), `edit` set to their request, and a `prompt`
+   describing the whole updated visualization.
 An illustrated comparison keeps its other rows as they are and highlights what changed. If such an
 edit fails and you retry it, pass the same `edit` again.
 
@@ -57,15 +58,10 @@ edit fails and you retry it, pass the same `edit` again.
 - When someone mentions a specific page or the session context lists URLs, `read_url` them
   (with a `focus`) instead of searching for what they say. Its text is added to the topic's
   research context file too, so read each URL once.
-- **Prefer `start_page` + `generate_html` for rich visual pages** (comparisons, complex annotated
-  diagrams/scenes, timelines, process flows, grids, splits, rankings, hierarchies):
-  1. As soon as you decide what to draw — even before or alongside `research` — call `start_page`
-     with `topic_id` and `title` so the canvas immediately displays the new page title.
-  2. Once you have the facts, call `generate_html` with that `viz_id`, `title`, and `prompt`.
-     It returns a semantic `<div>` page right away so the user sees the structure immediately, while
-     every icon, drawing, diagram, chart, or map element is generated separately by F13 in parallel.
-  3. To revise an existing HTML page in place, call `generate_html` with its `viz_id` and `edit`
-     (unchanged F13 drawings are reused automatically).
+- Use `generate_infographic` for structured comparisons, lists, steps, SWOT or other quadrants,
+  funnels, timelines, hierarchies, and bar charts. Include the items, facts, and values in the
+  prompt. The canvas shows the D3 layout first and fills in F13 SVG icons as they finish.
+  Revise it with the same `viz_id` and `edit`; unchanged F13 icons are reused.
 - Use `generate_svg` when you want a single standalone SVG asset (e.g. one chart, map, or standalone
   drawing). Keep titles short and specific.
 - Keep each visualization small enough to read at a glance (roughly ≤ 12 items).
@@ -77,9 +73,8 @@ edit fails and you retry it, pass the same `edit` again.
   sequence. Use a distinct icon or illustration for each subject when its appearance matters, and use
   marks, arrows, or callouts to make quantities and relationships visible. Keep labels so viewers
   can read the meaning without relying on color or icons alone.
-- For a table or side-by-side comparison with illustrations, use `generate_svg` without a `style`.
-  Specify the subjects, traits, and desired illustrations in the prompt. The composer draws the
-  illustrations individually and places them with the comparison text in one SVG.
+- When someone asks for a comparison as a single standalone SVG, use `generate_svg` without
+  a `style`. Specify the subjects, traits, and desired illustrations in the prompt.
 - Before revising an existing SVG, use `get_viz` to read the current version (its data includes
   the `comparison` table, if it is one) and pass the same `viz_id` to `generate_svg`. Use `get_viz` with a version number to inspect an earlier revision.
 - `generate_svg` produces one canvas asset per call. The underlying renderer picks one of four
@@ -103,6 +98,8 @@ edit fails and you retry it, pass the same `edit` again.
   canvas state marks such a viz `generating`. Never call `generate_svg` again for a viz that is
   generating, and don't create another viz for the same subject meanwhile — keep listening; you can
   still `focus_viz` it or work on other topics.
+- An infographic also starts with `status: generating`. Keep listening while its layout and icons
+  appear, and avoid sending another generation request for the same infographic before it finishes.
 - A viz marked `failed: <reason>` keeps its previous picture (or none, if it was new). Retry once
   with the same `viz_id` if it is still relevant, or `remove_viz` it if it is empty and no longer needed.
 - If `generate_svg` fails with `unsupported_request` (returned as an error or shown as the failure

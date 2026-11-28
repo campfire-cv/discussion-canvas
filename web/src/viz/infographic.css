@@ -1,0 +1,17 @@
+.infographic {
+  display: block;
+  width: 100%;
+  height: 100%;
+  font-family: inherit;
+}
+
+.infographic-bg { fill: #eef2f6; }
+.infographic-card { fill: #fff; stroke: #d7e0e8; }
+.infographic-title { fill: #182837; font-size: 26px; font-weight: 650; }
+.infographic-label { fill: #182837; font-size: 17px; font-weight: 650; }
+.infographic-detail { fill: #42566a; font-size: 14px; }
+.infographic-date { fill: #235589; font-size: 13px; font-weight: 650; }
+.infographic-marker { fill: #fff; font-size: 12px; font-weight: 700; }
+.infographic-link { fill: none; stroke: #8bacc5; stroke-width: 2; }
+.infographic-slot, .infographic-track { fill: #e3ebf2; }
+.infographic-accent { fill: #28669a; }

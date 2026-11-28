@@ -1,8 +1,9 @@
 import { atom } from 'jotai'
-import type { CanvasSnapshot, SvgVizData, Viz } from '../ws/protocol'
+import type { CanvasSnapshot, InfographicData, SvgVizData, Viz } from '../ws/protocol'
+import { infographicWidth, positionInfographic } from '../viz/infographicLayout'
 import { flyTo } from './flight'
 import { placeRightOf } from './layout'
-import type { CanvasItem } from './types'
+import type { CanvasItem, CanvasPicture } from './types'
 import { fitTo, type Viewport, type ViewSize } from './viewport'
 
 /**
@@ -26,7 +27,7 @@ import { fitTo, type Viewport, type ViewSize } from './viewport'
  */
 
 /**
- * Every SVG on the canvas. Array order is z-order: the last one is on top.
+ * Every visualization on the canvas. Array order is z-order: the last one is on top.
  *
  * Starts empty and only fills from server events.
  */
@@ -74,16 +75,30 @@ const DEFAULT_SIZE = { width: 480, height: 320 }
 /**
  * The displayable part of a viz, or null when there is nothing to show yet.
  *
- * A removed viz is gone; so is one whose first version is still being drawn
- * (`status: "generating"` with empty `data`) or that failed. A viz being
- * *edited* still carries its previous `content_url`, so it keeps showing the
- * old picture until the new one lands rather than blinking out.
+ * Existing SVGs keep showing their current asset during edits. Infographics
+ * can display a placeholder or a partially completed layout.
  */
-function picture(viz: Viz): { url: string; width: number; height: number; title: string } | null {
+function picture(viz: Viz): CanvasPicture | null {
   if (viz.removed) return null
+  if (viz.kind === 'infographic') {
+    const raw = viz.data as Partial<InfographicData> | undefined
+    const data = raw?.layout && raw.items?.length && Array.isArray(raw.icons)
+      ? raw as InfographicData : undefined
+    const layout = data && positionInfographic(data)
+    return {
+      kind: 'infographic',
+      data,
+      status: viz.status,
+      statusDetail: viz.status_detail,
+      width: layout?.width ?? infographicWidth,
+      height: layout ? layout.height + (viz.status === 'failed' ? 32 : 0) : 108,
+      title: viz.title,
+    }
+  }
   const data = (viz.data ?? null) as SvgVizData | null
   if (!data?.content_url) return null
   return {
+    kind: 'svg',
     url: data.content_url,
     width: data.width ?? DEFAULT_SIZE.width,
     height: data.height ?? DEFAULT_SIZE.height,
@@ -142,12 +157,15 @@ export const upsertVizAtom = atom(null, (get, set, viz: Viz) => {
     return
   }
 
-  const next: CanvasItem = { ...existing, ...shown }
+  const next: CanvasItem = { ...shown, id: existing.id, x: existing.x, y: existing.y }
   set(
     itemsAtom,
     items.map((item) => (item.id === viz.id ? next : item)),
   )
-  if (next.url !== existing.url) set(focusItemAtom, next)
+  const changed = next.kind === 'svg'
+    ? existing.kind !== 'svg' || next.url !== existing.url
+    : next.data && (existing.kind !== 'infographic' || !existing.data)
+  if (changed) set(focusItemAtom, next)
 })
 
 /** Applies `viz.removed`: off the canvas (the server keeps it in history). */

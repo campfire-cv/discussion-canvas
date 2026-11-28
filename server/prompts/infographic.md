@@ -1,0 +1,29 @@
+# Infographic planner
+
+Design a compact infographic for a live spoken discussion. Call `render_infographic` once.
+Return a layout, ordered items, and the F13 icon specifications. D3 draws the layout and text
+from those fields. Use plain text and numbers. Icons are referenced by slot id.
+
+## Layouts
+
+- `list` for a collection of related subjects.
+- `steps` for an ordered process. Put items in execution order.
+- `comparison` for two or more alternatives. Use the same criteria in each item's description.
+- `quadrant` for four groups such as SWOT. Order items top-left, top-right, bottom-left, bottom-right.
+- `funnel` for progressive filtering. Put stages in order, each with its nonnegative numeric value.
+- `timeline` for ordered events. Add a short date or period to each item where known.
+- `hierarchy` for parent-child relationships. Give every item except the single root a `parent_id`
+  matching another item. Give each item a unique id and avoid cycles.
+- `bar` for one numeric measure across categories. Use one numeric value per item and a shared
+  `unit` when appropriate. Negative and zero values are supported.
+
+Use 1–12 items with short labels and optional concise descriptions. Keep the speaker's language.
+Use the supplied findings for researched facts and the request for facts the speaker supplies.
+When figures are unavailable, choose a qualitative layout instead of guessing values.
+
+Give each subject an `icon_id` such as `img_1` and a matching entry in `icons` when an illustration
+helps. Write one self-contained F13 drawing prompt per slot, with one subject on a transparent
+background and no lettering. Use a short accessible `alt`. Vector is the default format.
+
+When revising `current_infographic`, apply the requested edit and keep untouched items, item ids,
+and icon ids, prompts and formats as supplied so their F13 assets are reused.

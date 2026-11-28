@@ -10,6 +10,7 @@ import (
 	"github.com/yoavschneider/discussion-canvas/server/internal/blob"
 	"github.com/yoavschneider/discussion-canvas/server/internal/canvas"
 	"github.com/yoavschneider/discussion-canvas/server/internal/htmlgen"
+	"github.com/yoavschneider/discussion-canvas/server/internal/infographic"
 	"github.com/yoavschneider/discussion-canvas/server/internal/research"
 	"github.com/yoavschneider/discussion-canvas/server/internal/svggen"
 )
@@ -26,17 +27,16 @@ type Deps struct {
 	Engines  *canvas.Manager
 	Searcher research.Searcher
 	// Extractor backs read_url (Tavily /extract); the tool is only offered when set.
-	Extractor      research.Extractor
-	SVGGenerator   svggen.Generator
-	HTMLPlanner    htmlgen.Planner
-	ImageGenerator svggen.Generator // raw F13 (or mock) generator for individual HTML page elements; falls back to SVGGenerator
-	Blobs          blob.BlobStore
-	Assets         AssetStore
-	MaxAssetBytes  int64
-	// BackgroundContext is the server/host lifetime. When set, generate_svg and generate_html
-	// return at once with a pending viz and draw in the background (bounded by this context),
-	// so the agent turn ends and the loop keeps listening. When nil, they block until done
-	// (tests, one-shot tools).
+	Extractor          research.Extractor
+	SVGGenerator       svggen.Generator
+	HTMLPlanner        htmlgen.Planner
+	InfographicPlanner infographic.Planner
+	ImageGenerator     svggen.Generator // raw F13 (or mock) generator for individual images; falls back to SVGGenerator
+	Blobs              blob.BlobStore
+	Assets             AssetStore
+	MaxAssetBytes      int64
+	// BackgroundContext bounds generation jobs. With it, tools return a pending viz
+	// and draw in the background. Without it, generation tools block until done.
 	BackgroundContext context.Context
 }
 
@@ -832,6 +832,10 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 			return generatingResult(pending, false)
 		},
 	})
+
+	if d.InfographicPlanner != nil {
+		registerInfographicTool(r, d, getEngine)
+	}
 }
 
 // sourceList accepts either ["https://..."] or [{"url": "https://...", "title": "..."}].

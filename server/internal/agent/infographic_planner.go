@@ -1,0 +1,152 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/yoavschneider/discussion-canvas/server/internal/infographic"
+	"github.com/yoavschneider/discussion-canvas/server/internal/mcp"
+	"github.com/yoavschneider/discussion-canvas/server/prompts"
+)
+
+// InfographicPlanner uses an LLM (Gemini) to plan structured infographic data for D3
+// and its separate F13 icon/illustration specifications.
+type InfographicPlanner struct {
+	model Model
+}
+
+var _ infographic.Planner = (*InfographicPlanner)(nil)
+
+func NewInfographicPlanner(model Model) *InfographicPlanner {
+	return &InfographicPlanner{model: model}
+}
+
+var infographicPlannerTools = []mcp.Tool{
+	{
+		Name:        "render_infographic",
+		Description: "Return a D3 infographic layout, ordered items, and their separate F13 icon specifications.",
+		InputSchema: json.RawMessage(`{
+			"type": "object",
+			"required": ["layout", "items", "icons"],
+			"properties": {
+				"layout": {
+					"type": "string",
+					"enum": ["list", "steps", "comparison", "quadrant", "funnel", "timeline", "hierarchy", "bar"]
+				},
+				"description": {"type": "string"},
+				"unit": {"type": "string"},
+				"items": {
+					"type": "array",
+					"minItems": 1,
+					"maxItems": 12,
+					"items": {
+						"type": "object",
+						"required": ["id", "label"],
+						"properties": {
+							"id": {"type": "string", "description": "Unique stable item id using only letters, digits and underscores."},
+							"label": {"type": "string"},
+							"description": {"type": "string"},
+							"value": {"type": "number", "description": "Required for bar and funnel layouts."},
+							"date": {"type": "string", "description": "Date or period for a timeline item."},
+							"parent_id": {"type": "string", "description": "Hierarchy only. Omit for the single root."},
+							"icon_id": {"type": "string", "description": "Matches a slot in icons, e.g. img_1."}
+						}
+					}
+				},
+				"icons": {
+					"type": "array",
+					"maxItems": 12,
+					"description": "Each icon or illustration to be generated separately by F13 in parallel.",
+					"items": {
+						"type": "object",
+						"required": ["id", "prompt", "alt"],
+						"properties": {
+							"id": {"type": "string", "description": "Unique slot id matching an item icon_id (e.g. img_1)."},
+							"prompt": {"type": "string", "description": "Concise, self-contained F13 drawing prompt for one subject with no text baked in."},
+							"alt": {"type": "string", "description": "Accessible description of the icon."},
+							"format": {"type": "string", "enum": ["vector", "color", "pixel_art", "photo"]}
+						}
+					}
+				}
+			}
+		}`),
+	},
+}
+
+func (p *InfographicPlanner) Plan(ctx context.Context, req infographic.Request) (infographic.Plan, error) {
+	if err := req.Validate(); err != nil {
+		return infographic.Plan{}, err
+	}
+	type finding struct {
+		Title   string `json:"title"`
+		Snippet string `json:"snippet"`
+	}
+	type prevIcon struct {
+		ID     string `json:"id"`
+		Prompt string `json:"prompt"`
+		Alt    string `json:"alt,omitempty"`
+		Format string `json:"format,omitempty"`
+	}
+	type prevInfographic struct {
+		infographic.Spec
+		Icons []prevIcon `json:"icons"`
+	}
+	input := struct {
+		Title              string           `json:"title"`
+		Prompt             string           `json:"prompt"`
+		DesignBrief        string           `json:"design_brief,omitempty"`
+		Edit               string           `json:"edit,omitempty"`
+		CurrentInfographic *prevInfographic `json:"current_infographic,omitempty"`
+		Findings           []finding        `json:"findings,omitempty"`
+	}{
+		Title:       strings.TrimSpace(req.Title),
+		Prompt:      strings.TrimSpace(req.Prompt),
+		DesignBrief: strings.TrimSpace(req.DesignBrief),
+		Edit:        strings.TrimSpace(req.Edit),
+	}
+	if req.Previous != nil {
+		ci := &prevInfographic{Spec: req.Previous.Spec, Icons: []prevIcon{}}
+		for _, ic := range req.Previous.Icons {
+			ci.Icons = append(ci.Icons, prevIcon{
+				ID:     ic.ID,
+				Prompt: ic.Prompt,
+				Alt:    ic.Alt,
+				Format: ic.Format,
+			})
+		}
+		input.CurrentInfographic = ci
+	}
+	for _, f := range req.Findings[:min(len(req.Findings), 12)] {
+		snippet := []rune(f.Snippet)
+		input.Findings = append(input.Findings, finding{
+			Title:   f.Title,
+			Snippet: string(snippet[:min(len(snippet), 400)]),
+		})
+	}
+
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return infographic.Plan{}, fmt.Errorf("encode infographic planning input: %w", err)
+	}
+	resp, err := p.model.Generate(ctx, prompts.Infographic(), []Message{{Role: RoleUser, Text: string(raw)}}, infographicPlannerTools)
+	if err != nil {
+		return infographic.Plan{}, fmt.Errorf("plan infographic: %w", err)
+	}
+	if len(resp.ToolCalls) != 1 {
+		return infographic.Plan{}, fmt.Errorf("plan infographic: expected one tool call, got %d", len(resp.ToolCalls))
+	}
+	call := resp.ToolCalls[0]
+	if call.Name != "render_infographic" {
+		return infographic.Plan{}, fmt.Errorf("plan infographic: unexpected tool %q", call.Name)
+	}
+	var plan infographic.Plan
+	if err := json.Unmarshal(call.Args, &plan); err != nil {
+		return infographic.Plan{}, fmt.Errorf("decode infographic plan: %w", err)
+	}
+	if err := plan.Validate(); err != nil {
+		return infographic.Plan{}, err
+	}
+	return plan, nil
+}

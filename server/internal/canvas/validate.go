@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/yoavschneider/discussion-canvas/server/internal/infographic"
 )
 
 const (
@@ -74,16 +76,11 @@ func validateHTMLData(data json.RawMessage) error {
 }
 
 func validateInfographicData(data json.RawMessage) error {
-	var spec struct {
-		DSL string `json:"dsl"`
-	}
+	var spec infographic.Data
 	if err := json.Unmarshal(data, &spec); err != nil {
 		return fmt.Errorf("invalid infographic data: %w", err)
 	}
-	if !strings.HasPrefix(strings.TrimSpace(spec.DSL), "infographic ") {
-		return fmt.Errorf("infographic data requires \"dsl\" starting with \"infographic <template>\"")
-	}
-	return nil
+	return spec.Validate()
 }
 
 type barDataSpec struct {

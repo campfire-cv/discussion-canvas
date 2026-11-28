@@ -9,7 +9,7 @@ In dev, call everything same-origin through the Vite proxy (`/api`, `/ws`); no C
 POST /api/sessions            → { id, ws_url, … }               once per new canvas
 WS   ws_url                   → canvas.snapshot, then events     while the canvas is open
      audio.start → PCM frames → audio.stop                       while the mic is on
-GET  /api/sessions/{id}/assets/{assetId}/content                 each SVG (<img src>)
+GET  /api/sessions/{id}/assets/{assetId}/content                 each SVG asset
 ```
 
 ## REST
@@ -39,10 +39,10 @@ on a jump, send `{"type":"snapshot.request"}`. After a disconnect, reconnect wit
 | `canvas.snapshot` | Replace all state. |
 | `transcript` | `final:false` (ephemeral): show/replace the live caption with that `id`. `final:true`: append the line (replaces the partial with the same `id`). Times in `start_ms`/`end_ms`. |
 | `topic.set` / `topic.updated` | Active topic / topic details. |
-| `viz.created` | Add a card; place it, then send `layout.update` (`reason:"auto"`). For `kind:"svg"`, if `status:"generating"`, show a placeholder keyed by `viz.pending_asset_id` (`a_…`); once ready, image = `data.content_url` (with `data.asset_id === pending_asset_id`). For `kind:"html"`, initially `data:{}` with `status:"generating"` (title already shown). |
+| `viz.created` | Add a card; place it, then send `layout.update` (`reason:"auto"`). For `kind:"svg"`, if `status:"generating"`, show a placeholder keyed by `viz.pending_asset_id` (`a_…`); once ready, image = `data.content_url` (with `data.asset_id === pending_asset_id`). For `kind:"infographic"` or `kind:"html"`, initially `data:{}` with `status:"generating"` (title already shown). |
 | `page.title` | Emitted as soon as the agent decides on a new HTML page/drawing title (`{ viz_id, topic_id, title, subtitle? }`), before the `<div>` structure and F13 images arrive. |
 | `viz.updated` / `viz.replaced` | Same `id`: update in place. For `kind:"svg"`, show a redraw placeholder keyed by `pending_asset_id` while `status:"generating"`, then swap `content_url` when `version` changes. For `kind:"html"`, render `data.html` (root `<div>`) immediately, show a placeholder for each `<img data-asset-id="a_…">` whose entry in `data.images` has `status:"generating"`, and replace it with the SVG as it flips to `ready` (or `failed`). |
-| `asset.created` | An individual F13 SVG asset finished generating (`asset.id` matches `viz.pending_asset_id` or `data.images[].asset_id`) and is ready at `asset.content_url`. |
+| `asset.created` | An individual F13 SVG asset finished generating (`asset.id` matches `viz.pending_asset_id`, `data.icons[].asset_id`, or `data.images[].asset_id`) and is ready at `asset.content_url`. |
 | `viz.removed` | Remove the card. |
 | `viz.focus` | Scroll/zoom to the viz. |
 | `layout.updated` | Apply placements; skip if `client_id` is yours. |
@@ -61,6 +61,18 @@ on a jump, send `{"type":"snapshot.request"}`. After a disconnect, reconnect wit
 | `{"type":"layout.update","reason":"auto"\|"user","placements":[{viz_id,x,y,w,h,z?,collapsed?}],"client_id":"…"}` | After auto-placing, and on drag/resize end (≤ 1 per 250 ms). |
 | `{"type":"snapshot.request"}` | Seq gap. |
 | `{"type":"ping"}` | Optional keepalive (the server also pings). |
+
+## D3 infographics
+
+`kind: "infographic"` carries structured JSON in `viz.data`. After the initial empty
+placeholder, render the layout as soon as `layout` and `items` arrive. D3 lays out the data
+and React renders SVG. Use the visualization id as the React key and apply each version from
+`canvas.snapshot`, `viz.updated` or `viz.replaced`.
+
+An item's `icon_id` refers to an entry in `data.icons`. Show its slot while the icon is
+generating and load its `content_url` through SVG `<image>` once ready. A failed icon keeps
+its own error state while the rest of the infographic stays visible. The overall visualization
+becomes ready when all slots have completed, including any individual failures.
 
 ## Mic audio
 

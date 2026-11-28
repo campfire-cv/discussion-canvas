@@ -32,6 +32,7 @@ import (
 	"github.com/yoavschneider/discussion-canvas/server/internal/config"
 	"github.com/yoavschneider/discussion-canvas/server/internal/htmlgen"
 	"github.com/yoavschneider/discussion-canvas/server/internal/ids"
+	"github.com/yoavschneider/discussion-canvas/server/internal/infographic"
 	"github.com/yoavschneider/discussion-canvas/server/internal/mcp"
 	"github.com/yoavschneider/discussion-canvas/server/internal/research"
 	"github.com/yoavschneider/discussion-canvas/server/internal/store"
@@ -314,26 +315,29 @@ func newDeps(ctx context.Context, cfg config.Config, logger *slog.Logger) (*simD
 	rawGenerator := svggen.New(cfg)
 	generator := rawGenerator
 	var htmlPlanner htmlgen.Planner = htmlgen.NewMockPlanner()
+	var infographicPlanner infographic.Planner = infographic.MockPlanner{}
 	if cfg.GeminiAPIKey != "" {
 		planner, err := agent.NewGemini(ctx, agent.GeminiOptions{APIKey: cfg.GeminiAPIKey, Model: agent.DefaultSVGPlannerModel})
 		if err != nil {
 			return fail(fmt.Errorf("configure visualization planner: %w", err))
 		}
 		htmlPlanner = agent.NewHTMLPlanner(planner)
+		infographicPlanner = agent.NewInfographicPlanner(planner)
 		if cfg.F13APIKey != "" {
 			generator = agent.NewSVGComposer(planner, rawGenerator)
 		}
 	}
 	mcp.RegisterCanvasTools(d.reg, mcp.Deps{
-		Engines:           d.mgr,
-		Searcher:          searcher,
-		SVGGenerator:      generator,
-		HTMLPlanner:       htmlPlanner,
-		ImageGenerator:    rawGenerator,
-		Blobs:             blobs,
-		Assets:            d.st,
-		MaxAssetBytes:     cfg.AssetMaxBytes,
-		BackgroundContext: ctx,
+		Engines:            d.mgr,
+		Searcher:           searcher,
+		SVGGenerator:       generator,
+		HTMLPlanner:        htmlPlanner,
+		InfographicPlanner: infographicPlanner,
+		ImageGenerator:     rawGenerator,
+		Blobs:              blobs,
+		Assets:             d.st,
+		MaxAssetBytes:      cfg.AssetMaxBytes,
+		BackgroundContext:  ctx,
 	})
 	return d, nil
 }

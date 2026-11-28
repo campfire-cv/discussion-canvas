@@ -1,5 +1,6 @@
 import { useAtom, useSetAtom } from 'jotai'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Infographic } from '../viz/Infographic'
 import { stopFlightAtom, viewportAtom } from './atoms'
 import type { CanvasItem } from './types'
 import { pan, zoomAt } from './viewport'
@@ -188,7 +189,9 @@ export function InfiniteCanvas({
               height: item.height,
             }}
           >
-            <img src={item.url} width={item.width} height={item.height} alt={item.title} />
+            {item.kind === 'infographic'
+              ? <Infographic title={item.title} data={item.data} status={item.status} statusDetail={item.statusDetail} />
+              : <img src={item.url} width={item.width} height={item.height} alt={item.title} />}
           </div>
         ))}
       </div>

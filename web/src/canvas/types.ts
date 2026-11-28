@@ -1,13 +1,20 @@
-/** One SVG placed on the canvas. Positions/sizes are world px. */
-export type CanvasItem = {
-  /** The viz id the server assigned (`v_` + short id). Stable for its life. */
-  id: string
-  /** URL of the SVG to display. Served by the backend. */
-  url: string
-  /** The viz title, used as the image's alt text. */
+import type { InfographicData, VizStatus } from '../ws/protocol'
+
+type CanvasPicture = {
   title: string
-  x: number
-  y: number
   width: number
   height: number
+} & (
+  | { kind: 'svg'; url: string }
+  | { kind: 'infographic'; data?: InfographicData; status?: VizStatus; statusDetail?: string }
+)
+
+/** One visualization placed on the canvas. Positions and sizes are world px. */
+export type CanvasItem = CanvasPicture & {
+  /** The viz id the server assigned (`v_` + short id). Stable for its life. */
+  id: string
+  x: number
+  y: number
 }
+
+export type { CanvasPicture }

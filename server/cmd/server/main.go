@@ -19,6 +19,7 @@ import (
 	"github.com/yoavschneider/discussion-canvas/server/internal/canvas"
 	"github.com/yoavschneider/discussion-canvas/server/internal/config"
 	"github.com/yoavschneider/discussion-canvas/server/internal/htmlgen"
+	"github.com/yoavschneider/discussion-canvas/server/internal/infographic"
 	"github.com/yoavschneider/discussion-canvas/server/internal/mcp"
 	"github.com/yoavschneider/discussion-canvas/server/internal/research"
 	"github.com/yoavschneider/discussion-canvas/server/internal/speech"
@@ -110,12 +111,14 @@ func newLive(ctx context.Context, cfg config.Config, st store.Store, blobs blob.
 	rawGenerator := svggen.New(cfg)
 	generator := rawGenerator
 	var htmlPlanner htmlgen.Planner = htmlgen.NewMockPlanner()
+	var infographicPlanner infographic.Planner = infographic.MockPlanner{}
 	if cfg.GeminiAPIKey != "" {
 		planner, err := agent.NewGemini(ctx, agent.GeminiOptions{APIKey: cfg.GeminiAPIKey, Model: agent.DefaultSVGPlannerModel})
 		if err != nil {
 			return nil, fmt.Errorf("configure visualization planner: %w", err)
 		}
 		htmlPlanner = agent.NewHTMLPlanner(planner)
+		infographicPlanner = agent.NewInfographicPlanner(planner)
 		if cfg.F13APIKey != "" {
 			generator = agent.NewSVGComposer(planner, rawGenerator)
 		}
@@ -124,17 +127,17 @@ func newLive(ctx context.Context, cfg config.Config, st store.Store, blobs blob.
 	extractor, _ := searcher.(research.Extractor)
 	tools := mcp.NewRegistry()
 	mcp.RegisterCanvasTools(tools, mcp.Deps{
-		Engines:        engines,
-		Searcher:       searcher,
-		Extractor:      extractor,
-		SVGGenerator:   generator,
-		HTMLPlanner:    htmlPlanner,
-		ImageGenerator: rawGenerator,
-		Blobs:          blobs,
-		Assets:         st,
-		MaxAssetBytes:  cfg.AssetMaxBytes,
-		// generate_svg and generate_html draw in the background so agent turns stay short.
-		BackgroundContext: ctx,
+		Engines:            engines,
+		Searcher:           searcher,
+		Extractor:          extractor,
+		SVGGenerator:       generator,
+		HTMLPlanner:        htmlPlanner,
+		InfographicPlanner: infographicPlanner,
+		ImageGenerator:     rawGenerator,
+		Blobs:              blobs,
+		Assets:             st,
+		MaxAssetBytes:      cfg.AssetMaxBytes,
+		BackgroundContext:  ctx,
 	})
 
 	var model agent.Model

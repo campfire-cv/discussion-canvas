@@ -84,6 +84,12 @@ fields. The adapter sends plain text and requests one non-streaming completion. 
 tools, streaming, multiple completions, non-text message parts, and non-text response formats.
 Sampling settings such as `temperature` and `max_tokens` are ignored by the provider.
 
+## D3 infographic illustrations
+
+`generate_infographic` publishes the layout and item data for D3 first. Each icon slot gets its own
+Espresso request and sanitized SVG asset. The server publishes icon status as the drawings finish
+in parallel. The React canvas shows the ready assets as SVG images and edits reuse matching assets.
+
 ## HTTP response and asset handling
 
 Read the SVG string from `choices[0].message.content` on HTTP `200`. A valid response contains one
