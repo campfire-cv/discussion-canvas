@@ -130,8 +130,8 @@ func runConformance(t *testing.T, newStore func(t *testing.T) Store) {
 		v1 := &canvas.Viz{
 			ID: ids.NewViz(), SessionID: sid, TopicID: t1.ID, Kind: canvas.KindCards, Title: "Breeds",
 			Version: 1, Sources: []canvas.Source{{URL: "https://akc.org"}},
-			Data: json.RawMessage(`{"items":[{"id":"poodle","title":"Poodle"}]}`),
-			Position: 0, CreatedAt: base, UpdatedAt: base,
+			Data:     json.RawMessage(`{"items":[{"id":"poodle","title":"Poodle"}]}`),
+			Position: 0, CreatedSeq: 5, UpdatedSeq: 5, CreatedAt: base, UpdatedAt: base,
 		}
 		if err := st.UpsertViz(ctx, v1); err != nil {
 			t.Fatal(err)
@@ -159,9 +159,29 @@ func runConformance(t *testing.T, newStore func(t *testing.T) Store) {
 		if err != nil || len(activeViz) != 1 || activeViz[0].Title != "Updated Breeds" {
 			t.Fatalf("ListViz(false) = %+v, err=%v", activeViz, err)
 		}
+		if activeViz[0].CreatedSeq != 5 || activeViz[0].UpdatedSeq != 5 {
+			t.Fatalf("viz seqs not round-tripped: %+v", activeViz[0])
+		}
 		allViz, err := st.ListViz(ctx, sid, true)
 		if err != nil || len(allViz) != 2 {
 			t.Fatalf("ListViz(true) = %d, err=%v", len(allViz), err)
+		}
+
+		// Layout
+		emptyLayout, err := st.GetLayout(ctx, sid)
+		if err != nil || emptyLayout.Version != 0 || len(emptyLayout.Placements) != 0 {
+			t.Fatalf("GetLayout(empty) = %+v, err=%v", emptyLayout, err)
+		}
+		if err := st.PutLayout(ctx, sid, &canvas.CanvasLayout{
+			Version:    1,
+			Placements: []canvas.VizPlacement{{VizID: v1.ID, X: 40, Y: 60, W: 640, H: 400, Z: 1}},
+			UpdatedAt:  &base,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		gotLayout, err := st.GetLayout(ctx, sid)
+		if err != nil || gotLayout.Version != 1 || len(gotLayout.Placements) != 1 || gotLayout.Placements[0].VizID != v1.ID {
+			t.Fatalf("GetLayout = %+v, err=%v", gotLayout, err)
 		}
 
 		// Segments

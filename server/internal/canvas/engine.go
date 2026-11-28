@@ -1,6 +1,7 @@
 package canvas
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,9 @@ type Store interface {
 	ListTopics(ctx context.Context, sessionID string) ([]Topic, error)
 	UpsertViz(ctx context.Context, v *Viz) error
 	ListViz(ctx context.Context, sessionID string, includeRemoved bool) ([]Viz, error)
+	GetVizVersion(ctx context.Context, sessionID, vizID string, version int) (Viz, error)
+	GetLayout(ctx context.Context, sessionID string) (*CanvasLayout, error)
+	PutLayout(ctx context.Context, sessionID string, l *CanvasLayout) error
 	AppendSegment(ctx context.Context, seg *TranscriptSegment) error
 	ListSegments(ctx context.Context, sessionID string, sinceSeq int64) ([]TranscriptSegment, error)
 	NextSeq(ctx context.Context, sessionID string) (int64, error)
@@ -53,7 +57,8 @@ type Engine struct {
 	topics        []Topic
 	topicIdx      map[string]int
 	vizs          map[string]Viz
-	layout        []string
+	vizOrder      []string
+	layout        CanvasLayout
 	segments      []TranscriptSegment
 	activeTopicID *string
 	agentFocus    *string
@@ -80,6 +85,10 @@ func NewEngine(ctx context.Context, st Store, sessionID string) (*Engine, error)
 	if err != nil {
 		return nil, fmt.Errorf("canvas load viz %s: %w", sessionID, err)
 	}
+	layout, err := st.GetLayout(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("canvas load layout %s: %w", sessionID, err)
+	}
 	segs, err := st.ListSegments(ctx, sessionID, 0)
 	if err != nil {
 		return nil, fmt.Errorf("canvas load segments %s: %w", sessionID, err)
@@ -89,6 +98,14 @@ func NewEngine(ctx context.Context, st Store, sessionID string) (*Engine, error)
 		return nil, fmt.Errorf("canvas load events %s: %w", sessionID, err)
 	}
 
+	var loadedLayout CanvasLayout
+	if layout != nil {
+		loadedLayout = *layout
+	}
+	if loadedLayout.Placements == nil {
+		loadedLayout.Placements = []VizPlacement{}
+	}
+
 	e := &Engine{
 		store:       st,
 		now:         time.Now,
@@ -96,7 +113,8 @@ func NewEngine(ctx context.Context, st Store, sessionID string) (*Engine, error)
 		topics:      make([]Topic, 0, len(topics)),
 		topicIdx:    make(map[string]int, len(topics)),
 		vizs:        make(map[string]Viz, len(vizs)),
-		layout:      make([]string, 0, len(vizs)),
+		vizOrder:    make([]string, 0, len(vizs)),
+		layout:      loadedLayout,
 		segments:    segs,
 		agentStatus: AgentIdle,
 		seq:         sess.Seq,
@@ -114,7 +132,7 @@ func NewEngine(ctx context.Context, st Store, sessionID string) (*Engine, error)
 	for _, v := range vizs {
 		e.vizs[v.ID] = v
 		if !v.Removed {
-			e.layout = append(e.layout, v.ID)
+			e.vizOrder = append(e.vizOrder, v.ID)
 		}
 	}
 	for _, ev := range evs {
@@ -181,11 +199,22 @@ func (e *Engine) snapshotLocked() CanvasSnapshot {
 			topics[i].VizIDs = []string{}
 		}
 	}
-	vizs := make([]Viz, 0, len(e.layout))
-	for _, id := range e.layout {
+	vizs := make([]Viz, 0, len(e.vizOrder))
+	for _, id := range e.vizOrder {
 		if v, ok := e.vizs[id]; ok && !v.Removed {
 			vizs = append(vizs, v)
 		}
+	}
+	layoutCopy := CanvasLayout{
+		Version:    e.layout.Version,
+		Placements: slices.Clone(e.layout.Placements),
+	}
+	if layoutCopy.Placements == nil {
+		layoutCopy.Placements = []VizPlacement{}
+	}
+	if e.layout.UpdatedAt != nil {
+		ut := *e.layout.UpdatedAt
+		layoutCopy.UpdatedAt = &ut
 	}
 	return CanvasSnapshot{
 		SessionID:      e.session.ID,
@@ -193,7 +222,7 @@ func (e *Engine) snapshotLocked() CanvasSnapshot {
 		ActiveTopicID:  cloneStrPtr(e.activeTopicID),
 		Topics:         topics,
 		Visualizations: vizs,
-		Layout:         slices.Clone(e.layout),
+		Layout:         layoutCopy,
 		AgentFocus:     cloneStrPtr(e.agentFocus),
 		UserFocus:      cloneStrPtr(e.userFocus),
 		AgentStatus:    e.agentStatus,
@@ -220,6 +249,26 @@ func (e *Engine) Topics() []Topic {
 		out[i].Research = slices.Clone(t.Research)
 	}
 	return out
+}
+
+// VizHistory returns every visualization this session has had, removed ones
+// included, ordered by CreatedSeq, without Data/Options (for the agent's timeline).
+func (e *Engine) VizHistory() []Viz {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]Viz, 0, len(e.vizs))
+	for _, v := range e.vizs {
+		v.Data, v.Options = nil, nil
+		v.Sources = slices.Clone(v.Sources)
+		out = append(out, v)
+	}
+	slices.SortFunc(out, func(a, b Viz) int { return cmp.Compare(a.CreatedSeq, b.CreatedSeq) })
+	return out
+}
+
+// GetVizVersion reads a saved revision. Version 0 selects the latest revision.
+func (e *Engine) GetVizVersion(ctx context.Context, vizID string, version int) (Viz, error) {
+	return e.store.GetVizVersion(ctx, e.session.ID, vizID, version)
 }
 
 // RecentSegments returns up to limit most recent final transcript segments in order.
@@ -360,7 +409,20 @@ func (e *Engine) SetTopic(ctx context.Context, title, summary, parentID string) 
 	return active, nil
 }
 
-// RecordResearch appends research findings to a topic and emits topic.updated.
+// TopicContext renders the research context file for one topic of this session
+// (see Topic.ContextFile).
+func (e *Engine) TopicContext(topicID string, maxBytes int) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	idx, ok := e.topicIdx[topicID]
+	if !ok {
+		return "", fmt.Errorf("%w: %q", ErrTopicNotFound, topicID)
+	}
+	return e.topics[idx].ContextFile(maxBytes), nil
+}
+
+// RecordResearch merges research findings into a topic (a repeated URL replaces the
+// older finding) and emits topic.updated.
 func (e *Engine) RecordResearch(ctx context.Context, topicID string, findings []research.Finding) (Topic, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -370,7 +432,7 @@ func (e *Engine) RecordResearch(ctx context.Context, topicID string, findings []
 		return Topic{}, fmt.Errorf("%w: %q", ErrTopicNotFound, topicID)
 	}
 	t := e.topics[idx]
-	t.Research = append(t.Research, findings...)
+	t.Research = mergeFindings(t.Research, findings)
 	urls := make(map[string]struct{}, len(t.Research))
 	for _, f := range t.Research {
 		if f.URL != "" {
@@ -407,10 +469,20 @@ func (e *Engine) CreateViz(ctx context.Context, topicID, kind, title, subtitle s
 	}
 
 	now := e.now().UTC().Truncate(time.Millisecond)
-	pos := len(e.layout)
+	pos := len(e.vizOrder)
 	if sources == nil {
 		sources = []Source{}
 	}
+	var nearVizID *string
+	t := e.topics[tIdx]
+	for i := len(t.VizIDs) - 1; i >= 0; i-- {
+		candID := t.VizIDs[i]
+		if cv, exists := e.vizs[candID]; exists && !cv.Removed {
+			nearVizID = &candID
+			break
+		}
+	}
+
 	v := Viz{
 		ID:        ids.NewViz(),
 		SessionID: e.session.ID,
@@ -426,27 +498,31 @@ func (e *Engine) CreateViz(ctx context.Context, topicID, kind, title, subtitle s
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
+	seq, err := e.store.NextSeq(ctx, e.session.ID)
+	if err != nil {
+		return Viz{}, fmt.Errorf("next seq for viz.created: %w", err)
+	}
+	v.CreatedSeq, v.UpdatedSeq = seq, seq
 	if err := e.store.UpsertViz(ctx, &v); err != nil {
 		return Viz{}, fmt.Errorf("upsert created viz: %w", err)
 	}
 
 	e.vizs[v.ID] = v
-	e.layout = append(e.layout, v.ID)
+	e.vizOrder = append(e.vizOrder, v.ID)
 
-	t := e.topics[tIdx]
 	t.VizIDs = append(t.VizIDs, v.ID)
 	if err := e.store.UpsertTopic(ctx, &t); err != nil {
 		return Viz{}, fmt.Errorf("update topic viz_ids: %w", err)
 	}
 	e.topics[tIdx] = t
 
-	e.session.VizCount = len(e.layout)
+	e.session.VizCount = len(e.vizOrder)
 	e.session.UpdatedAt = now
 	if err := e.store.UpdateSession(ctx, &e.session); err != nil {
 		return Viz{}, fmt.Errorf("update session viz count: %w", err)
 	}
 
-	if err := e.emitLocked(ctx, EventVizCreated, VizCreatedPayload{Viz: v, Position: pos}); err != nil {
+	if err := e.emitAtLocked(ctx, seq, EventVizCreated, VizCreatedPayload{Viz: v, NearVizID: nearVizID}); err != nil {
 		return Viz{}, err
 	}
 	return v, nil
@@ -486,12 +562,17 @@ func (e *Engine) UpdateViz(ctx context.Context, vizID string, title, subtitle *s
 
 	v.Version++
 	v.UpdatedAt = e.now().UTC().Truncate(time.Millisecond)
+	seq, err := e.store.NextSeq(ctx, e.session.ID)
+	if err != nil {
+		return Viz{}, fmt.Errorf("next seq for viz.updated: %w", err)
+	}
+	v.UpdatedSeq = seq
 	if err := e.store.UpsertViz(ctx, &v); err != nil {
 		return Viz{}, fmt.Errorf("upsert updated viz: %w", err)
 	}
 	e.vizs[v.ID] = v
 
-	if err := e.emitLocked(ctx, EventVizUpdated, VizUpdatedPayload{Viz: v}); err != nil {
+	if err := e.emitAtLocked(ctx, seq, EventVizUpdated, VizUpdatedPayload{Viz: v}); err != nil {
 		return Viz{}, err
 	}
 	return v, nil
@@ -527,13 +608,18 @@ func (e *Engine) ReplaceViz(ctx context.Context, vizID, kind, title, subtitle st
 	}
 	v.Version++
 	v.UpdatedAt = e.now().UTC().Truncate(time.Millisecond)
+	seq, err := e.store.NextSeq(ctx, e.session.ID)
+	if err != nil {
+		return Viz{}, fmt.Errorf("next seq for viz.replaced: %w", err)
+	}
+	v.UpdatedSeq = seq
 
 	if err := e.store.UpsertViz(ctx, &v); err != nil {
 		return Viz{}, fmt.Errorf("upsert replaced viz: %w", err)
 	}
 	e.vizs[v.ID] = v
 
-	if err := e.emitLocked(ctx, EventVizReplaced, VizReplacedPayload{
+	if err := e.emitAtLocked(ctx, seq, EventVizReplaced, VizReplacedPayload{
 		Viz:          v,
 		PreviousKind: prevKind,
 	}); err != nil {
@@ -555,12 +641,17 @@ func (e *Engine) RemoveViz(ctx context.Context, vizID, reason string) error {
 	now := e.now().UTC().Truncate(time.Millisecond)
 	v.Removed = true
 	v.UpdatedAt = now
+	seq, err := e.store.NextSeq(ctx, e.session.ID)
+	if err != nil {
+		return fmt.Errorf("next seq for viz.removed: %w", err)
+	}
+	v.UpdatedSeq = seq
 	if err := e.store.UpsertViz(ctx, &v); err != nil {
 		return fmt.Errorf("upsert removed viz: %w", err)
 	}
 	e.vizs[v.ID] = v
 
-	e.layout = slices.DeleteFunc(e.layout, func(id string) bool { return id == vizID })
+	e.vizOrder = slices.DeleteFunc(e.vizOrder, func(id string) bool { return id == vizID })
 	if e.agentFocus != nil && *e.agentFocus == vizID {
 		e.agentFocus = nil
 	}
@@ -568,16 +659,110 @@ func (e *Engine) RemoveViz(ctx context.Context, vizID, reason string) error {
 		e.userFocus = nil
 	}
 
-	e.session.VizCount = len(e.layout)
+	e.session.VizCount = len(e.vizOrder)
 	e.session.UpdatedAt = now
 	if err := e.store.UpdateSession(ctx, &e.session); err != nil {
 		return fmt.Errorf("update session viz count: %w", err)
 	}
 
-	return e.emitLocked(ctx, EventVizRemoved, VizRemovedPayload{
+	hadPlacement := false
+	e.layout.Placements = slices.DeleteFunc(e.layout.Placements, func(p VizPlacement) bool {
+		if p.VizID == vizID {
+			hadPlacement = true
+			return true
+		}
+		return false
+	})
+
+	if err := e.emitAtLocked(ctx, seq, EventVizRemoved, VizRemovedPayload{
 		VizID:  vizID,
 		Reason: reason,
-	})
+	}); err != nil {
+		return err
+	}
+
+	if hadPlacement {
+		e.layout.Version++
+		e.layout.UpdatedAt = &now
+		if err := e.store.PutLayout(ctx, e.session.ID, &e.layout); err != nil {
+			return fmt.Errorf("put layout on remove viz: %w", err)
+		}
+		if err := e.emitLocked(ctx, EventLayoutUpdated, LayoutUpdatedPayload{
+			Version:       e.layout.Version,
+			Placements:    []VizPlacement{},
+			RemovedVizIDs: []string{vizID},
+			Reason:        LayoutAuto,
+			ClientID:      nil,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// UpdateLayout validates placements, upserts them by viz_id, bumps layout version,
+// persists via PutLayout, and emits layout.updated.
+func (e *Engine) UpdateLayout(ctx context.Context, upd LayoutUpdate) (CanvasLayout, error) {
+	if upd.Reason != LayoutAuto && upd.Reason != LayoutUser {
+		return CanvasLayout{}, fmt.Errorf("invalid layout reason %q; expected auto or user", upd.Reason)
+	}
+	if len(upd.Placements) == 0 {
+		return CanvasLayout{}, fmt.Errorf("layout placements must not be empty")
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	for _, p := range upd.Placements {
+		if p.W <= 0 || p.H <= 0 {
+			return CanvasLayout{}, fmt.Errorf("placement for %q requires w > 0 and h > 0", p.VizID)
+		}
+		v, ok := e.vizs[p.VizID]
+		if !ok || v.Removed {
+			return CanvasLayout{}, fmt.Errorf("%w: %q", ErrVizNotFound, p.VizID)
+		}
+	}
+
+	idxByID := make(map[string]int, len(e.layout.Placements))
+	for i, p := range e.layout.Placements {
+		idxByID[p.VizID] = i
+	}
+	for _, p := range upd.Placements {
+		if idx, exists := idxByID[p.VizID]; exists {
+			e.layout.Placements[idx] = p
+		} else {
+			idxByID[p.VizID] = len(e.layout.Placements)
+			e.layout.Placements = append(e.layout.Placements, p)
+		}
+	}
+
+	now := e.now().UTC().Truncate(time.Millisecond)
+	e.layout.Version++
+	e.layout.UpdatedAt = &now
+	if err := e.store.PutLayout(ctx, e.session.ID, &e.layout); err != nil {
+		return CanvasLayout{}, fmt.Errorf("put layout: %w", err)
+	}
+
+	var clientID *string
+	if upd.ClientID != "" {
+		cid := upd.ClientID
+		clientID = &cid
+	}
+	if err := e.emitLocked(ctx, EventLayoutUpdated, LayoutUpdatedPayload{
+		Version:       e.layout.Version,
+		Placements:    slices.Clone(upd.Placements),
+		RemovedVizIDs: []string{},
+		Reason:        upd.Reason,
+		ClientID:      clientID,
+	}); err != nil {
+		return CanvasLayout{}, err
+	}
+
+	return CanvasLayout{
+		Version:    e.layout.Version,
+		Placements: slices.Clone(e.layout.Placements),
+		UpdatedAt:  &now,
+	}, nil
 }
 
 // FocusViz sets agent_focus and emits a viz.focus event.
@@ -679,6 +864,12 @@ func (e *Engine) emitLocked(ctx context.Context, typ string, payload any) error 
 	if err != nil {
 		return fmt.Errorf("next seq for %s: %w", typ, err)
 	}
+	return e.emitAtLocked(ctx, seq, typ, payload)
+}
+
+// emitAtLocked emits an event with a seq the caller reserved via store.NextSeq, so
+// the seq can be recorded on the entity before it is persisted.
+func (e *Engine) emitAtLocked(ctx context.Context, seq int64, typ string, payload any) error {
 	ev, err := newEvent(typ, e.session.ID, seq, e.now().UTC().Truncate(time.Millisecond), payload)
 	if err != nil {
 		return err

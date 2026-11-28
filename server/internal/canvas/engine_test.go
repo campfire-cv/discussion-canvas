@@ -78,13 +78,20 @@ func TestEngineLifecycleAndReplay(t *testing.T) {
 	if err := eng.FocusViz(ctx, v.ID, []string{"Poodle"}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := eng.UpdateLayout(ctx, canvas.LayoutUpdate{
+		Placements: []canvas.VizPlacement{{VizID: v.ID, X: 40, Y: 60, W: 640, H: 400}},
+		Reason:     canvas.LayoutAuto,
+		ClientID:   "tab_1",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := eng.RemoveViz(ctx, v.ID, "no longer needed"); err != nil {
 		t.Fatal(err)
 	}
 
 	snap := eng.Snapshot()
-	if len(snap.Visualizations) != 0 || len(snap.Layout) != 0 || snap.AgentFocus != nil {
-		t.Fatalf("expected empty canvas after remove: %+v", snap)
+	if len(snap.Visualizations) != 0 || len(snap.Layout.Placements) != 0 || snap.Layout.Version != 2 || snap.AgentFocus != nil {
+		t.Fatalf("expected empty canvas and dropped placement after remove: %+v", snap)
 	}
 	// History preserved in store
 	allViz, err := st.ListViz(ctx, eng.Session().ID, true)

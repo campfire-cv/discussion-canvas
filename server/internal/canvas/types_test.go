@@ -79,7 +79,7 @@ func TestOpenAPIJSONRoundTrip(t *testing.T) {
 				ActiveTopicID:  &prevTopic,
 				Topics:         []Topic{},
 				Visualizations: []Viz{},
-				Layout:         []string{},
+				Layout:         CanvasLayout{Version: 0, Placements: []VizPlacement{}},
 				AgentFocus:     &focus,
 				UserFocus:      nil,
 				AgentStatus:    AgentIdle,

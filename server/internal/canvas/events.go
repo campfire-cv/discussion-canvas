@@ -16,6 +16,7 @@ const (
 	EventVizReplaced    = "viz.replaced"
 	EventVizRemoved     = "viz.removed"
 	EventVizFocus       = "viz.focus"
+	EventLayoutUpdated  = "layout.updated"
 	EventAssetCreated   = "asset.created"
 	EventAssetDeleted   = "asset.deleted"
 	EventAgentStatus    = "agent.status"
@@ -29,6 +30,7 @@ const (
 	MsgAudioStart      = "audio.start"
 	MsgAudioStop       = "audio.stop"
 	MsgUserFocus       = "user.focus"
+	MsgLayoutUpdate    = "layout.update"
 	MsgSnapshotRequest = "snapshot.request"
 	MsgPing            = "ping"
 )
@@ -64,8 +66,16 @@ type TopicUpdatedPayload struct {
 }
 
 type VizCreatedPayload struct {
-	Viz      Viz `json:"viz"`
-	Position int `json:"position"`
+	Viz       Viz     `json:"viz"`
+	NearVizID *string `json:"near_viz_id,omitempty"`
+}
+
+type LayoutUpdatedPayload struct {
+	Version       int            `json:"version"`
+	Placements    []VizPlacement `json:"placements"`
+	RemovedVizIDs []string       `json:"removed_viz_ids"`
+	Reason        string         `json:"reason"`
+	ClientID      *string        `json:"client_id"`
 }
 
 type VizUpdatedPayload struct {
