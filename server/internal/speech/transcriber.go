@@ -22,10 +22,11 @@ type Stream interface {
 }
 
 // Segment is one utterance. Partials share the ID of the final that
-// replaces them. There is no speaker attribution.
+// replaces them. The microphone transcriber leaves Speaker unset.
 type Segment struct {
 	ID      string
 	Text    string
+	Speaker *string
 	StartMs int64 // from the start of the stream
 	EndMs   int64
 	Final   bool

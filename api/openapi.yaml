@@ -538,20 +538,22 @@ paths:
     get:
       tags: [assets]
       operationId: getAssetContent
-      summary: The SVG bytes
+      summary: The image bytes
       description: |
-        Served with `Content-Type: image/svg+xml`, `X-Content-Type-Options: nosniff` and a restrictive
-        `Content-Security-Policy`. Render via `<img src>` (not inline `innerHTML`). With the R2
+        Served as `image/svg+xml` or `image/png` with `X-Content-Type-Options: nosniff` and a
+        restrictive `Content-Security-Policy`. Render via `<img src>`. With the R2
         connector this may `302` to a signed/public R2 URL.
       responses:
         "200":
-          description: SVG document
+          description: SVG document or PNG image
           headers:
             ETag:
               schema: { type: string }
           content:
             image/svg+xml:
               schema: { type: string }
+            image/png:
+              schema: { type: string, format: binary }
         "302":
           description: Redirect to the storage backend URL (R2)
           headers:
@@ -575,7 +577,8 @@ paths:
         - Binary frames: raw mic audio, PCM16 little-endian, mono, 24 kHz (Gradium STT's native rate), ~20–100 ms per frame.
           Only between `audio.start` and `audio.stop`, and only from the one client that owns the
           session's mic. Keep sending through silence (pause detection needs it); stop with `audio.stop`.
-        - Text frames: `ClientMessage` JSON (`audio.start`, `audio.stop`, `user.focus`,
+        - Text frames: `ClientMessage` JSON (`audio.start`, `audio.stop`, `transcript.replay.start`,
+          `transcript.replay.stop`, `user.focus`,
           `layout.update`, `snapshot.request`, `ping`).
 
         **Server → client**
@@ -888,7 +891,7 @@ components:
         id: { $ref: "#/components/schemas/AssetIdValue" }
         session_id: { $ref: "#/components/schemas/SessionIdValue" }
         name: { type: string, examples: ["dog-breed-sizes.svg"] }
-        content_type: { type: string, const: image/svg+xml }
+        content_type: { type: string, enum: [image/svg+xml, image/png] }
         size_bytes: { type: integer, minimum: 0 }
         width: { type: [number, "null"], description: From the SVG viewBox/width if present }
         height: { type: [number, "null"] }
@@ -1019,7 +1022,7 @@ components:
       properties:
         id: { type: string, description: Stable image slot id within the visualization (e.g. `img_1`) }
         asset_id: { $ref: "#/components/schemas/AssetIdValue" }
-        content_url: { type: string, description: Pre-allocated asset content URL; fetch once `status` is `ready` }
+        content_url: { type: string, description: Use the URL in the latest slot update once `status` is `ready` }
         alt: { type: string }
         prompt: { type: string, description: Self-contained F13 drawing prompt for this element }
         format:
@@ -1123,6 +1126,8 @@ components:
       oneOf:
         - $ref: "#/components/schemas/AudioStartMessage"
         - $ref: "#/components/schemas/AudioStopMessage"
+        - $ref: "#/components/schemas/TranscriptReplayStartMessage"
+        - $ref: "#/components/schemas/TranscriptReplayStopMessage"
         - $ref: "#/components/schemas/UserFocusMessage"
         - $ref: "#/components/schemas/LayoutUpdateMessage"
         - $ref: "#/components/schemas/SnapshotRequestMessage"
@@ -1132,6 +1137,8 @@ components:
         mapping:
           audio.start: "#/components/schemas/AudioStartMessage"
           audio.stop: "#/components/schemas/AudioStopMessage"
+          transcript.replay.start: "#/components/schemas/TranscriptReplayStartMessage"
+          transcript.replay.stop: "#/components/schemas/TranscriptReplayStopMessage"
           user.focus: "#/components/schemas/UserFocusMessage"
           layout.update: "#/components/schemas/LayoutUpdateMessage"
           snapshot.request: "#/components/schemas/SnapshotRequestMessage"
@@ -1161,6 +1168,26 @@ components:
       required: [type]
       properties:
         type: { type: string, const: audio.stop }
+    TranscriptReplayStartMessage:
+      type: object
+      description: >-
+        Play one final transcript segment per line through the session agent. An optional
+        `[+1.5s]` prefix delays the line relative to the preceding line (or playback start).
+        Lines without a delay use 1.5 seconds. An optional `A:` prefix identifies the speaker.
+        Only one transcript replay or audio stream may run per session. Playback stops when
+        the initiating connection closes.
+      required: [type, script]
+      properties:
+        type: { type: string, const: transcript.replay.start }
+        script:
+          type: string
+          example: "[+0.5s] A: We have seven days in Japan.\n[+1.5s] B: When do the cherry blossoms peak?"
+    TranscriptReplayStopMessage:
+      type: object
+      description: Stop pending lines in the replay started by this connection.
+      required: [type]
+      properties:
+        type: { type: string, const: transcript.replay.stop }
     UserFocusMessage:
       type: object
       required: [type, viz_id]
@@ -1218,6 +1245,7 @@ components:
       oneOf:
         - $ref: "#/components/schemas/CanvasSnapshotEvent"
         - $ref: "#/components/schemas/TranscriptEvent"
+        - $ref: "#/components/schemas/TranscriptReplayStatusEvent"
         - $ref: "#/components/schemas/TopicSetEvent"
         - $ref: "#/components/schemas/TopicUpdatedEvent"
         - $ref: "#/components/schemas/VizCreatedEvent"
@@ -1238,6 +1266,7 @@ components:
         mapping:
           canvas.snapshot: "#/components/schemas/CanvasSnapshotEvent"
           transcript: "#/components/schemas/TranscriptEvent"
+          transcript.replay.status: "#/components/schemas/TranscriptReplayStatusEvent"
           topic.set: "#/components/schemas/TopicSetEvent"
           topic.updated: "#/components/schemas/TopicUpdatedEvent"
           viz.created: "#/components/schemas/VizCreatedEvent"
@@ -1277,8 +1306,27 @@ components:
                 `final: false` = partial (sent with `ephemeral: true`, never replayed); replace
                 any previous partial with the same `id`.
                 `final: true` = committed segment (persisted, replayed); replaces the partial
-                with the same `id`. `start_ms`/`end_ms` count from the session's first audio
-                and keep increasing across `audio.stop`/`audio.start` and reconnects.
+                with the same `id`. `start_ms`/`end_ms` count from the start of the session
+                transcript and continue across audio streams, transcript replays and reconnects.
+
+    TranscriptReplayStatusEvent:
+      allOf:
+        - $ref: "#/components/schemas/EventEnvelope"
+        - type: object
+          required: [type, ephemeral, payload]
+          properties:
+            type: { type: string, const: transcript.replay.status }
+            ephemeral: { type: boolean, const: true }
+            payload:
+              type: object
+              description: >-
+                Sent only to the initiating client. `finished` means all lines were committed.
+                Agent turns and visualization generation may continue afterwards.
+              required: [state, completed, total]
+              properties:
+                state: { type: string, enum: [playing, finished, stopped] }
+                completed: { type: integer, minimum: 0 }
+                total: { type: integer, minimum: 1 }
 
     TopicSetEvent:
       allOf:
@@ -1518,7 +1566,9 @@ components:
                     `invalid_message`, `unknown_viz`, `layout_rejected`, `audio_format`,
                     `audio_busy` (another client owns the mic), `audio_not_started` (audio frames or
                     `audio.stop` before `audio.start`; sent once per connection),
-                    `stt_unavailable` (STT off or failed; send `audio.start` to retry).
+                    `stt_unavailable` (STT off or failed; send `audio.start` to retry),
+                    `replay_invalid` (empty or malformed script), `replay_busy` (transcript replay
+                    or audio already active), `replay_failed` (could not save a transcript line).
                   examples: [stt_unavailable, audio_busy, invalid_message, agent_failed]
                 message: { type: string }
                 retryable: { type: boolean }

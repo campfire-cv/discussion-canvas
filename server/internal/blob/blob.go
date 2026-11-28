@@ -1,4 +1,4 @@
-// Package blob stores SVG asset bytes. Callers use BlobStore only; drivers
+// Package blob stores image asset bytes. Callers use BlobStore only; drivers
 // are `local` (disk), `r2` (Cloudflare R2 via S3-compatible API), and MemStore (tests).
 package blob
 
@@ -15,7 +15,7 @@ import (
 var ErrNotFound = errors.New("blob: not found")
 
 // BlobStore is the storage contract from CLAUDE.md.
-// Keys look like sessions/{session_id}/assets/{asset_id}.svg.
+// Keys look like sessions/{session_id}/assets/{asset_id}.svg or .png.
 type BlobStore interface {
 	Put(ctx context.Context, key string, r io.Reader, contentType string) error
 	Get(ctx context.Context, key string) (io.ReadCloser, string, error)
@@ -23,9 +23,14 @@ type BlobStore interface {
 	URL(ctx context.Context, key string) (string, error)
 }
 
-// AssetKey builds the canonical key for a session asset.
+// AssetKey builds the canonical key for a session SVG asset.
 func AssetKey(sessionID, assetID string) string {
 	return fmt.Sprintf("sessions/%s/assets/%s.svg", sessionID, assetID)
+}
+
+// PNGAssetKey builds the canonical key for a session PNG asset.
+func PNGAssetKey(sessionID, assetID string) string {
+	return fmt.Sprintf("sessions/%s/assets/%s.png", sessionID, assetID)
 }
 
 // MemStore is an in-memory BlobStore for tests and offline dev.

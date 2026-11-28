@@ -9,6 +9,7 @@ import (
 const (
 	EventCanvasSnapshot = "canvas.snapshot"
 	EventTranscript     = "transcript"
+	EventReplayStatus   = "transcript.replay.status"
 	EventTopicSet       = "topic.set"
 	EventTopicUpdated   = "topic.updated"
 	EventVizCreated     = "viz.created"
@@ -30,6 +31,8 @@ const (
 const (
 	MsgAudioStart      = "audio.start"
 	MsgAudioStop       = "audio.stop"
+	MsgReplayStart     = "transcript.replay.start"
+	MsgReplayStop      = "transcript.replay.stop"
 	MsgUserFocus       = "user.focus"
 	MsgLayoutUpdate    = "layout.update"
 	MsgSnapshotRequest = "snapshot.request"
@@ -56,10 +59,17 @@ type ClientMessage struct {
 	Channels   int     `json:"channels,omitempty"`
 	Language   string  `json:"language,omitempty"`
 	MicID      string  `json:"mic_id,omitempty"` // audio.start: stable per mic, lets a reconnect take over its own stream
+	Script     string  `json:"script,omitempty"` // transcript.replay.start
 	VizID      *string `json:"viz_id,omitempty"`
 }
 
 // ServerEvent payload types matching api/openapi.yaml.
+
+type ReplayStatusPayload struct {
+	State     string `json:"state"`
+	Completed int    `json:"completed"`
+	Total     int    `json:"total"`
+}
 
 type TopicSetPayload struct {
 	Topic           Topic   `json:"topic"`

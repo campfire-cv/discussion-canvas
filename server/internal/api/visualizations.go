@@ -13,7 +13,7 @@ import (
 	"github.com/yoavschneider/discussion-canvas/server/internal/store"
 )
 
-// RegisterVisualizationRoutes registers read-only visualization history and SVG content routes.
+// RegisterVisualizationRoutes registers read-only visualization history and image content routes.
 func RegisterVisualizationRoutes(mux *http.ServeMux, st store.Store, assets blob.BlobStore) {
 	mux.HandleFunc("GET /api/sessions/{sessionId}/visualizations/{vizId}", func(w http.ResponseWriter, r *http.Request) {
 		version := 0
@@ -57,7 +57,11 @@ func RegisterVisualizationRoutes(mux *http.ServeMux, st store.Store, assets blob
 		}
 		defer file.Close()
 
-		w.Header().Set("Content-Type", "image/svg+xml")
+		contentType := "image/svg+xml"
+		if asset.ContentType == "image/png" {
+			contentType = asset.ContentType
+		}
+		w.Header().Set("Content-Type", contentType)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox")
 		if asset.SHA256 != "" {

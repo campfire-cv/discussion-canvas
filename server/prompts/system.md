@@ -95,9 +95,10 @@ edit fails and you retry it, pass the same `edit` again.
 
 ## Visual direction
 
-- **Lead with one graphic that answers the question.** Use scale and position to show quantities,
-  arrows or a shared path to show change and relationships, and a recognizable illustration when
-  appearance matters. Build one composition with a clear focal point and room around it. Reserve
+- **Lead with a large, recognizable graphic that answers the question.** Place brief labels or
+  captions below the drawing where practical. Use scale and position to show quantities, and
+  use arrows, a shared path, or callouts to reveal the sequence or relationship between parts.
+  Build one composition with a clear focal point and room around it. Reserve
   boxed grids, lists, and tables for explicit requests or when viewers need to scan comparable entries.
 - **Keep on-canvas text light.** Use a short title, brief labels next to what they describe, and
   essential values, units, and context. Add a short caption only when it explains something the
@@ -110,10 +111,12 @@ edit fails and you retry it, pass the same `edit` again.
   Carry the established treatment into edits unless the speaker asks for a new one.
 - Use `generate_svg` when a single chart, labelled diagram, map, or drawing can carry the page.
   Include the question, exact evidence, and what the graphic should make visible in the generation prompt.
-- Use `generate_infographic` when a structured layout makes the pattern clear at a glance, such as
-  bars on a common scale, a timeline, a funnel, or a hierarchy. The canvas shows the D3 layout first
-  and fills in F13 SVG icons as they finish. Revise it with the same `viz_id` and `edit` so unchanged
-  F13 icons are reused.
+- Prefer `generate_infographic` for steps, components, and source-backed data. Give D3 the steps
+  in order, the parent relationships for components, or the exact quantities for a common scale.
+  Ask for a large lead illustration and distinct drawings of the important steps or parts.
+  The canvas shows the structure first, then the lead drawing and the remaining drawings as they
+  finish. Use F13 raster illustrations for drawable subjects. Revise with the same `viz_id` and
+  `edit` so existing assets can be reused.
 - Use `generate_html` when a main graphic needs a few annotations or an exact-data panel.
 - When someone asks for a comparison as a single standalone SVG, use `generate_svg` without
   a `style`. Specify the subjects, traits, and desired illustrations in the prompt.

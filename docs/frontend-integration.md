@@ -9,7 +9,8 @@ In dev, call everything same-origin through the Vite proxy (`/api`, `/ws`); no C
 POST /api/sessions            → { id, ws_url, … }               once per new canvas
 WS   ws_url                   → canvas.snapshot, then events     while the canvas is open
      audio.start → PCM frames → audio.stop                       while the mic is on
-GET  /api/sessions/{id}/assets/{assetId}/content                 each SVG asset
+     transcript.replay.start → transcript.replay.status          while a script plays
+GET  /api/sessions/{id}/assets/{assetId}/content                 each image asset
 ```
 
 ## REST
@@ -38,6 +39,7 @@ on a jump, send `{"type":"snapshot.request"}`. After a disconnect, reconnect wit
 | --- | --- |
 | `canvas.snapshot` | Replace all state. |
 | `transcript` | `final:false` (ephemeral): show/replace the live caption with that `id`. `final:true`: append the line (replaces the partial with the same `id`). Times in `start_ms`/`end_ms`. |
+| `transcript.replay.status` | Private, ephemeral playback progress with `state`, `completed`, and `total`. The agent can continue drawing after playback finishes. |
 | `topic.set` / `topic.updated` | Active topic / topic details. |
 | `viz.created` | Add a card; place it, then send `layout.update` (`reason:"auto"`). For `kind:"svg"`, if `status:"generating"`, show a placeholder keyed by `viz.pending_asset_id` (`a_…`); once ready, image = `data.content_url` (with `data.asset_id === pending_asset_id`). For `kind:"infographic"` or `kind:"html"`, initially `data:{}` with `status:"generating"` (title already shown). |
 | `page.title` | Emitted as soon as the agent decides on a new HTML page/drawing title (`{ viz_id, topic_id, title, subtitle? }`), before the `<div>` structure and F13 images arrive. |
@@ -47,7 +49,7 @@ on a jump, send `{"type":"snapshot.request"}`. After a disconnect, reconnect wit
 | `viz.focus` | Scroll/zoom to the viz. |
 | `layout.updated` | Apply placements; skip if `client_id` is yours. |
 | `agent.status` | Show `thinking` / `researching` / `visualizing` / `idle` (+ `detail`). |
-| `error` | Show `message`. Codes: `audio_busy`, `audio_not_started`, `audio_format`, `stt_unavailable`, `unknown_viz`, `invalid_message`, `agent_failed`. |
+| `error` | Show `message`. Codes include `audio_busy`, `audio_not_started`, `audio_format`, `stt_unavailable`, `replay_invalid`, `replay_busy`, `replay_failed`, `unknown_viz`, `invalid_message`, `agent_failed`. |
 | `pong` | Reply to your `ping`. |
 
 **Messages to send** (JSON text frames)
@@ -57,6 +59,8 @@ on a jump, send `{"type":"snapshot.request"}`. After a disconnect, reconnect wit
 | `{"type":"audio.start","sample_rate":24000,"encoding":"pcm16le","channels":1,"language":"en","mic_id":"m_…"}` | Mic on. One mic per session; others get `audio_busy`. Same `mic_id` after a reconnect = take the mic back. |
 | binary frames | Mic audio between start and stop (below). |
 | `{"type":"audio.stop"}` | Mic off / mute. Last transcript lines still arrive after it. |
+| `{"type":"transcript.replay.start","script":"[+0.5s] A: Hello\n[+1.5s] B: Hi"}` | Play the script in this session. Delays are relative to the previous line and default to 1.5 seconds. |
+| `{"type":"transcript.replay.stop"}` | Stop pending lines in the replay started by this connection. |
 | `{"type":"user.focus","viz_id":"v_…"}` (or `null`) | User is looking at a viz. |
 | `{"type":"layout.update","reason":"auto"\|"user","placements":[{viz_id,x,y,w,h,z?,collapsed?}],"client_id":"…"}` | After auto-placing, and on drag/resize end (≤ 1 per 250 ms). |
 | `{"type":"snapshot.request"}` | Seq gap. |
@@ -69,10 +73,19 @@ placeholder, render the layout as soon as `layout` and `items` arrive. D3 lays o
 and React renders SVG. Use the visualization id as the React key and apply each version from
 `canvas.snapshot`, `viz.updated` or `viz.replaced`.
 
-An item's `icon_id` refers to an entry in `data.icons`. Show its slot while the icon is
-generating and load its `content_url` through SVG `<image>` once ready. A failed icon keeps
+An item's `icon_id` refers to an entry in `data.icons`. The lead illustration arrives first,
+then each remaining slot updates independently as F13 finishes it. Show its slot while
+generating and load the latest `content_url` through SVG `<image>` once ready. The asset can
+be PNG or SVG. A failed icon keeps
 its own error state while the rest of the infographic stays visible. The overall visualization
 becomes ready when all slots have completed, including any individual failures.
+
+## Transcript replay in the React client
+
+Select **Replay** on the canvas or open `/?replay=1` for a fresh session with the microphone
+off. Paste the script and select **Play**. Each line goes through the same server agent loop as a
+final speech segment. **Stop** and a closed connection both cancel pending lines. The canvas keeps
+the transcript and visualizations generated so far. Select **New replay** to start a fresh canvas.
 
 ## Mic audio
 

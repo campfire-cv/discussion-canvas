@@ -415,7 +415,7 @@ func TestR2ErrorsAndInvalidKeys(t *testing.T) {
 			"",
 			"../secret.svg",
 			"/sessions/s_1/assets/a_1.svg",
-			"sessions/s_1/assets/a_1.png",
+			"sessions/s_1/assets/a_1.jpeg",
 			"sessions/bad/assets/a_1.svg",
 			"sessions/s_1/assets/bad.svg",
 		} {

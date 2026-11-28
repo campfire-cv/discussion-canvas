@@ -1,0 +1,52 @@
+.replay-panel,
+.replay-entry {
+  position: absolute;
+  bottom: 1rem;
+  z-index: 12;
+  border: 1px solid var(--btn-border);
+  border-radius: 0.6rem;
+  background: var(--btn-bg);
+  color: var(--btn-fg);
+  font-size: 0.875rem;
+}
+
+.replay-entry {
+  right: 1rem;
+  padding: 0.4rem 0.75rem;
+}
+
+.replay-panel {
+  left: 1rem;
+  width: min(26rem, calc(100% - 2rem));
+  max-height: calc(100% - 5rem);
+  overflow: auto;
+}
+
+.replay-panel:not([open]) { width: max-content; }
+.replay-panel summary { padding: 0.5rem 0.75rem; cursor: pointer; font-weight: 600; }
+.replay-panel summary span { font-weight: 400; }
+.replay-panel form { display: grid; gap: 0.5rem; padding: 0.25rem 0.75rem 0.75rem; }
+.replay-panel form p { margin: 0; }
+.replay-panel textarea {
+  width: 100%;
+  padding: 0.5rem;
+  border: 1px solid var(--btn-border);
+  border-radius: 0.35rem;
+  background: var(--canvas-bg);
+  font: inherit;
+  resize: vertical;
+}
+
+.replay-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+.replay-actions button {
+  padding: 0.3rem 0.75rem;
+  border: 1px solid var(--btn-border);
+  border-radius: 0.35rem;
+  cursor: pointer;
+}
+.replay-actions button:disabled { opacity: 0.55; cursor: default; }
+.replay-actions a { margin-left: auto; text-decoration: underline; }
+.replay-actions button:enabled:hover,
+.replay-entry:hover { background: var(--btn-bg-hover); }
+
+.replay-entry:has(+ .replay-panel) { top: 1rem; bottom: auto; }

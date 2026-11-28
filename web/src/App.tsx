@@ -4,10 +4,12 @@ import { itemsAtom, moveItemAtom, pageHeadingAtom, raiseItemAtom } from './canva
 import { InfiniteCanvas } from './canvas/InfiniteCanvas'
 import { useSession } from './session/useSession'
 import { ListeningIndicator } from './ui/ListeningIndicator'
+import { TranscriptReplay } from './ui/TranscriptReplay'
 import { Waveform } from './ui/Waveform'
 import { useCanvasEvents } from './ws/useCanvasEvents'
 
 function App() {
+  const replayMode = new URLSearchParams(window.location.search).get('replay') === '1'
   // Canvas state lives in atoms (see `canvas/atoms.ts`). The setters below are
   // stable, so the handlers need no `useCallback`. The canvas starts empty and
   // only the server puts anything on it.
@@ -23,7 +25,7 @@ function App() {
   // Asks for the mic as soon as the session is live and streams it to the
   // server as 24 kHz PCM16; the waveform taps the same stream to show that
   // something is being heard.
-  const { status: micStatus, stream } = useMicStream(socket)
+  const { status: micStatus, stream } = useMicStream(replayMode ? null : socket)
 
   // Puts the server's visualizations on the canvas: the snapshot on connect,
   // then each `viz.*` event as the agent draws. The camera follows whatever
@@ -51,10 +53,13 @@ function App() {
         onMoveItem={moveItem}
         onDragStart={raiseItem}
       />
-      <ListeningIndicator status={micStatus} />
-      {/* Nothing on the canvas yet: the waveform holds the middle of the
-          screen until the first viz arrives, then docks to the bottom. */}
-      <Waveform stream={stream} centered={items.length === 0} />
+      {replayMode ? <TranscriptReplay socket={socket} /> : (
+        <>
+          <ListeningIndicator status={micStatus} />
+          <Waveform stream={stream} centered={items.length === 0} />
+          <a className='replay-entry' href='/?replay=1'>Replay</a>
+        </>
+      )}
     </>
   )
 }

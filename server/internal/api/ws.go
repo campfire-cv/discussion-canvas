@@ -40,7 +40,7 @@ type LiveDeps struct {
 
 // Live serves the session WebSocket: canvas events out; audio and client
 // messages in. One agent loop runs per session, shared by all its clients;
-// one client at a time may stream audio.
+// one client at a time may stream audio or replay a transcript.
 type Live struct {
 	deps LiveDeps
 	ctx  context.Context // server lifetime; loops and streams outlive requests
@@ -87,6 +87,7 @@ type liveSession struct {
 	clients   int
 	idleTimer *time.Timer
 	audio     *audioStream // nil when nobody is streaming
+	replay    *transcriptReplay
 }
 
 type audioStream struct {
@@ -147,6 +148,7 @@ func (l *Live) release(s *liveSession) {
 }
 
 func (s *liveSession) shutdown() {
+	s.stopReplay("")
 	s.stopAudio("")
 	s.loop.Close()
 }
@@ -386,6 +388,10 @@ func (c *client) onMessage(ctx context.Context, data []byte) {
 			return
 		}
 		go c.sess.stopAudio(c.id) // waits for the last finals; keep reading meanwhile
+	case canvas.MsgReplayStart:
+		c.startReplay(ctx, m.Script)
+	case canvas.MsgReplayStop:
+		c.sess.stopReplay(c.id)
 	case canvas.MsgUserFocus:
 		if err := c.sess.loop.OnUserFocus(m.VizID); err != nil {
 			c.fail(ctx, codeUnknownViz, err.Error())
@@ -429,7 +435,7 @@ func (c *client) onAudioStart(ctx context.Context, m canvas.ClientMessage) {
 	}
 }
 
-var errAudioBusy = errors.New("another client is already streaming audio for this session")
+var errAudioBusy = errors.New("this session is already receiving audio or replaying a transcript")
 
 func (s *liveSession) audioFor(clientID string) speech.Stream {
 	s.mu.Lock()
@@ -450,8 +456,15 @@ func (s *liveSession) audioFor(clientID string) speech.Stream {
 // connection takes over.
 func (s *liveSession) startAudio(ctx context.Context, clientID, micID string, tr speech.Transcriber, lang string) error {
 	s.mu.Lock()
-	for s.audio != nil {
+	for {
+		if s.replay != nil {
+			s.mu.Unlock()
+			return errAudioBusy
+		}
 		a := s.audio
+		if a == nil {
+			break
+		}
 		if !a.closing {
 			s.mu.Unlock()
 			switch {

@@ -11,6 +11,7 @@
 export type ServerEventType =
   | 'canvas.snapshot'
   | 'transcript'
+  | 'transcript.replay.status'
   | 'topic.set'
   | 'topic.updated'
   | 'viz.created'
@@ -152,11 +153,14 @@ export type VizReplacedPayload = { viz: Viz; previous_kind: string }
 export type VizRemovedPayload = { viz_id: string; reason?: string }
 export type VizFocusPayload = { viz_id: string; highlight?: string[] }
 export type ErrorPayload = { code: string; message: string; retryable?: boolean }
+export type ReplayStatusPayload = { state: 'playing' | 'finished' | 'stopped'; completed: number; total: number }
 
 /** Client → server messages. Audio frames go as binary, not as JSON. */
 export type ClientMessage =
   | { type: 'audio.start'; sample_rate: number; encoding: string; channels: number; language?: string }
   | { type: 'audio.stop' }
+  | { type: 'transcript.replay.start'; script: string }
+  | { type: 'transcript.replay.stop' }
   | { type: 'user.focus'; viz_id: string | null }
   | { type: 'snapshot.request' }
   | { type: 'ping' }

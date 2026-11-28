@@ -13,5 +13,8 @@
 .infographic-date { fill: #235589; font-size: 13px; font-weight: 650; }
 .infographic-marker { fill: #fff; font-size: 12px; font-weight: 700; }
 .infographic-link { fill: none; stroke: #8bacc5; stroke-width: 2; }
+.infographic-arrow { fill: #8bacc5; }
+.infographic-illustrated .infographic-label { font-size: 15px; }
+.infographic-illustrated .infographic-detail { font-size: 12px; }
 .infographic-slot, .infographic-track { fill: #e3ebf2; }
 .infographic-accent { fill: #28669a; }

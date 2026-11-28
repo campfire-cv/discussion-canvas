@@ -79,22 +79,24 @@ a validation error if the required text alone exceeds the limit. Keep session an
 ```
 
 Espresso also accepts top-level `labels` (default `false`) and `language` (default `en`) for
-drawings, and `photo` (default `false`) for drawings and diagrams. This integration omits those
-fields. The adapter sends plain text and requests one non-streaming completion. Espresso rejects
+drawings, and `photo` (default `false`) for drawings and diagrams. The adapter sends `photo: true`
+for raster illustrations. It sends plain text and requests one non-streaming completion. Espresso rejects
 tools, streaming, multiple completions, non-text message parts, and non-text response formats.
 Sampling settings such as `temperature` and `max_tokens` are ignored by the provider.
 
 ## D3 infographic illustrations
 
-`generate_infographic` publishes the layout and item data for D3 first. Each icon slot gets its own
-Espresso request and sanitized SVG asset. The server publishes icon status as the drawings finish
-in parallel. The React canvas shows the ready assets as SVG images and edits reuse matching assets.
+`generate_infographic` publishes the layout and item data for D3 first. It requests and publishes
+the lead illustration before launching remaining requests in parallel. Each illustration gets its
+own Espresso request and updates its slot as soon as it is ready. The browser receives those
+updates over the session WebSocket. Raster slots use the PNG when F13 returns a valid one and
+fall back to the sanitized SVG. Edits reuse matching assets.
 
 ## HTTP response and asset handling
 
-Read the SVG string from `choices[0].message.content` on HTTP `200`. A valid response contains one
-complete SVG document. Ignore unused fields such as `generated_image`, which is associated with
-`photo: true`. Treat a missing choice, empty content, refusal, or invalid SVG as an unusable
+Read the SVG string from `choices[0].message.content` on HTTP `200`. For `photo: true`, read the
+optional PNG from `generated_image.image.b64_json`. Treat a missing choice, empty content,
+refusal, or invalid SVG as an unusable SVG
 completion. Accept raw SVG or a single Markdown `svg` fence containing only that document.
 Reject extra prose and multiple documents.
 

@@ -77,7 +77,7 @@ visualization has a stable id so the agent can later focus, update, replace or r
 | `focus_viz(viz_id)` | Ask FE to bring a viz into focus |
 | `get_canvas_state()` | Current topics, displayed viz ids/titles/kinds/placements, focus |
 | `generate_svg(topic_id, title, prompt, design_brief?, style?, series?, steps?, viz_id?, edit?)` | Create or revise an SVG visualization **in the background**: returns `{viz_id, version, status: "generating"}` at once; the job publishes `viz.replaced` (`status: ready`) or `viz.updated` (`status: failed`). For illustrated comparisons, Gemini plans the table, Espresso draws each icon, and the server assembles the SVG. With `viz_id` + `edit` (the user's request, e.g. "add the French Bulldog") the planner edits the comparison stored in the viz data (`comparison`) instead of starting over: other rows stay, unchanged icons are reused (`SVGComposer` icon cache), and added/changed rows are highlighted in the accent colour. |
-| `generate_infographic(topic_id, title, prompt, design_brief?, viz_id?, edit?)` | Publish structured JSON for D3 as soon as it is planned. F13 draws SVG icons in parallel and each finished asset updates its slot. Edits reuse unchanged assets and keep the visualization id. |
+| `generate_infographic(topic_id, title, prompt, design_brief?, viz_id?, edit?)` | Publish structured JSON for D3, then the lead F13 illustration, then the remaining illustrations as they finish. Raster slots use a validated F13 PNG when available. Edits reuse unchanged assets and keep the visualization id. |
 
 Implemented in `server/internal/mcp`; the agent loop sets `agent.status` (researching / visualizing) per tool call.
 
@@ -160,7 +160,7 @@ type VizPlacement struct {
 The React canvas displays `svg` and `infographic` visualizations. A standalone SVG uses
 `{asset_id, content_url}`. An infographic uses `{layout, items, icons}` with optional description
 and unit. Items reference F13 asset slots by `icon_id`. Once planned, the layout and slot statuses
-arrive as `viz.updated` events under the same visualization id. The React canvas loads each SVG
+arrive as `viz.updated` events under the same visualization id. The React canvas loads each drawing
 as an SVG `<image>` when its slot is ready. The initial topic title appears in the center as soon
 as `topic.set` arrives. A new visualization supplies the heading for its page, and the heading
 moves to the top when the SVG or infographic layout is available. The standalone test bench
@@ -174,9 +174,9 @@ renders SVGs, existing `html` pages, and structured infographics with progressiv
   `events` (per-session log keyed by `seq`, for WS replay), `assets` (metadata only).
   Every document carries `session_id`; index on `(session_id, …)`. In-memory canvas state is a
   cache rebuilt from Mongo when a session is reopened.
-- **Assets** are per-session SVG files (user uploads or agent-generated), API under
+- **Assets** are per-session SVG or PNG images, API under
   `/api/sessions/{id}/assets`. Bytes go through `blob.BlobStore`
-  (`Put/Get/Delete/URL`, key = `sessions/{session_id}/assets/{asset_id}.svg`):
+  (`Put/Get/Delete/URL`, key = `sessions/{session_id}/assets/{asset_id}.{svg,png}`):
   - `STORAGE_DRIVER=local` → `ASSETS_DIR` on disk (docker volume `assets`)
   - `STORAGE_DRIVER=r2` → Cloudflare R2 (S3-compatible SigV4 client; `R2_*` env vars; `URL()` uses `R2_PUBLIC_BASE_URL` when set, otherwise falls back to `/api/sessions/{sid}/assets/{aid}/content`)
   Callers never touch the driver directly; the FE only uses `content_url`.
@@ -220,14 +220,18 @@ session across persisted events — on a gap send `snapshot.request`, or reconne
 transcripts, one per word) are live-only: not stored, not replayed, they reuse the latest `seq`
 and must be ignored for gap detection.
 
-- Server → client: `canvas.snapshot`, `transcript` (partial/final), `topic.set`, `topic.updated`,
+- Server → client: `canvas.snapshot`, `transcript` (partial/final), `transcript.replay.status`, `topic.set`, `topic.updated`,
   `viz.created|updated|replaced|removed|focus`, `layout.updated`, `asset.created|deleted`, `agent.status`,
   `agent.say`, `error`, `pong`.
-- Client → server: binary PCM16 audio frames, `audio.start`, `audio.stop`, `user.focus {viz_id}`,
+- Client → server: binary PCM16 audio frames, `audio.start`, `audio.stop`, `transcript.replay.start {script}`,
+  `transcript.replay.stop`, `user.focus {viz_id}`,
   `layout.update {placements, reason, client_id}`, `snapshot.request`, `ping`.
 - Replies meant for one client (`pong`, per-message `error`s such as `audio_busy`,
   `unknown_viz`, `invalid_message`) are sent only to it, `ephemeral: true`. STT is chosen with
   `STT_DRIVER` (gradium | script | off); allowed browser origins with `WS_ORIGINS`.
+- React **Replay** (`/?replay=1`) opens a canvas with the mic off. Timed scripts run on the live
+  server and append final segments through `Loop.AddSegment`. Replay and audio share a session input
+  slot. Stopping or disconnecting cancels future lines. Progress replies are private and ephemeral.
 
 ### Layout (FE → server)
 

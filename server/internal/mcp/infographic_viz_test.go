@@ -1,15 +1,21 @@
 package mcp_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/png"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/yoavschneider/discussion-canvas/server/internal/api"
 	"github.com/yoavschneider/discussion-canvas/server/internal/blob"
 	"github.com/yoavschneider/discussion-canvas/server/internal/canvas"
 	"github.com/yoavschneider/discussion-canvas/server/internal/infographic"
@@ -29,7 +35,7 @@ func TestInfographicPublishesD3DataThenSVGsAndReusesIcons(t *testing.T) {
 	}
 	mgr := canvas.NewManager(st)
 	mgr.Register(eng)
-	blobs := blob.NewMemStore()
+	blobs := &blob.Local{Dir: t.TempDir()}
 	topic, err := eng.SetTopic(ctx, "Coffee", "From bean to cup", "")
 	if err != nil {
 		t.Fatal(err)
@@ -47,6 +53,10 @@ func TestInfographicPublishesD3DataThenSVGsAndReusesIcons(t *testing.T) {
 	defer unsubscribe()
 
 	started := make(chan string, 2)
+	var raster bytes.Buffer
+	if err := png.Encode(&raster, image.NewRGBA(image.Rect(0, 0, 2, 3))); err != nil {
+		t.Fatal(err)
+	}
 	release := make(chan struct{})
 	var calls atomic.Int32
 	var releaseOnce sync.Once
@@ -57,7 +67,14 @@ func TestInfographicPublishesD3DataThenSVGsAndReusesIcons(t *testing.T) {
 		started <- req.Title
 		select {
 		case <-release:
-			return validTestSVG(req.Title), nil
+			if !req.Photo {
+				return svggen.Result{}, io.ErrUnexpectedEOF
+			}
+			res := validTestSVG(req.Title)
+			if req.Title == "Roasting" {
+				res.RasterPNG = raster.Bytes()
+			}
+			return res, nil
 		case <-ctx.Done():
 			return svggen.Result{}, ctx.Err()
 		}
@@ -123,12 +140,13 @@ func TestInfographicPublishesD3DataThenSVGsAndReusesIcons(t *testing.T) {
 		}
 	}
 	planned := nextData(canvas.VizGenerating)
-	for range planned.Icons {
-		select {
-		case <-started:
-		case <-ctx.Done():
-			t.Fatal("both SVGs must start before either one is released")
+	select {
+	case title := <-started:
+		if title != "Roasting" {
+			t.Fatalf("first drawing = %q, want Roasting", title)
 		}
+	case <-ctx.Done():
+		t.Fatal("lead drawing never started")
 	}
 	for _, icon := range planned.Icons {
 		if icon.Status != "generating" {
@@ -138,22 +156,31 @@ func TestInfographicPublishesD3DataThenSVGsAndReusesIcons(t *testing.T) {
 
 	unblock()
 	progress := nextData(canvas.VizGenerating)
-	if (progress.Icons[0].Status == "ready") == (progress.Icons[1].Status == "ready") {
-		t.Fatalf("expected one progressively ready icon: %+v", progress.Icons)
+	if progress.Icons[0].Status != "ready" || progress.Icons[1].Status != "generating" {
+		t.Fatalf("expected the lead icon first: %+v", progress.Icons)
 	}
 	ready := nextData(canvas.VizReady)
+	mux := http.NewServeMux()
+	api.RegisterVisualizationRoutes(mux, st, blobs)
 	for i, icon := range ready.Icons {
 		if icon.Status != "ready" || icon.AssetID != planned.Icons[i].AssetID || icon.ID != ready.Items[i].IconID {
 			t.Fatalf("unexpected completed icon: %+v", icon)
 		}
-		body, _, err := blobs.Get(ctx, blob.AssetKey(eng.Session().ID, icon.AssetID))
+		asset, err := st.GetAsset(ctx, eng.Session().ID, icon.AssetID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		svg, err := io.ReadAll(body)
-		body.Close()
-		if err != nil || !strings.Contains(string(svg), "<svg") {
-			t.Fatalf("expected stored SVG, got %q, %v", svg, err)
+		resp := httptest.NewRecorder()
+		mux.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, icon.ContentURL, nil))
+		if resp.Code != http.StatusOK || resp.Header().Get("Content-Type") != asset.ContentType {
+			t.Fatalf("image response = %d %s", resp.Code, resp.Header().Get("Content-Type"))
+		}
+		if i == 0 {
+			if asset.ContentType != "image/png" || !strings.HasSuffix(asset.BlobKey, ".png") || !bytes.Equal(resp.Body.Bytes(), raster.Bytes()) || icon.Width != 2 || icon.Height != 3 {
+				t.Fatalf("unexpected raster asset: %+v, icon: %+v", asset, icon)
+			}
+		} else if asset.ContentType != "image/svg+xml" || !strings.Contains(resp.Body.String(), "<svg") {
+			t.Fatalf("expected SVG fallback, got %+v", asset)
 		}
 	}
 

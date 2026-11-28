@@ -23,7 +23,7 @@ func (l *Loop) Listen(ctx context.Context, stream speech.Stream) error {
 // AddSegment publishes one speech segment and, if final, queues it for the agent.
 func (l *Loop) AddSegment(ctx context.Context, seg speech.Segment) error {
 	stored, err := l.engine.AppendTranscript(ctx, canvas.TranscriptSegment{
-		ID: seg.ID, Text: seg.Text, StartMs: seg.StartMs, EndMs: seg.EndMs, Final: seg.Final,
+		ID: seg.ID, Text: seg.Text, Speaker: seg.Speaker, StartMs: seg.StartMs, EndMs: seg.EndMs, Final: seg.Final,
 	})
 	if err != nil {
 		return fmt.Errorf("append transcript: %w", err)

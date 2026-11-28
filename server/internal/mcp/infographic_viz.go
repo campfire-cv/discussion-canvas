@@ -1,11 +1,15 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/png"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -16,6 +20,7 @@ import (
 	"github.com/yoavschneider/discussion-canvas/server/internal/infographic"
 	"github.com/yoavschneider/discussion-canvas/server/internal/research"
 	"github.com/yoavschneider/discussion-canvas/server/internal/svggen"
+	"github.com/yoavschneider/discussion-canvas/server/internal/svgsafe"
 )
 
 // infographicGenerationTimeout bounds one infographic job (layout planning + parallel F13 icons).
@@ -42,8 +47,8 @@ func storedInfographicData(data json.RawMessage) *infographic.Data {
 //  1. Plan the layout and F13 icon specs via InfographicPlanner.
 //  2. Validate the layout and pre-allocate asset IDs & content URLs (reusing ready assets on edits).
 //  3. Publish the layout immediately (viz.updated) so the browser renders the layout.
-//  4. Generate all pending F13 icons in parallel; as each finishes, store its asset, emit
-//     asset.created, and publish viz.updated with that icon marked ready (or failed).
+//  4. Generate and publish the lead illustration, then generate any remaining illustrations
+//     in parallel. Publish each completed slot as its own visualization revision.
 func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending canvas.Viz) (canvas.Viz, error) {
 	log := slog.With("session_id", pending.SessionID, "viz_id", pending.ID)
 
@@ -150,7 +155,6 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 		return current, nil
 	}
 
-	// Generate each pending F13 icon in parallel and publish incremental updates as each finishes.
 	imgGen := d.imageGenerator()
 	genCtx, cancelGen := context.WithCancelCause(ctx)
 	defer cancelGen(nil)
@@ -161,76 +165,90 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 		remaining = len(pendingIdx)
 	)
 
+	generateIcon := func(idx int) {
+		spec := icons[idx]
+		f13Req := svggen.Request{
+			SessionID: job.req.SessionID,
+			TopicID:   job.req.TopicID,
+			Title:     spec.Alt,
+			Prompt:    htmlgen.F13Prompt(spec.Prompt, spec.Format),
+			Style:     svggen.StyleCard,
+			Photo:     spec.Format == "photo" || spec.Format == "pixel_art",
+		}
+		var (
+			asset *canvas.Asset
+			w, h  int
+		)
+		genErr := genCtx.Err()
+		if genErr == nil {
+			var res svggen.Result
+			res, genErr = imgGen.Generate(genCtx, f13Req)
+			if genErr == nil {
+				asset, w, h, genErr = d.storeInfographicIcon(genCtx, job.req, spec, f13Req.Prompt, res)
+			}
+		}
+
+		stateMu.Lock()
+		defer stateMu.Unlock()
+		if errors.Is(context.Cause(genCtx), canvas.ErrVizVersionChanged) || errors.Is(context.Cause(genCtx), canvas.ErrVizNotFound) {
+			return
+		}
+
+		if genErr != nil {
+			log.Warn("infographic F13 icon generation failed", "icon_id", spec.ID, "asset_id", spec.AssetID, "error", genErr)
+			icons[idx].Status = htmlgen.ImageStatusFailed
+			icons[idx].Error = failureDetail(genErr)
+		} else {
+			icons[idx].Status = htmlgen.ImageStatusReady
+			icons[idx].ContentURL = asset.ContentURL
+			icons[idx].Width = w
+			icons[idx].Height = h
+			if asset != nil {
+				if aerr := job.eng.EmitAssetCreated(context.WithoutCancel(ctx), *asset); aerr != nil {
+					log.Warn("could not emit asset.created", "asset_id", asset.ID, "error", aerr)
+				}
+			}
+		}
+
+		remaining--
+		nextStatus := canvas.VizGenerating
+		if remaining == 0 {
+			nextStatus = canvas.VizReady
+		}
+		dataBytes, merr := json.Marshal(infographic.Data{
+			Spec:  plan.Spec,
+			Icons: icons,
+		})
+		if merr != nil {
+			log.Warn("could not marshal updated infographic data", "error", merr)
+			return
+		}
+		nextViz, uerr := job.eng.UpdateProgressiveVizIfVersion(context.WithoutCancel(ctx), canvas.KindInfographic, curViz.ID, curViz.Version, "", "", dataBytes, nil, nextStatus)
+		if uerr != nil {
+			if errors.Is(uerr, canvas.ErrVizVersionChanged) || errors.Is(uerr, canvas.ErrVizNotFound) {
+				cancelGen(uerr)
+			} else {
+				log.Warn("could not publish infographic icon progress", "icon_id", spec.ID, "error", uerr)
+			}
+			return
+		}
+		curViz = nextViz
+	}
+	// The first illustrated item leads. A component diagram starts with its root.
+	lead := ""
+	for _, item := range plan.Items {
+		if item.IconID != "" && (plan.Layout != "hierarchy" || item.ParentID == "") {
+			lead = item.IconID
+			break
+		}
+	}
+	if idx := slices.IndexFunc(pendingIdx, func(i int) bool { return icons[i].ID == lead }); idx >= 0 {
+		generateIcon(pendingIdx[idx])
+		pendingIdx = slices.Delete(pendingIdx, idx, idx+1)
+	}
 	var wg sync.WaitGroup
 	for _, idx := range pendingIdx {
-		wg.Go(func() {
-			spec := icons[idx]
-			f13Req := svggen.Request{
-				SessionID: job.req.SessionID,
-				TopicID:   job.req.TopicID,
-				Title:     spec.Alt,
-				Prompt:    htmlgen.F13Prompt(spec.Prompt, spec.Format),
-				Style:     svggen.StyleCard,
-				Photo:     spec.Format == "photo",
-			}
-			var (
-				asset *canvas.Asset
-				w, h  int
-			)
-			genErr := genCtx.Err()
-			if genErr == nil {
-				var res svggen.Result
-				res, genErr = imgGen.Generate(genCtx, f13Req)
-				if genErr == nil {
-					asset, w, h, genErr = d.storePreallocatedSVG(genCtx, job.req.SessionID, job.req.TopicID, spec.AssetID, spec.ContentURL, f13Req.Prompt, res)
-				}
-			}
-
-			stateMu.Lock()
-			defer stateMu.Unlock()
-			if errors.Is(context.Cause(genCtx), canvas.ErrVizVersionChanged) || errors.Is(context.Cause(genCtx), canvas.ErrVizNotFound) {
-				return
-			}
-
-			if genErr != nil {
-				log.Warn("infographic F13 icon generation failed", "icon_id", spec.ID, "asset_id", spec.AssetID, "error", genErr)
-				icons[idx].Status = htmlgen.ImageStatusFailed
-				icons[idx].Error = failureDetail(genErr)
-			} else {
-				icons[idx].Status = htmlgen.ImageStatusReady
-				icons[idx].Width = w
-				icons[idx].Height = h
-				if asset != nil {
-					if aerr := job.eng.EmitAssetCreated(context.WithoutCancel(ctx), *asset); aerr != nil {
-						log.Warn("could not emit asset.created", "asset_id", asset.ID, "error", aerr)
-					}
-				}
-			}
-
-			remaining--
-			nextStatus := canvas.VizGenerating
-			if remaining == 0 {
-				nextStatus = canvas.VizReady
-			}
-			dataBytes, merr := json.Marshal(infographic.Data{
-				Spec:  plan.Spec,
-				Icons: icons,
-			})
-			if merr != nil {
-				log.Warn("could not marshal updated infographic data", "error", merr)
-				return
-			}
-			nextViz, uerr := job.eng.UpdateProgressiveVizIfVersion(context.WithoutCancel(ctx), canvas.KindInfographic, curViz.ID, curViz.Version, "", "", dataBytes, nil, nextStatus)
-			if uerr != nil {
-				if errors.Is(uerr, canvas.ErrVizVersionChanged) || errors.Is(uerr, canvas.ErrVizNotFound) {
-					cancelGen(uerr)
-				} else {
-					log.Warn("could not publish infographic icon progress", "icon_id", spec.ID, "error", uerr)
-				}
-				return
-			}
-			curViz = nextViz
-		})
+		wg.Go(func() { generateIcon(idx) })
 	}
 	wg.Wait()
 
@@ -240,10 +258,53 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 	return finalViz, nil
 }
 
+func (d Deps) storeInfographicIcon(ctx context.Context, req infographic.Request, spec htmlgen.ImageState, prompt string, result svggen.Result) (*canvas.Asset, int, int, error) {
+	limit := d.MaxAssetBytes
+	if limit <= 0 {
+		limit = svgsafe.DefaultMaxBytes
+	}
+	if len(result.RasterPNG) > 0 && int64(len(result.RasterPNG)) <= limit {
+		cfg, err := png.DecodeConfig(bytes.NewReader(result.RasterPNG))
+		if err == nil && cfg.Width <= 2048 && cfg.Height <= 2048 {
+			if _, err := png.Decode(bytes.NewReader(result.RasterPNG)); err == nil {
+				return d.storeInfographicPNG(ctx, req, spec.AssetID, prompt, result, cfg.Width, cfg.Height)
+			}
+		}
+	}
+	return d.storePreallocatedSVG(ctx, req.SessionID, req.TopicID, spec.AssetID, spec.ContentURL, prompt, result)
+}
+
+func (d Deps) storeInfographicPNG(ctx context.Context, req infographic.Request, assetID, prompt string, result svggen.Result, width, height int) (*canvas.Asset, int, int, error) {
+	key := blob.PNGAssetKey(req.SessionID, assetID)
+	url, err := d.Blobs.URL(ctx, key)
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("mcp: PNG asset URL: %w", err)
+	}
+	if result.Prompt != "" {
+		prompt = result.Prompt
+	}
+	w, h := float64(width), float64(height)
+	now := time.Now().UTC()
+	asset := &canvas.Asset{
+		ID: assetID, SessionID: req.SessionID, TopicID: &req.TopicID, Origin: canvas.AssetOriginAgent,
+		Name: assetID + ".png", ContentType: "image/png", SizeBytes: int64(len(result.RasterPNG)),
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(result.RasterPNG)), Width: &w, Height: &h,
+		BlobKey: key, ContentURL: url, GenerationPrompt: prompt, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := d.Blobs.Put(ctx, key, bytes.NewReader(result.RasterPNG), asset.ContentType); err != nil {
+		return nil, 0, 0, fmt.Errorf("mcp: store PNG blob: %w", err)
+	}
+	if err := d.Assets.PutAsset(ctx, asset); err != nil {
+		_ = d.Blobs.Delete(context.WithoutCancel(ctx), key)
+		return nil, 0, 0, fmt.Errorf("mcp: persist PNG asset: %w", err)
+	}
+	return asset, width, height, nil
+}
+
 func registerInfographicTool(r *Registry, d Deps, getEngine func(context.Context, string) (*canvas.Engine, error)) {
 	r.Register(Tool{
 		Name:        "generate_infographic",
-		Description: "Generate a structured D3 infographic (steps, lists, comparisons, quadrants, funnels, timelines, hierarchies, or bar charts) with separate F13 SVG icons drawn in parallel. Publishes the layout right away and fills in each F13 icon as it completes. Pass viz_id + edit to revise an existing infographic in place while reusing unchanged icons.",
+		Description: "Generate a structured D3 infographic (steps, lists, comparisons, quadrants, funnels, timelines, hierarchies, or bar charts) with separate F13 illustrations. Publishes the layout, then the lead drawing, then each remaining drawing as it completes. F13 photo illustrations use real PNG pixels when available. Pass viz_id + edit to revise an existing infographic in place while reusing unchanged illustrations.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"required": ["topic_id", "title", "prompt"],

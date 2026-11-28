@@ -44,7 +44,10 @@ function sessionIdFromLocation(): string | null {
 /** Routes on the session id, so a reload reopens this canvas, not a new one. */
 function routeTo(id: string) {
   if (sessionIdFromLocation() === id) return
-  window.history.replaceState(null, '', `/c/${id}`)
+  const url = new URL(window.location.href)
+  url.pathname = `/c/${id}`
+  url.searchParams.delete('session')
+  window.history.replaceState(null, '', url)
 }
 
 function describe(err: unknown): string {
