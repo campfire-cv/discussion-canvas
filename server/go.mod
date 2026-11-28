@@ -2,7 +2,10 @@ module github.com/yoavschneider/discussion-canvas/server
 
 go 1.27.3
 
-require go.mongodb.org/mongo-driver/v2 v2.9.2
+require (
+	github.com/coder/websocket v1.8.15
+	go.mongodb.org/mongo-driver/v2 v2.9.2
+)
 
 require (
 	github.com/klauspost/compress v1.19.2 // indirect

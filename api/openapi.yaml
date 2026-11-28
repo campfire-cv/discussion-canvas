@@ -9,7 +9,7 @@ info:
     - **REST** (`/api/...`) — create/list sessions, fetch canvas state, add context, report user focus
       and visualization placement.
     - **WebSocket** (`/ws/sessions/{sessionId}`) — live channel. The client streams mic audio as
-      **binary** frames (PCM16 LE, mono, 16 kHz) and sends JSON `ClientMessage`s; the server pushes
+      **binary** frames (PCM16 LE, mono, 24 kHz) and sends JSON `ClientMessage`s; the server pushes
       JSON `ServerEvent`s (transcript, topics, visualizations, focus, agent status).
 
     OpenAPI can't describe WebSocket frames, so their schemas live under `components.schemas`
@@ -544,7 +544,7 @@ paths:
         `ServerEvent`s (JSON text frames).
 
         **Client → server**
-        - Binary frames: raw mic audio, PCM16 little-endian, mono, 16 kHz, ~20–100 ms per frame.
+        - Binary frames: raw mic audio, PCM16 little-endian, mono, 24 kHz (Gradium STT's native rate), ~20–100 ms per frame.
         - Text frames: `ClientMessage` JSON (`audio.start`, `audio.stop`, `user.focus`,
           `layout.update`, `snapshot.request`, `ping`).
 
@@ -1233,10 +1233,10 @@ components:
       required: [type]
       properties:
         type: { type: string, const: audio.start }
-        sample_rate: { type: integer, const: 16000, default: 16000 }
+        sample_rate: { type: integer, const: 24000, default: 24000 }
         encoding: { type: string, const: pcm16le, default: pcm16le }
         channels: { type: integer, const: 1, default: 1 }
-        language: { type: string, description: "BCP-47 hint, e.g. en-US" }
+        language: { type: string, default: en, description: "Gradium STT language: en, fr, de, es, pt, ar, hi, ko, ja, pl, sv, fi, no, it, nl, any, or a comma list such as en,fr" }
     AudioStopMessage:
       type: object
       required: [type]

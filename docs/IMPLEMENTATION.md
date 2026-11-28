@@ -184,7 +184,7 @@ type Transcriber interface {
     Start(ctx context.Context, opts StreamOptions) (Stream, error)
 }
 type Stream interface {
-    Write(pcm []byte) error            // PCM16LE mono 16 kHz
+    Write(pcm []byte) error            // PCM16LE mono 24 kHz (Gradium native rate)
     Results() <-chan Segment           // partial + final; closed when stream ends
     Close() error                      // flush, wait for finals
 }
@@ -295,7 +295,7 @@ viz.created in seq order; reconnect with `after_seq` replays only the missed eve
   `/s/:sessionId`.
 - `src/ws/`: typed client; applies events to a reducer (`useReducer` or Zustand) keyed by viz id; tracks
   `seq`; on a gap sends `snapshot.request`; auto-reconnects with `after_seq`.
-- Mic: `AudioWorklet` → downsample to 16 kHz PCM16LE → binary frames every ~40 ms; mute/unmute;
+- Mic: `AudioWorklet` → downsample to 24 kHz PCM16LE → binary frames every ~40 ms; mute/unmute;
   live partial transcript strip.
 - Canvas: free-form board placed from `layout.placements`; a new viz without a placement is auto-placed
   (next to `near_viz_id` or in free space) and reported with `layout.update` (`reason: auto`); drag/resize/

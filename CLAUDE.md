@@ -16,7 +16,8 @@ visualization has a stable id so the agent can later focus, update, replace or r
   - `agent` — the loop, system prompt, LLM client (Gemini, function calling)
   - `mcp` — MCP tool schemas + handlers (the only way the agent mutates state)
   - `canvas` — per-session state: topics, viz registry, event log; source of truth
-  - `speech` — Gradium streaming STT (and optional TTS)
+  - `speech` — Gradium streaming STT (and optional TTS). Client: `speech.NewFromEnv()` → `Open(ctx, Config)`
+    → `SendAudio`/`Flush`/`EndOfStream`, read `Messages()`. Try it with `go run ./cmd/stt <file.wav>` (from `server/`).
   - `research` — Tavily client (`Searcher` interface; `Mock` + `FakeTavilyServer` for tests/offline)
   - `svggen` — F13 SVG generation (`Generator` interface; deterministic `Mock`; `CheckSafe` sanitizer check)
   - `store` — MongoDB persistence (sessions, topics, visualizations, transcript, asset metadata)
@@ -31,7 +32,7 @@ visualization has a stable id so the agent can later focus, update, replace or r
 1. Client creates a session with `POST /api/sessions` (empty body = blank canvas; optional seed
    context), routes on the returned session id, then opens `WS /ws/sessions/{sessionId}`.
    Reopening an existing canvas = same id: `GET /api/sessions/{id}` + WS (server sends `canvas.snapshot`).
-2. Client streams mic audio frames (binary WS messages, PCM16 mono 16 kHz unless Gradium needs otherwise).
+2. Client streams mic audio frames (binary WS messages, PCM16 LE mono **24 kHz**, Gradium's native rate).
 3. Server forwards audio to Gradium STT; receives partial + final transcript segments.
 4. Final segments are appended to the session transcript. The agent loop is triggered by
    final segments, debounced (~2–4 s of quiet or N new words), never per partial.
@@ -126,6 +127,18 @@ Viz kinds (start small, extend by adding a server-side validator + `web/src/viz/
   Callers never touch the driver directly; the FE only uses `content_url`.
 - **SVG safety**: sanitize on write (strip `<script>`, `on*` attributes, `foreignObject`, external
   `href`s), serve with `image/svg+xml`, `nosniff` and a restrictive CSP; FE renders via `<img>`.
+
+## Gradium STT notes
+
+- WS `wss://api.gradium.ai/api/speech/asr`, header `x-api-key: $GRADIUM_API_KEY`. The protocol is not
+  documented in the examples repo; it was taken from the Python SDK (`gradium` on PyPI) and is summarised
+  at the top of `server/internal/speech/stt.go`.
+- Setup **must** include a language, sent as `json_config: "{\"language\":\"en\"}"` (`en`, `fr`, `any`,
+  `"en,fr"`, …); without it the server rejects the session (close 1011).
+- `input_format: "pcm"` = PCM16 LE mono 24 kHz, audio base64-encoded in `{"type":"audio"}` messages, ~80 ms
+  (1920 samples) per chunk. `"wav"` accepts WAV bytes as-is.
+- Server sends `text` (one word/segment with `start_s`/`stop_s`), `step` every 80 ms with
+  `vad[i].inactivity_prob` (use it to detect end of utterance, then `flush`), `flushed`, `end_of_stream`.
 
 ## WS protocol
 
