@@ -104,8 +104,11 @@ type Shown = { title: string; data: InfographicData; status?: VizStatus }
 async function loadSessions(ids: string[]): Promise<Shown[]> {
   const shown: Shown[] = []
   for (const id of ids) {
-    const res = await fetch(`/api/sessions/${id}`)
-    const { snapshot } = await res.json() as { snapshot: { visualizations?: Viz[] } }
+    // The main server serves the snapshot at /canvas; the transcript-sim bench nests it in the session.
+    const canvas = await fetch(`/api/sessions/${id}/canvas`)
+    const snapshot = canvas.ok
+      ? await canvas.json() as { visualizations?: Viz[] }
+      : (await (await fetch(`/api/sessions/${id}`)).json() as { snapshot: { visualizations?: Viz[] } }).snapshot
     for (const viz of snapshot.visualizations ?? []) {
       const data = viz.data as InfographicData | undefined
       if (viz.kind === 'infographic' && !viz.removed && data?.items?.length) shown.push({ title: viz.title, data, status: viz.status })
