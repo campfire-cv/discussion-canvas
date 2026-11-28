@@ -1,11 +1,15 @@
-// Command transcript-sim replays a timed transcript script into a session's
-// agent loop and prints every emitted canvas event as JSON.
+// Command transcript-sim runs a conversation through a session's agent loop
+// and prints every emitted canvas event as JSON.
+//
+//	go run ./cmd/transcript-sim -script talk.txt [-fast]   # timed transcript file
+//	go run ./cmd/transcript-sim -audio talk.wav [-lang en] # live Gradium STT (GRADIUM_API_KEY)
 package main
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -25,35 +29,55 @@ import (
 	"github.com/yoavschneider/discussion-canvas/server/internal/ids"
 	"github.com/yoavschneider/discussion-canvas/server/internal/mcp"
 	"github.com/yoavschneider/discussion-canvas/server/internal/research"
+	"github.com/yoavschneider/discussion-canvas/server/internal/speech"
 	"github.com/yoavschneider/discussion-canvas/server/internal/store"
 	"github.com/yoavschneider/discussion-canvas/server/internal/svggen"
 )
 
 func main() {
 	scriptPath := flag.String("script", "cmd/transcript-sim/testdata/dogs.txt", "Path to transcript script file")
-	fast := flag.Bool("fast", false, "Skip real-time delays using a fake clock")
+	fast := flag.Bool("fast", false, "Skip real-time delays using a fake clock (-script only)")
+	audio := flag.String("audio", "", "audio file (16-bit WAV) to transcribe live with Gradium; replaces -script")
+	lang := flag.String("lang", "en", "STT language for -audio")
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	if err := run(ctx, *scriptPath, *fast, os.Stdout, logger); err != nil {
+	opts := simOptions{Script: *scriptPath, Fast: *fast, Audio: *audio, Lang: *lang}
+	if err := run(ctx, opts, os.Stdout, logger); err != nil {
 		logger.Error("transcript-sim failed", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, scriptPath string, fast bool, out io.Writer, logger *slog.Logger) error {
-	f, err := os.Open(scriptPath)
-	if err != nil {
-		return fmt.Errorf("open script %s: %w", scriptPath, err)
-	}
-	defer f.Close()
+// simOptions selects the input: a timed transcript Script, or an Audio file
+// transcribed live with Gradium (Fast applies to Script only).
+type simOptions struct {
+	Script string
+	Fast   bool
+	Audio  string
+	Lang   string
+}
 
-	lines, err := agent.ParseScript(f)
+func run(ctx context.Context, opts simOptions, out io.Writer, logger *slog.Logger) error {
+	cfg, err := config.Load()
 	if err != nil {
 		return err
+	}
+	fast := opts.Fast && opts.Audio == ""
+	var lines []agent.ScriptLine
+	if opts.Audio == "" {
+		f, err := os.Open(opts.Script)
+		if err != nil {
+			return fmt.Errorf("open script %s: %w", opts.Script, err)
+		}
+		lines, err = agent.ParseScript(f)
+		f.Close()
+		if err != nil {
+			return err
+		}
 	}
 
 	var st store.Store
@@ -114,10 +138,6 @@ func run(ctx context.Context, scriptPath string, fast bool, out io.Writer, logge
 	mgr.Register(eng)
 
 	reg := mcp.NewRegistry()
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
 	blobs, err := blob.New(cfg)
 	if err != nil {
 		return err
@@ -155,6 +175,14 @@ func run(ctx context.Context, scriptPath string, fast bool, out io.Writer, logge
 		Clock:  clock,
 		Logger: logger,
 	})
+
+	if opts.Audio != "" {
+		err := runAudio(ctx, cfg, loop, opts.Audio, opts.Lang)
+		loop.Close()
+		unsub()
+		<-printDone
+		return err
+	}
 
 	var elapsedMs int64
 	for _, ln := range lines {
@@ -211,6 +239,59 @@ func run(ctx context.Context, scriptPath string, fast bool, out io.Writer, logge
 	unsub()
 	<-printDone
 	return nil
+}
+
+// runAudio feeds live Gradium transcription of an audio file into the loop
+// (Avgustina's Listen + openStream flow) and flushes the last lines.
+func runAudio(ctx context.Context, cfg config.Config, loop *agent.Loop, audio, lang string) error {
+	stream, err := openStream(ctx, cfg, "", audio, 0, lang)
+	if err != nil {
+		return err
+	}
+	if err := loop.Listen(ctx, stream); err != nil {
+		return err
+	}
+	if err := stream.Close(); err != nil {
+		return fmt.Errorf("speech stream: %w", err)
+	}
+	return loop.Flush(ctx) // last lines don't wait for the debounce
+}
+
+func openStream(ctx context.Context, cfg config.Config, script, audio string, speed float64, lang string) (speech.Stream, error) {
+	if script != "" {
+		sc, err := speech.LoadScript(script)
+		if err != nil {
+			return nil, err
+		}
+		sc.Speed = speed
+		return sc.Start(ctx, speech.StreamOptions{})
+	}
+	if cfg.GradiumAPIKey == "" {
+		return nil, errors.New("-audio needs GRADIUM_API_KEY")
+	}
+	raw, err := os.ReadFile(audio)
+	if err != nil {
+		return nil, fmt.Errorf("read audio: %w", err)
+	}
+	pcm, err := speech.WAVToPCM(raw)
+	if err != nil {
+		return nil, err
+	}
+	g := &speech.Gradium{Client: &speech.Client{APIKey: cfg.GradiumAPIKey, URL: speech.DefaultURL}}
+	stream, err := g.Start(ctx, speech.StreamOptions{Language: lang})
+	if err != nil {
+		return nil, err
+	}
+	go func() {
+		for i := 0; i < len(pcm); i += speech.ChunkBytes {
+			if err := stream.Write(pcm[i:min(i+speech.ChunkBytes, len(pcm))]); err != nil {
+				slog.Error("send audio", "err", err)
+				return
+			}
+		}
+		_ = stream.Close() // pads, ends the stream; Listen returns when it closes
+	}()
+	return stream, nil
 }
 
 type tavilyHTTP struct {

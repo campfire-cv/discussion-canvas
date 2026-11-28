@@ -16,7 +16,7 @@ func TestTranscriptSimOfflineDogs(t *testing.T) {
 
 	var out bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if err := run(context.Background(), "testdata/dogs.txt", true, &out, logger); err != nil {
+	if err := run(context.Background(), simOptions{Script: "testdata/dogs.txt", Fast: true}, &out, logger); err != nil {
 		t.Fatalf("run failed: %v", err)
 	}
 
@@ -31,5 +31,15 @@ func TestTranscriptSimOfflineDogs(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %s in simulator output:\n%s", want, got)
 		}
+	}
+}
+
+func TestTranscriptSimAudioNeedsKey(t *testing.T) {
+	t.Setenv("GRADIUM_API_KEY", "")
+	t.Setenv("MONGO_URI", "")
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	err := run(context.Background(), simOptions{Audio: "talk.wav"}, io.Discard, logger)
+	if err == nil || !strings.Contains(err.Error(), "GRADIUM_API_KEY") {
+		t.Fatalf("want GRADIUM_API_KEY error, got %v", err)
 	}
 }

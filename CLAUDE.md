@@ -234,7 +234,7 @@ Docker notes: `server/Dockerfile` builds `./cmd/server` into a distroless image 
 go run ./server/cmd/server     # backend on :$PORT
 go test ./server/...
 # from server/: run a conversation through the agent loop and print canvas events
-go run ./cmd/transcript-sim -script cmd/transcript-sim/testdata/dogs.txt   # -fast skips real-time delays
+go run ./cmd/transcript-sim -script cmd/transcript-sim/testdata/dogs.txt   # -fast skips delays; or -audio talk.wav (Gradium)
 go run ./cmd/stt -o talk.txt talk.wav                                       # audio → transcript file
 npm --prefix web install
 npm --prefix web run dev       # frontend (Vite)
