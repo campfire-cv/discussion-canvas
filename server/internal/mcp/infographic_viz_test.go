@@ -125,13 +125,18 @@ func TestInfographicPublishesD3DataThenSVGsAndReusesIcons(t *testing.T) {
 		}
 	}
 	planned := nextData(canvas.VizGenerating)
-	select {
-	case title := <-started:
-		if title != "Roasting" {
-			t.Fatalf("first drawing = %q, want Roasting", title)
+	// Every drawing starts before any finishes: the lead doesn't hold the others back.
+	drawing := map[string]bool{}
+	for range 2 {
+		select {
+		case title := <-started:
+			drawing[title] = true
+		case <-ctx.Done():
+			t.Fatalf("drawings did not all start while blocked, started: %v", drawing)
 		}
-	case <-ctx.Done():
-		t.Fatal("lead drawing never started")
+	}
+	if !drawing["Roasting"] || !drawing["Brewing"] {
+		t.Fatalf("started drawings = %v, want Roasting and Brewing", drawing)
 	}
 	for _, icon := range planned.Icons {
 		if icon.Status != "generating" {
@@ -141,8 +146,8 @@ func TestInfographicPublishesD3DataThenSVGsAndReusesIcons(t *testing.T) {
 
 	unblock()
 	progress := nextData(canvas.VizGenerating)
-	if progress.Icons[0].Status != "ready" || progress.Icons[1].Status != "generating" {
-		t.Fatalf("expected the lead icon first: %+v", progress.Icons)
+	if (progress.Icons[0].Status == "ready") == (progress.Icons[1].Status == "ready") {
+		t.Fatalf("expected exactly one icon ready after the first drawing lands: %+v", progress.Icons)
 	}
 	ready := nextData(canvas.VizReady)
 	mux := http.NewServeMux()

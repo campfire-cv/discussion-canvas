@@ -49,8 +49,9 @@ a volcano,” and “map of Iceland with Reykjavík marked” (pp. 7–11).
 Send the subjects, traits, and request for illustrations in `generate_svg.prompt`, with `style`
 omitted. Gemini selects an illustrated table and supplies its columns, ordered rows, and individual
 drawing prompts. It can choose a table, row, 2×2 grid, circle, or triangle and can omit the visible
-heading. The composer runs the row requests concurrently, spacing their starts to respect Espresso's
-request rate. The renderer embeds the icons and places the facts as SVG text.
+heading. The composer runs the row requests concurrently, spacing their starts 550 ms apart to
+respect Espresso's request rate (two simultaneous starts drew `429`s in testing, so the spacing
+stays even rather than bursting). The renderer embeds the icons and places the facts as SVG text.
 
 `generate_svg` runs in the background: it creates (or marks) the visualization with
 `status: "generating"`, returns `{viz_id, version, status: "generating"}` immediately, and emits
@@ -81,8 +82,9 @@ Sampling settings such as `temperature` and `max_tokens` are ignored by the prov
 
 ## D3 infographic illustrations
 
-`generate_infographic` publishes the layout and item data for D3 first. It requests and publishes
-the lead illustration before launching remaining requests in parallel. Each illustration gets its
+`generate_infographic` publishes the layout and item data for D3 first. It then launches every
+illustration request at once, the lead first so it takes the first request slot; it does not wait
+for the lead before starting the rest. Each illustration gets its
 own Espresso request and updates its slot as soon as it is ready. The browser receives those
 updates over the session WebSocket. Every slot is a sanitized SVG. Edits reuse matching assets.
 

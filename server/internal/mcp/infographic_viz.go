@@ -43,8 +43,8 @@ func storedInfographicData(data json.RawMessage) *infographic.Data {
 //  1. Plan the layout and F13 icon specs via InfographicPlanner.
 //  2. Validate the layout and pre-allocate asset IDs & content URLs (reusing ready assets on edits).
 //  3. Publish the layout immediately (viz.updated) so the browser renders the layout.
-//  4. Generate and publish the lead illustration, then generate any remaining illustrations
-//     in parallel. Publish each completed slot as its own visualization revision.
+//  4. Generate every illustration in parallel, lead first in launch order. Publish each
+//     completed slot as its own visualization revision.
 func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending canvas.Viz) (canvas.Viz, error) {
 	log := slog.With("session_id", pending.SessionID, "viz_id", pending.ID)
 
@@ -237,9 +237,10 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 			break
 		}
 	}
-	if idx := slices.IndexFunc(pendingIdx, func(i int) bool { return icons[i].ID == lead }); idx >= 0 {
-		generateIcon(pendingIdx[idx])
-		pendingIdx = slices.Delete(pendingIdx, idx, idx+1)
+	// Launch it first so it usually takes the first F13 request slot, but don't wait for it:
+	// every drawing runs at once, so the whole set takes about one drawing's time.
+	if idx := slices.IndexFunc(pendingIdx, func(i int) bool { return icons[i].ID == lead }); idx > 0 {
+		pendingIdx[0], pendingIdx[idx] = pendingIdx[idx], pendingIdx[0]
 	}
 	var wg sync.WaitGroup
 	for _, idx := range pendingIdx {
@@ -260,7 +261,7 @@ func (d Deps) storeInfographicIcon(ctx context.Context, req infographic.Request,
 func registerInfographicTool(r *Registry, d Deps, getEngine func(context.Context, string) (*canvas.Engine, error)) {
 	r.Register(Tool{
 		Name:        "generate_infographic",
-		Description: "Generate a structured D3 infographic (steps, lists, comparisons, quadrants, funnels, timelines, hierarchies, or bar charts) with separate F13 illustrations. Publishes the layout, then the lead drawing, then each remaining drawing as it completes. Pass viz_id + edit to revise an existing infographic in place while reusing unchanged illustrations.",
+		Description: "Generate a structured D3 infographic (steps, lists, comparisons, quadrants, funnels, timelines, hierarchies, or bar charts) with separate F13 illustrations. Publishes the layout, then each drawing as it completes (all are drawn at once). Pass viz_id + edit to revise an existing infographic in place while reusing unchanged illustrations.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"required": ["topic_id", "title", "prompt"],

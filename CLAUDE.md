@@ -77,7 +77,7 @@ visualization has a stable id so the agent can later focus, update, replace or r
 | `focus_viz(viz_id)` | Ask FE to bring a viz into focus |
 | `get_canvas_state()` | Current topics, displayed viz ids/titles/kinds/placements, focus |
 | `generate_svg(topic_id, title, prompt, design_brief?, style?, series?, steps?, viz_id?, edit?)` | Create or revise an SVG visualization **in the background**: returns `{viz_id, version, status: "generating"}` at once; the job publishes `viz.replaced` (`status: ready`) or `viz.updated` (`status: failed`). For illustrated comparisons, Gemini plans the table, Espresso draws each icon, and the server assembles the SVG. With `viz_id` + `edit` (the user's request, e.g. "add the French Bulldog") the planner edits the comparison stored in the viz data (`comparison`) instead of starting over: other rows stay, unchanged icons are reused (`SVGComposer` icon cache), and added/changed rows are highlighted in the accent colour. |
-| `generate_infographic(topic_id, title, prompt, design_brief?, viz_id?, edit?)` | Publish structured JSON for D3, then the lead F13 illustration, then the remaining illustrations as they finish. All illustrations are SVG (F13 `photo` is not used). Edits reuse unchanged assets and keep the visualization id. |
+| `generate_infographic(topic_id, title, prompt, design_brief?, viz_id?, edit?)` | Publish structured JSON for D3, then draw every F13 illustration at once (lead first in launch order), publishing each as it finishes. All illustrations are SVG (F13 `photo` is not used). Edits reuse unchanged assets and keep the visualization id. |
 
 Implemented in `server/internal/mcp`; the agent loop sets `agent.status` (researching / visualizing) per tool call.
 

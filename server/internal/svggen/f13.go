@@ -25,7 +25,7 @@ const (
 	DefaultF13Model       = "espresso"
 	DefaultF13Timeout     = 300 * time.Second
 	MaxF13PromptChars     = 8000
-	f13RequestSpacing     = 550 * time.Millisecond // Espresso permits two request starts per second.
+	f13RequestSpacing     = 550 * time.Millisecond // Espresso permits two request starts per second; simultaneous pairs still drew 429s, so starts stay evenly spaced.
 	defaultF13MaxRetries  = 2
 	defaultF13BaseBackoff = 500 * time.Millisecond
 	f13MaxBackoff         = 10 * time.Second
