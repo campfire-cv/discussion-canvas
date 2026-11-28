@@ -113,6 +113,9 @@ export type InfographicIcon = {
   status: VizStatus
   alt?: string
   error?: string
+  /** Pixel size of a ready raster drawing, used to frame it at its own aspect ratio. */
+  width?: number
+  height?: number
 }
 
 export type VizPlacement = {

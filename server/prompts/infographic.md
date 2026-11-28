@@ -21,7 +21,7 @@ field can carry them. Use the `design_brief` to steer layout and illustration st
   matters). Single `value` per item, or `values` per `series` for grouped bars. Negative values work.
 - `comparison` — two to five subjects as matrix columns. Give each subject a portrait `icon_id` and
   the same `facts` (criterion + a few words) in the same order, 3–6 criteria. Keep each fact under
-  ~30 characters; label stays the subject's name.
+  ~30 characters; label stays the subject's name, and any description is a tagline of a few words.
 - `steps` — an ordered process; each drawing shows the action or visible change at that step.
 - `timeline` — ordered events with a short `date` each.
 - `funnel` — progressive filtering with nonnegative values.
@@ -45,6 +45,10 @@ Illustrations are the page's character, not decoration on every card. Plan few, 
 - Steps, hierarchy and illustrated lists: one drawing per item, same viewpoint and subject.
 - Charts: add small item drawings only when they make categories instantly recognizable
   (food bowl, vet stethoscope); otherwise just the hero.
+
+The canvas shows every drawing whole at its own shape and large, so compose for that: the hero
+as a wide landscape scene, portraits with the subject filling the frame (same framing for every
+subject), item drawings as one centred subject. Never rely on cropping.
 
 Write each prompt as a self-contained art direction: one subject, its pose or action, the
 composition, and a shared style sentence repeated verbatim across the page (palette, medium,

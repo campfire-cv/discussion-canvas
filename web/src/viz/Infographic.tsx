@@ -2,7 +2,7 @@ import { useId, useMemo } from 'react'
 import type { InfographicData, InfographicIcon, VizStatus } from '../ws/protocol'
 import {
   drawingSize, drawingTop, infographicWidth, positionInfographic, wrap,
-  type Chart, type Header, type Matrix, type TextLines,
+  illustratedLabelY, type Chart, type Frame, type Header, type Matrix, type TextLines,
 } from './infographicLayout'
 import './infographic.css'
 
@@ -45,23 +45,18 @@ function imageURL(value: string) {
 }
 
 /**
- * An F13 drawing clipped to a rounded frame. While F13 is still painting the slot
- * shimmers; a failed or missing drawing falls back to a monogram of its subject.
+ * An F13 drawing, always shown whole: scaled to fit its frame, never cropped or covered.
+ * While F13 is still painting the frame pulses; a failed drawing falls back to a monogram.
  */
-function Drawing({ icon, x, y, size, label, clip, radius = 0.22, round = false }: {
-  icon?: InfographicIcon; x: number; y: number; size: number; label: string; clip: string; radius?: number; round?: boolean
-}) {
+function Drawing({ icon, frame, label, radius = 14 }: { icon?: InfographicIcon; frame: Frame; label: string; radius?: number }) {
+  const { x, y, width, height } = frame
   const url = icon?.status === 'ready' ? imageURL(icon.content_url) : undefined
-  const r = round ? size / 2 : size * radius
-  const id = `${clip}-${Math.round(x)}-${Math.round(y)}`
   if (url) {
     return (
       <g>
-        <clipPath id={id}><rect x={x} y={y} width={size} height={size} rx={r} /></clipPath>
-        <rect x={x} y={y} width={size} height={size} rx={r} className="infographic-frame" />
-        <image x={x} y={y} width={size} height={size} href={url} clipPath={`url(#${id})`}
-          preserveAspectRatio="xMidYMid slice" aria-label={icon?.alt} />
-        <rect x={x} y={y} width={size} height={size} rx={r} className="infographic-frame-edge" />
+        <rect x={x} y={y} width={width} height={height} rx={radius} className="infographic-frame" />
+        <image x={x + 4} y={y + 4} width={width - 8} height={height - 8} href={url}
+          preserveAspectRatio="xMidYMid meet" aria-label={icon?.alt} />
       </g>
     )
   }
@@ -70,16 +65,16 @@ function Drawing({ icon, x, y, size, label, clip, radius = 0.22, round = false }
   return (
     <g>
       <title>{pending ? 'Illustration in progress' : (icon?.error || label)}</title>
-      <rect x={x} y={y} width={size} height={size} rx={r} className={pending ? 'infographic-slot infographic-pending' : 'infographic-slot'} />
+      <rect x={x} y={y} width={width} height={height} rx={radius} className={pending ? 'infographic-slot infographic-pending' : 'infographic-slot'} />
       {!pending && (
-        <text x={x + size / 2} y={y + size / 2} className="infographic-monogram" textAnchor="middle" dominantBaseline="central"
-          style={{ fontSize: Math.round(size * 0.42) }}>{initial}</text>
+        <text x={x + width / 2} y={y + height / 2} className="infographic-monogram" textAnchor="middle" dominantBaseline="central"
+          style={{ fontSize: Math.round(Math.min(width, height) * 0.42) }}>{initial}</text>
       )}
     </g>
   )
 }
 
-function HeaderView({ header, icons, title, clip }: { header: Header; icons: Map<string, InfographicIcon>; title: string; clip: string }) {
+function HeaderView({ header, icons, title }: { header: Header; icons: Map<string, InfographicIcon>; title: string }) {
   return (
     <g>
       <Lines text={header.title} className="infographic-title" />
@@ -91,14 +86,13 @@ function HeaderView({ header, icons, title, clip }: { header: Header; icons: Map
         </g>
       ))}
       {header.hero && (
-        <Drawing icon={icons.get(header.hero.iconId)} x={header.hero.x} y={header.hero.y} size={header.hero.size}
-          label={title} clip={clip} radius={0.16} />
+        <Drawing icon={icons.get(header.hero.iconId)} frame={header.hero} label={title} radius={18} />
       )}
     </g>
   )
 }
 
-function ChartView({ chart, icons, unit, clip }: { chart: Chart; icons: Map<string, InfographicIcon>; unit?: string; clip: string }) {
+function ChartView({ chart, icons, unit }: { chart: Chart; icons: Map<string, InfographicIcon>; unit?: string }) {
   return (
     <g>
       {chart.rows.map((row, i) => i % 2 === 1 && (
@@ -116,7 +110,7 @@ function ChartView({ chart, icons, unit, clip }: { chart: Chart; icons: Map<stri
         const icon = row.item.icon_id ? icons.get(row.item.icon_id) : undefined
         return (
           <g key={row.item.id}>
-            {row.icon && <Drawing icon={icon} x={row.icon.x} y={row.icon.y} size={row.icon.size} label={row.item.label} clip={clip} round />}
+            {row.icon && <Drawing icon={icon} frame={row.icon} label={row.item.label} radius={12} />}
             <Lines text={row.label} className="infographic-label" />
             {row.description && <Lines text={row.description} className="infographic-small" />}
             {row.marks.map((mark) => (
@@ -144,7 +138,7 @@ function ChartView({ chart, icons, unit, clip }: { chart: Chart; icons: Map<stri
   )
 }
 
-function MatrixView({ matrix, icons, clip }: { matrix: Matrix; icons: Map<string, InfographicIcon>; clip: string }) {
+function MatrixView({ matrix, icons }: { matrix: Matrix; icons: Map<string, InfographicIcon> }) {
   const bottom = matrix.rows.length ? matrix.rows[matrix.rows.length - 1].y + matrix.rows[matrix.rows.length - 1].height : 0
   return (
     <g>
@@ -158,8 +152,7 @@ function MatrixView({ matrix, icons, clip }: { matrix: Matrix; icons: Map<string
       ))}
       {matrix.columns.map((col) => (
         <g key={col.item.id}>
-          <Drawing icon={col.item.icon_id ? icons.get(col.item.icon_id) : undefined} x={col.portrait.x} y={col.portrait.y}
-            size={col.portrait.size} label={col.item.label} clip={clip} round />
+          <Drawing icon={col.item.icon_id ? icons.get(col.item.icon_id) : undefined} frame={col.portrait} label={col.item.label} radius={18} />
           <Lines text={col.label} className="infographic-label" anchor="middle" />
           {col.description && <Lines text={col.description} className="infographic-small" anchor="middle" />}
         </g>
@@ -177,7 +170,6 @@ function MatrixView({ matrix, icons, clip }: { matrix: Matrix; icons: Map<string
 export function Infographic({ title, data, status, statusDetail }: Props) {
   const uid = useId()
   const arrow = `${uid}-arrow`
-  const clip = `${uid}-clip`
   const layout = useMemo(() => data && positionInfographic(data, title), [data, title])
   const width = layout?.width ?? infographicWidth
   const footer = layout && status === 'failed' ? 32 : 0
@@ -205,9 +197,9 @@ export function Infographic({ title, data, status, statusDetail }: Props) {
           <TextBlock text={pendingText} x={24} y={80} columns={76} rows={2} className="infographic-detail" />
         </>
       )}
-      {layout && <HeaderView header={layout.header} icons={icons} title={title} clip={clip} />}
-      {layout?.chart && <ChartView chart={layout.chart} icons={icons} unit={data?.unit} clip={clip} />}
-      {layout?.matrix && <MatrixView matrix={layout.matrix} icons={icons} clip={clip} />}
+      {layout && <HeaderView header={layout.header} icons={icons} title={title} />}
+      {layout?.chart && <ChartView chart={layout.chart} icons={icons} unit={data?.unit} />}
+      {layout?.matrix && <MatrixView matrix={layout.matrix} icons={icons} />}
       {layout?.links.map(({ x1, y1, x2, y2 }, index) => (
         <path key={index}
           d={isProcess ? `M${x1},${y1} L${x2},${y2}` : `M${x1},${y1} C${(x1 + x2) / 2},${y1} ${(x1 + x2) / 2},${y2} ${x2},${y2}`}
@@ -221,7 +213,7 @@ export function Infographic({ title, data, status, statusDetail }: Props) {
             <g key={item.id} transform={`translate(${x},${y})`} className="infographic-illustrated">
               <title>{[item.label, item.description].filter(Boolean).join('\n')}</title>
               {item.icon_id ? (
-                <Drawing icon={icon} x={center - drawingSize / 2} y={drawingTop} size={drawingSize} label={item.label} clip={`${clip}-${item.id}`} />
+                <Drawing icon={icon} frame={{ x: center - drawingSize / 2, y: drawingTop, width: drawingSize, height: drawingSize }} label={item.label} radius={18} />
               ) : (
                 <circle cx={center} cy={drawingTop + drawingSize / 2} r={marker ? 30 : 12} className="infographic-slot" />
               )}
@@ -231,9 +223,9 @@ export function Infographic({ title, data, status, statusDetail }: Props) {
                   <text textAnchor="middle" dominantBaseline="central" className="infographic-marker">{marker}</text>
                 </g>
               )}
-              <TextBlock text={item.label} x={center} y={132} columns={width / 8} rows={2} centered className="infographic-label" />
+              <TextBlock text={item.label} x={center} y={illustratedLabelY} columns={width / 8} rows={2} centered className="infographic-label" />
               {item.description && (
-                <TextBlock text={item.description} x={center} y={168} columns={width / 6.8} centered className="infographic-small" />
+                <TextBlock text={item.description} x={center} y={illustratedLabelY + 36} columns={width / 6.8} centered className="infographic-small" />
               )}
             </g>
           )
@@ -251,7 +243,7 @@ export function Infographic({ title, data, status, statusDetail }: Props) {
               </g>
             )}
             <rect width={width} height={height} rx={12} className="infographic-card" />
-            {item.icon_id && <Drawing icon={icon} x={16} y={16} size={48} label={item.label} clip={`${clip}-${item.id}`} round />}
+            {item.icon_id && <Drawing icon={icon} frame={{ x: 12, y: 12, width: 56, height: 56 }} label={item.label} radius={10} />}
             <TextBlock text={item.label} x={textX} y={34} columns={textWidth / 9} className="infographic-label" />
             {date && <TextBlock text={date} x={textX} y={54} columns={textWidth / 7} className="infographic-date" />}
             {item.description && (

@@ -1,6 +1,6 @@
 import { stratify, tree } from 'd3-hierarchy'
 import { scaleLinear, scalePoint } from 'd3-scale'
-import type { InfographicData, InfographicItem, InfographicSeries } from '../ws/protocol'
+import type { InfographicData, InfographicIcon, InfographicItem, InfographicSeries } from '../ws/protocol'
 
 export type PositionedItem = {
   item: InfographicItem
@@ -18,10 +18,13 @@ type Link = { x1: number; y1: number; x2: number; y2: number }
 /** Lines of wrapped text with the baseline of the first line. */
 export type TextLines = { x: number; y: number; lines: string[]; lineHeight: number }
 
+/** Where an F13 drawing goes. Drawings are always shown whole (scaled to fit), never cropped. */
+export type Frame = { x: number; y: number; width: number; height: number }
+
 export type Header = {
   title: TextLines
   description?: TextLines
-  hero?: { iconId: string; x: number; y: number; size: number }
+  hero?: Frame & { iconId: string }
   legend?: { x: number; y: number; series: InfographicSeries; color: number }[]
   bottom: number
 }
@@ -47,7 +50,7 @@ export type ChartRow = {
   height: number
   label: TextLines
   description?: TextLines
-  icon?: { x: number; y: number; size: number }
+  icon?: Frame
   marks: ChartMark[]
 }
 
@@ -66,7 +69,7 @@ export type MatrixColumn = {
   item: InfographicItem
   x: number
   width: number
-  portrait: { x: number; y: number; size: number }
+  portrait: Frame
   label: TextLines
   description?: TextLines
 }
@@ -98,12 +101,13 @@ export type InfographicLayout = {
 }
 
 export const infographicWidth = 640
-export const drawingSize = 104
+export const drawingSize = 132
 export const drawingTop = 8
-const illustratedHeight = 174
+export const illustratedLabelY = drawingTop + drawingSize + 26
+const illustratedHeight = illustratedLabelY + 46
 const padding = 24
 const gap = 16
-const heroSize = 136
+const heroHeight = 260
 
 /** Approximate average glyph widths (em) for the canvas font, used to wrap SVG text. */
 const em = { title: 26 * 0.56, label: 16 * 0.54, detail: 14 * 0.53, small: 13 * 0.53 }
@@ -136,20 +140,42 @@ function block(text: string | undefined, x: number, top: number, width: number, 
 
 export const blockBottom = (t: TextLines) => t.y + (t.lines.length - 1) * t.lineHeight + t.lineHeight * 0.35
 
+/**
+ * Fits a drawing inside maxWidth × maxHeight at its own aspect ratio (known once F13 has
+ * drawn it), centred horizontally and vertically in the box, so the frame hugs the image.
+ */
+function fit(icon: InfographicIcon | undefined, x: number, y: number, maxWidth: number, maxHeight: number, fallbackAspect: number): Frame {
+  const aspect = icon?.width && icon?.height ? icon.width / icon.height : fallbackAspect
+  const width = Math.min(maxWidth, maxHeight * aspect)
+  const height = width / aspect
+  return { x: x + (maxWidth - width) / 2, y: y + (maxHeight - height) / 2, width, height }
+}
+
+const iconOf = (data: InfographicData, id?: string) => (id ? data.icons.find((icon) => icon.id === id) : undefined)
+
 const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 })
 export const formatNumber = (v: number) => numberFormat.format(v)
 
 function header(data: InfographicData, title: string, width: number): Header {
-  // A hero F13 could not draw leaves no empty frame behind: the title takes the full width.
-  const heroFailed = data.icons.find((icon) => icon.id === data.hero_icon_id)?.status === 'failed'
-  const hero = data.hero_icon_id && !heroFailed ? { iconId: data.hero_icon_id, x: width - padding - heroSize, y: padding, size: heroSize } : undefined
-  const textWidth = width - 2 * padding - (hero ? heroSize + 20 : 0)
+  const textWidth = width - 2 * padding
   const t = block(title, padding, padding - 2, textWidth, em.title, 26, 3, 1.2)
   let bottom = blockBottom(t)
   let description: TextLines | undefined
   if (data.description) {
     description = block(data.description, padding, bottom + 8, textWidth, em.detail, 14, 4, 1.4)
     bottom = blockBottom(description)
+  }
+  // The hero is a full-width banner under the title. One F13 could not draw leaves no empty band.
+  const heroFailed = data.icons.find((icon) => icon.id === data.hero_icon_id)?.status === 'failed'
+  let hero: Header['hero']
+  if (data.hero_icon_id && !heroFailed) {
+    const icon = iconOf(data, data.hero_icon_id)
+    const sized = icon?.width && icon?.height
+    const frame = sized
+      ? fit(icon, padding, bottom + 18, textWidth, Math.min(heroHeight + 60, textWidth * icon.height! / icon.width!), 1)
+      : { x: padding, y: bottom + 18, width: textWidth, height: heroHeight }
+    hero = { iconId: data.hero_icon_id, ...frame }
+    bottom = hero.y + hero.height
   }
   let legend: Header['legend']
   if (data.series?.length) {
@@ -162,7 +188,7 @@ function header(data: InfographicData, title: string, width: number): Header {
     })
     bottom = y + 6
   }
-  return { title: t, description, hero, legend, bottom: Math.max(bottom, hero ? hero.y + hero.size : 0) + 22 }
+  return { title: t, description, hero, legend, bottom: bottom + 22 }
 }
 
 export function positionInfographic(data: InfographicData, title = ''): InfographicLayout {
@@ -296,8 +322,8 @@ function positionChart(data: InfographicData, title: string): InfographicLayout 
   const head = header(data, title, width)
   const lanes = Math.max(1, data.series?.length ?? 0)
   const hasIcons = data.items.some((item) => item.icon_id)
-  const iconSize = 40
-  const labelWidth = 188
+  const iconSize = 60
+  const labelWidth = 208
   const plotX0 = padding + labelWidth + 16
   const plotX1 = width - padding - 78
   const all = data.items.flatMap((item) => measures(data, item))
@@ -314,7 +340,7 @@ function positionChart(data: InfographicData, title: string): InfographicLayout 
   const rowTop = axisY + 16
   let y = rowTop
   const rows: ChartRow[] = data.items.map((item) => {
-    const textX = padding + (item.icon_id ? iconSize + 10 : hasIcons ? iconSize + 10 : 0)
+    const textX = padding + (hasIcons ? iconSize + 12 : 0)
     const textWidth = padding + labelWidth - textX
     const label = block(item.label, textX, 0, textWidth, em.label, 16, 2, 1.2)
     const description = item.description ? block(item.description, textX, blockBottom(label) + 2, textWidth, em.small, 13, 2, 1.3) : undefined
@@ -356,7 +382,7 @@ function positionChart(data: InfographicData, title: string): InfographicLayout 
       height,
       label: shift(label),
       description: description && shift(description),
-      icon: item.icon_id ? { x: padding, y: rowY + (height - iconSize) / 2, size: iconSize } : undefined,
+      icon: item.icon_id ? { x: padding, y: rowY + (height - iconSize) / 2, width: iconSize, height: iconSize } : undefined,
       marks,
     }
   })
@@ -387,21 +413,25 @@ function positionMatrix(data: InfographicData, title: string): InfographicLayout
     }
   }
   const criterionWidth = criteria.length ? 124 : 0
-  const minColumn = 156
+  const minColumn = 240
   const width = Math.max(infographicWidth, 2 * padding + criterionWidth + n * minColumn)
   const head = header(data, title, width)
   const columnWidth = (width - 2 * padding - criterionWidth) / n
   const x0 = padding + criterionWidth
-  const portraitSize = Math.min(120, columnWidth - 28)
+  const portraitBox = { width: Math.min(300, columnWidth - 16), height: Math.min(230, Math.round(Math.min(300, columnWidth - 16) * 0.8)) }
+  // Every portrait keeps its own shape; the band is as tall as the tallest one so labels line up.
+  const portraits = data.items.map((item) => fit(iconOf(data, item.icon_id), 0, 0, portraitBox.width, portraitBox.height, 4 / 3))
+  const portraitHeight = Math.max(...portraits.map((p) => p.height))
   const headerY = head.bottom
   let headerHeight = 0
   const columns = data.items.map((item, i): MatrixColumn => {
     const x = x0 + i * columnWidth
     const inner = columnWidth - 20
-    const portrait = { x: x + (columnWidth - portraitSize) / 2, y: headerY, size: portraitSize }
-    const label = block(item.label, x + columnWidth / 2, headerY + portraitSize + 10, inner, em.label * 1.06, 17, 2, 1.2)
+    const p = portraits[i]
+    const portrait = { x: x + (columnWidth - p.width) / 2, y: headerY + portraitHeight - p.height, width: p.width, height: p.height }
+    const label = block(item.label, x + columnWidth / 2, headerY + portraitHeight + 12, inner, em.label * 1.06, 17, 2, 1.2)
     const description = item.description
-      ? block(item.description, x + columnWidth / 2, blockBottom(label) + 4, inner, em.small, 13, criteria.length ? 2 : 5, 1.35)
+      ? block(item.description, x + columnWidth / 2, blockBottom(label) + 4, inner, em.small, 13, criteria.length ? 3 : 6, 1.35)
       : undefined
     headerHeight = Math.max(headerHeight, blockBottom(description ?? label) - headerY + 16)
     return { item, x, width: columnWidth, portrait, label, description }
@@ -415,7 +445,8 @@ function positionMatrix(data: InfographicData, title: string): InfographicLayout
     })
     const lines = Math.max(label.lines.length, ...cells.map((c) => c.lines.length))
     const height = 20 + lines * Math.round(14 * 1.35)
-    const place = (t: TextLines): TextLines => ({ ...t, y: t.y + y + 11 })
+    // Center each block vertically in its row.
+    const place = (t: TextLines): TextLines => ({ ...t, y: t.y + y + (height - (t.lines.length - 1) * t.lineHeight - t.lineHeight) / 2 + 2 })
     const row = { y, height, label: place(label), cells: cells.map(place) }
     y += height
     return row

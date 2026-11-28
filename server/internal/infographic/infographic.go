@@ -232,6 +232,9 @@ func (p Plan) Critique() []string {
 			if item.IconID == "" {
 				issues = append(issues, fmt.Sprintf("Give comparison item %q a portrait icon_id.", item.ID))
 			}
+			if len([]rune(item.Description)) > 60 {
+				issues = append(issues, fmt.Sprintf("Cut the description of %q to a tagline of a few words; details belong in facts.", item.ID))
+			}
 		}
 	case "list":
 		if len(p.Items) <= 5 && !slices.ContainsFunc(p.Items, func(i Item) bool { return i.IconID != "" }) {

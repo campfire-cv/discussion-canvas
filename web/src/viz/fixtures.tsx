@@ -6,11 +6,29 @@ import type { InfographicData, InfographicIcon } from '../ws/protocol'
 import { positionInfographic } from './infographicLayout'
 import { Infographic } from './Infographic'
 
-const ready = (id: string, file: string): InfographicIcon => ({ id, asset_id: id, content_url: `/fixtures/${file}.svg`, status: 'ready', alt: file })
+const sizes: Record<string, [number, number]> = { 'cars-hero': [400, 300], 'car-teal': [240, 120], 'car-blue': [240, 120], 'car-white': [240, 120], balcony: [120, 120], poodle: [120, 120], bulldog: [120, 120] }
+const ready = (id: string, file: string): InfographicIcon => ({ id, asset_id: id, content_url: `/fixtures/${file}.svg`, status: 'ready', alt: file, width: sizes[file]?.[0], height: sizes[file]?.[1] })
 const pending = (id: string): InfographicIcon => ({ id, asset_id: id, content_url: '', status: 'generating' })
 const failed = (id: string): InfographicIcon => ({ id, asset_id: id, content_url: '', status: 'failed', error: 'F13 timed out' })
 
 const fixtures: { title: string; data: InfographicData }[] = [
+  {
+    title: 'EV Comparison: Model 3 vs. ID.3 vs. BYD Dolphin',
+    data: {
+      layout: 'comparison',
+      description: 'Entry-level European EVs, 2024 base models.',
+      hero_icon_id: 'hero',
+      items: [
+        { id: 'byd', label: 'BYD Dolphin', description: 'Compact urban hatch', icon_id: 'c1', facts: [
+          { label: 'Starting price', value: '~€30,990' }, { label: 'WLTP range', value: '427 km' }, { label: 'DC fast charge (10–80%)', value: '29 min (88 kW)' }, { label: '0–100 km/h', value: '7.0 s' } ] },
+        { id: 'id3', label: 'VW ID.3', description: 'Balanced European daily hatchback', icon_id: 'c2', facts: [
+          { label: 'Starting price', value: '~€36,900' }, { label: 'WLTP range', value: '428 km' }, { label: 'DC fast charge (10–80%)', value: '35 min (120 kW)' }, { label: '0–100 km/h', value: '7.4 s' } ] },
+        { id: 'm3', label: 'Tesla Model 3', description: 'Aerodynamic electric sedan', icon_id: 'c3', facts: [
+          { label: 'Starting price', value: '~€42,490' }, { label: 'WLTP range', value: '513 km' }, { label: 'DC fast charge (10–80%)', value: '25 min (170 kW)' }, { label: '0–100 km/h', value: '6.1 s' } ] },
+      ],
+      icons: [ready('hero', 'cars-hero'), ready('c1', 'car-teal'), ready('c2', 'car-blue'), ready('c3', 'car-white')],
+    },
+  },
   {
     title: 'Miniature Poodle vs. French Bulldog',
     data: {
