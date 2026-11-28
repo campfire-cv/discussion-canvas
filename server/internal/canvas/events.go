@@ -12,6 +12,7 @@ const (
 	EventTopicSet       = "topic.set"
 	EventTopicUpdated   = "topic.updated"
 	EventVizCreated     = "viz.created"
+	EventPageTitle      = "page.title"
 	EventVizUpdated     = "viz.updated"
 	EventVizReplaced    = "viz.replaced"
 	EventVizRemoved     = "viz.removed"
@@ -72,6 +73,13 @@ type TopicUpdatedPayload struct {
 type VizCreatedPayload struct {
 	Viz       Viz     `json:"viz"`
 	NearVizID *string `json:"near_viz_id,omitempty"`
+}
+
+type PageTitlePayload struct {
+	VizID    string `json:"viz_id"`
+	TopicID  string `json:"topic_id"`
+	Title    string `json:"title"`
+	Subtitle string `json:"subtitle,omitempty"`
 }
 
 type LayoutUpdatedPayload struct {

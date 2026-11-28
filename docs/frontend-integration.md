@@ -39,8 +39,10 @@ on a jump, send `{"type":"snapshot.request"}`. After a disconnect, reconnect wit
 | `canvas.snapshot` | Replace all state. |
 | `transcript` | `final:false` (ephemeral): show/replace the live caption with that `id`. `final:true`: append the line (replaces the partial with the same `id`). Times in `start_ms`/`end_ms`. |
 | `topic.set` / `topic.updated` | Active topic / topic details. |
-| `viz.created` | Add a card; place it, then send `layout.update` (`reason:"auto"`). Image = `data.content_url`. |
-| `viz.updated` / `viz.replaced` | Same `id`: update in place (new `content_url` when `version` changes). |
+| `viz.created` | Add a card; place it, then send `layout.update` (`reason:"auto"`). For `kind:"svg"`, if `status:"generating"`, show a placeholder keyed by `viz.pending_asset_id` (`a_…`); once ready, image = `data.content_url` (with `data.asset_id === pending_asset_id`). For `kind:"html"`, initially `data:{}` with `status:"generating"` (title already shown). |
+| `page.title` | Emitted as soon as the agent decides on a new HTML page/drawing title (`{ viz_id, topic_id, title, subtitle? }`), before the `<div>` structure and F13 images arrive. |
+| `viz.updated` / `viz.replaced` | Same `id`: update in place. For `kind:"svg"`, show a redraw placeholder keyed by `pending_asset_id` while `status:"generating"`, then swap `content_url` when `version` changes. For `kind:"html"`, render `data.html` (root `<div>`) immediately, show a placeholder for each `<img data-asset-id="a_…">` whose entry in `data.images` has `status:"generating"`, and replace it with the SVG as it flips to `ready` (or `failed`). |
+| `asset.created` | An individual F13 SVG asset finished generating (`asset.id` matches `viz.pending_asset_id` or `data.images[].asset_id`) and is ready at `asset.content_url`. |
 | `viz.removed` | Remove the card. |
 | `viz.focus` | Scroll/zoom to the viz. |
 | `layout.updated` | Apply placements; skip if `client_id` is yours. |

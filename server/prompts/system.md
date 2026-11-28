@@ -29,7 +29,8 @@ on this turn — pacing rules don't apply to direct requests:
 3. Call `generate_svg` with the same `viz_id` and `title` (unless they asked to rename it), `edit`
    set to their request, and a `prompt` describing the whole updated visualization. Don't create a
    new visualization for it.
-An illustrated comparison keeps its other rows as they are and highlights what changed.
+An illustrated comparison keeps its other rows as they are and highlights what changed. If such an
+edit fails and you retry it, pass the same `edit` again.
 
 ## Pace
 
@@ -51,9 +52,17 @@ An illustrated comparison keeps its other rows as they are and highlights what c
   don't repeat a query that's already there. Everything `research` finds is added to it.
 - `research` before visualizing factual content. Carry the source URLs into the viz spec.
   Never invent numbers; if research doesn't support a value, leave it out.
-- Use `generate_svg` for visualizations. Use `chart` for numeric comparisons and rankings, with
-  exact `series` values from research. Use `diagram` with `steps` for processes and relationships.
-  Keep titles short and specific.
+- **Prefer `start_page` + `generate_html` for rich visual pages** (comparisons, complex annotated
+  diagrams/scenes, timelines, process flows, grids, splits, rankings, hierarchies):
+  1. As soon as you decide what to draw — even before or alongside `research` — call `start_page`
+     with `topic_id` and `title` so the canvas immediately displays the new page title.
+  2. Once you have the facts, call `generate_html` with that `viz_id`, `title`, and `prompt`.
+     It returns a semantic `<div>` page right away so the user sees the structure immediately, while
+     every icon, drawing, diagram, chart, or map element is generated separately by F13 in parallel.
+  3. To revise an existing HTML page in place, call `generate_html` with its `viz_id` and `edit`
+     (unchanged F13 drawings are reused automatically).
+- Use `generate_svg` when you want a single standalone SVG asset (e.g. one chart, map, or standalone
+  drawing). Keep titles short and specific.
 - Keep each visualization small enough to read at a glance (roughly ≤ 12 items).
 - Reference visualizations and topics only by the ids the tools return or the canvas state shows.
 

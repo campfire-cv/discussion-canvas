@@ -48,6 +48,7 @@ const (
 	KindMap             = "map"
 	KindScatter         = "scatter"
 	KindSVG             = "svg"
+	KindHTML            = "html"
 )
 
 // Viz statuses matching VizStatus in api/openapi.yaml.
@@ -160,8 +161,9 @@ type Viz struct {
 	// Status is VizGenerating while a background generate_svg job is drawing this viz
 	// (Data still holds the previous picture, or {} for a new viz), VizFailed if that
 	// job failed (StatusDetail says why), and empty or VizReady when Data is current.
-	Status       string `json:"status,omitempty" bson:"status,omitempty"`
-	StatusDetail string `json:"status_detail,omitempty" bson:"status_detail,omitempty"`
+	Status         string `json:"status,omitempty" bson:"status,omitempty"`
+	PendingAssetID string `json:"pending_asset_id,omitempty" bson:"pending_asset_id,omitempty"`
+	StatusDetail   string `json:"status_detail,omitempty" bson:"status_detail,omitempty"`
 	Position     int    `json:"-" bson:"position"`
 	// CreatedSeq / UpdatedSeq are the session event seqs of the viz's creation and its
 	// latest change (update, replace, remove). Transcript segments share the same seq

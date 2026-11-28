@@ -49,11 +49,42 @@ button:disabled { opacity: .45; cursor: default; }
 .viz .status { display: none; padding: 6px 8px; font-size: 12px; }
 .viz.generating .status { display: block; color: var(--accent); }
 .viz.generating .status::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: currentColor; animation: pulse 1s ease-in-out infinite alternate; }
-.viz.generating.empty-pending img, .viz.generating.empty-pending pre.nodata { display: none; }
+.viz.generating.empty-pending img, .viz.generating.empty-pending .html-page, .viz.generating.empty-pending pre.nodata { display: none; }
 .viz.generating.empty-pending .status { min-height: 120px; display: flex; align-items: center; justify-content: center; }
 .viz.failed .status { display: block; color: #c0392b; }
 @keyframes pulse { from { opacity: .25; } to { opacity: 1; } }
-.viz img { display: block; width: 100%; background: #fff; min-height: 120px; }
+.viz img.svg-img { display: block; width: 100%; background: #fff; min-height: 120px; }
+.viz .html-page { background: #fff; color: #1d1d1b; padding: 12px; font-size: 12px; line-height: 1.4; max-height: 360px; overflow: auto; }
+.dc-page { display: flex; flex-direction: column; gap: 10px; color: #1d1d1b; }
+.dc-header { border-bottom: 1px solid #e5e5e0; padding-bottom: 6px; }
+.dc-title { margin: 0; font-size: 1.15em; font-weight: 700; }
+.dc-subtitle { margin: 2px 0 0; color: #5b5b56; font-size: .9em; }
+.dc-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+.dc-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.dc-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.dc-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.dc-split { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.dc-card, .dc-callout, .dc-step, .dc-node, .dc-rank-item { border: 1px solid #e2e1dc; border-radius: 8px; padding: 8px; background: #fafaf7; }
+.dc-highlight, .dc-card--highlight { border-color: #2f6fdb; background: #eef4ff; }
+.dc-card-title { margin: 4px 0; font-size: 1em; font-weight: 600; }
+.dc-card-body { margin: 0; color: #4a4a45; font-size: .92em; }
+.dc-figure { margin: 0 0 6px; display: flex; justify-content: center; align-items: center; }
+.dc-img { display: block; max-width: 100%; max-height: 140px; height: auto; object-fit: contain; }
+.dc-figure--hero .dc-img { max-height: 220px; }
+.dc-img-placeholder { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 72px; padding: 8px; border-radius: 6px; border: 1px dashed #c8c7c0; background: #f2f2ed; color: #6b6b66; font-size: 11px; text-align: center; animation: pulse 1.1s ease-in-out infinite alternate; }
+.dc-img-placeholder.failed { animation: none; border-color: #e0a09a; color: #c0392b; background: #fdf2f0; }
+.dc-table { width: 100%; border-collapse: collapse; font-size: .92em; }
+.dc-table th, .dc-table td { border-bottom: 1px solid #e2e1dc; padding: 5px 6px; text-align: left; vertical-align: middle; }
+.dc-table th { color: #5b5b56; font-weight: 600; }
+.dc-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dc-arrow { color: #2f6fdb; font-weight: 700; }
+.dc-timeline { display: flex; flex-direction: column; gap: 8px; border-left: 2px solid #2f6fdb; padding-left: 10px; }
+.dc-badge { display: inline-block; font-size: .8em; padding: 1px 6px; border-radius: 999px; background: #e6eefc; color: #2f6fdb; font-weight: 600; }
+.dc-metric { font-weight: 700; color: #1d1d1b; }
+.dc-meter { width: 100%; height: 8px; }
+#viewer .stage .viewer-html { width: 100%; max-width: 1040px; margin: 0 auto; padding: 24px; color: #1d1d1b; font-size: 15px; }
+#viewer .stage .viewer-html .dc-img { max-height: 280px; }
+#viewer .stage .viewer-html .dc-figure--hero .dc-img { max-height: 420px; }
 .viz pre.nodata { margin: 0; padding: 8px; font: 11px/1.4 var(--mono); color: var(--muted); max-height: 260px; overflow: auto; white-space: pre-wrap; }
 .viz .meta { padding: 6px 8px; font-size: 12px; display: flex; justify-content: space-between; gap: 6px; }
 .viz .meta b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -196,7 +227,7 @@ kbd { font: 11px var(--mono); background: var(--chip); padding: 0 4px; border-ra
     <a id="viewerOpen" target="_blank" rel="noopener">open in new tab ↗</a>
     <button id="viewerClose" title="Close (Esc)">✕</button>
   </div>
-  <div class="stage"><img id="viewerImg" alt=""></div>
+  <div class="stage"><img id="viewerImg" alt=""><div id="viewerHtml" class="viewer-html" hidden></div></div>
 </dialog>
 
 <script>
@@ -314,10 +345,14 @@ function onEvent(ev) {
       addCanvasLine(`topic → ${p.topic.title}`); break;
     case 'topic.updated':
       state.topics.set(p.topic.id, p.topic); break;
+    case 'page.title':
+      addCanvasLine(`page.title ${p.viz_id} "${p.title}"`); break;
+    case 'asset.created':
+      addCanvasLine(`asset ready ${p.asset && p.asset.id}`); break;
     case 'viz.created': case 'viz.updated': case 'viz.replaced':
       trackViz(p.viz, ev.at);
       state.viz.set(p.viz.id, p.viz);
-      addCanvasLine(`${ev.type.split('.')[1]} ${p.viz.id} v${p.viz.version} "${p.viz.title}"${p.viz.status && p.viz.status !== 'ready' ? ' [' + p.viz.status + ']' : ''}`); break;
+      addCanvasLine(`${ev.type.split('.')[1]} ${p.viz.id} v${p.viz.version} "${p.viz.title}"${p.viz.status && p.viz.status !== 'ready' ? ' [' + p.viz.status + (p.viz.pending_asset_id ? ' ' + p.viz.pending_asset_id : '') + ']' : ''}`); break;
     case 'viz.removed': {
       const v = state.viz.get(p.viz_id); if (v) v.removed = true;
       addCanvasLine(`removed ${p.viz_id}${p.reason ? ' (' + p.reason + ')' : ''}`); break;
@@ -386,6 +421,34 @@ function summary(ev) {
   return esc(p.text || (p.topic && p.topic.title) || (p.viz && p.viz.title) || p.status || p.viz_id || p.message || '');
 }
 
+function hydrateHtmlPage(container, data) {
+  container.innerHTML = data.html || '';
+  const byId = new Map((data.images || []).map(im => [im.id, im]));
+  for (const img of container.querySelectorAll('img[data-image-id]')) {
+    const meta = byId.get(img.dataset.imageId);
+    const status = (meta && meta.status) || img.dataset.status || 'generating';
+    if (status === 'ready' && (meta && meta.content_url || img.getAttribute('src'))) {
+      img.src = (meta && meta.content_url) || img.getAttribute('src');
+      img.alt = (meta && meta.alt) || img.alt || '';
+    } else {
+      const ph = document.createElement('div');
+      ph.className = 'dc-img-placeholder' + (status === 'failed' ? ' failed' : '');
+      ph.textContent = status === 'failed'
+        ? `Image failed: ${(meta && meta.error) || img.alt || img.dataset.imageId}`
+        : `Drawing: ${img.alt || (meta && meta.alt) || img.dataset.imageId}…`;
+      img.replaceWith(ph);
+    }
+  }
+}
+
+function htmlProgressText(v) {
+  const imgs = (v.data && v.data.images) || [];
+  if (!imgs.length) return v.data && v.data.html ? 'Updating…' : 'Planning layout…';
+  const ready = imgs.filter(i => i.status === 'ready').length;
+  const failed = imgs.filter(i => i.status === 'failed').length;
+  return `Drawing ${ready}/${imgs.length} images${failed ? ` (${failed} failed)` : ''}…`;
+}
+
 function render() {
   $('lineCount').textContent = state.lines;
   const c = $('canvas');
@@ -399,15 +462,26 @@ function render() {
       if (!el) {
         c.querySelector('.empty')?.remove();
         el = document.createElement('div'); el.className = 'viz'; el.dataset.id = v.id;
-        el.innerHTML = '<img alt=""><pre class="nodata" hidden></pre><div class="status"></div><div class="meta"><b></b><span class="row"><span class="pill"></span><button class="expand" title="Show full size">⤢</button></span></div>';
+        el.innerHTML = '<img class="svg-img" alt=""><div class="html-page" hidden></div><pre class="nodata" hidden></pre><div class="status"></div><div class="meta"><b></b><span class="row"><span class="pill"></span><button class="expand" title="Show full size">⤢</button></span></div>';
         el.querySelector('.expand').onclick = (ev) => { ev.stopPropagation(); openViewer(state.viz.get(v.id)); };
         el.ondblclick = () => openViewer(state.viz.get(v.id));
-        el.querySelector('img').onerror = (ev) => { ev.target.alt = 'SVG failed to load: ' + ev.target.dataset.src; };
+        el.querySelector('img.svg-img').onerror = (ev) => { ev.target.alt = 'SVG failed to load: ' + ev.target.dataset.src; };
         el.onclick = () => setUserFocus(v.id);
         c.append(el);
       }
-      const url = v.data && v.data.content_url;
-      const img = el.querySelector('img');
+      const isHtml = v.kind === 'html';
+      const hasHtml = isHtml && v.data && v.data.html;
+      const url = !isHtml && v.data && v.data.content_url;
+      const img = el.querySelector('img.svg-img');
+      const htmlBox = el.querySelector('.html-page');
+      if (hasHtml) {
+        const htmlKey = `${v.version}:${v.data.html.length}:${(v.data.images || []).map(i => i.status).join(',')}`;
+        if (htmlBox.dataset.rendered !== htmlKey) {
+          htmlBox.dataset.rendered = htmlKey;
+          hydrateHtmlPage(htmlBox, v.data);
+        }
+      }
+      htmlBox.hidden = !hasHtml;
       if ((url || '') !== (img.dataset.requested || '')) {
         img.dataset.requested = url || '';
         if (url && img.dataset.src !== url) {
@@ -425,21 +499,22 @@ function render() {
         }
       }
       img.hidden = !url;
+      const hasContent = !!(url || hasHtml);
       const nd = el.querySelector('pre.nodata');
-      nd.hidden = !!url;
-      if (!url) nd.textContent = `kind "${v.kind}" has no content_url — data:\n` + pretty(v.data);
-      // generate_svg draws in the background: status "generating" until viz.replaced brings the picture.
+      nd.hidden = hasContent;
+      if (!hasContent) nd.textContent = `kind "${v.kind}" — data:\n` + pretty(v.data);
       const st = el.querySelector('.status');
       el.classList.toggle('generating', v.status === 'generating');
-      el.classList.toggle('empty-pending', v.status === 'generating' && !url);
+      el.classList.toggle('empty-pending', v.status === 'generating' && !hasContent);
       el.classList.toggle('failed', v.status === 'failed');
-      st.textContent = v.status === 'generating' ? (url ? 'Redrawing…' : 'Drawing…')
+      st.textContent = v.status === 'generating'
+        ? (isHtml ? htmlProgressText(v) : (url ? 'Redrawing' : 'Drawing') + (v.pending_asset_id ? ` (${v.pending_asset_id})` : '') + '…')
         : v.status === 'failed' ? 'Failed: ' + (v.status_detail || 'unknown error') : '';
       const topic = state.topics.get(v.topic_id);
       el.querySelector('b').textContent = v.title;
       el.querySelector('b').title = topic ? 'topic: ' + topic.title : '';
       el.querySelector('.pill').textContent = `${v.id} · v${v.version}`;
-      el.querySelector('.expand').disabled = !url;
+      el.querySelector('.expand').disabled = !hasContent;
       el.classList.toggle('removed', !!v.removed);
       el.classList.toggle('agent-focus', state.agentFocus === v.id);
       el.classList.toggle('user-focus', state.userFocus === v.id);
@@ -556,12 +631,23 @@ function renderTimings() {
 }
 setInterval(() => { if ([...tm.svg.values()].some(j => !j.end)) scheduleTimings(); }, 1000);
 
-// ---- full-size SVG viewer ----
+// ---- full-size SVG / HTML viewer ----
 function openViewer(v) {
-  const url = v.data && v.data.content_url; if (!url) return;
+  if (!v || !v.data) return;
+  const isHtml = v.kind === 'html' && v.data.html;
+  const url = !isHtml && v.data.content_url;
+  if (!isHtml && !url) return;
   $('viewerTitle').textContent = `${v.title} · ${v.id} v${v.version}`;
-  $('viewerImg').src = url; $('viewerImg').alt = v.title; $('viewerOpen').href = url;
-  setViewerMode('fit');
+  $('viewerImg').hidden = !url;
+  $('viewerHtml').hidden = !isHtml;
+  $('viewerModes').hidden = !url;
+  $('viewerOpen').hidden = !url;
+  if (isHtml) {
+    hydrateHtmlPage($('viewerHtml'), v.data);
+  } else {
+    $('viewerImg').src = url; $('viewerImg').alt = v.title; $('viewerOpen').href = url;
+    setViewerMode('fit');
+  }
   $('viewer').showModal();
 }
 function setViewerMode(mode) {

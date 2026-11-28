@@ -18,6 +18,7 @@ import (
 	"github.com/yoavschneider/discussion-canvas/server/internal/blob"
 	"github.com/yoavschneider/discussion-canvas/server/internal/canvas"
 	"github.com/yoavschneider/discussion-canvas/server/internal/config"
+	"github.com/yoavschneider/discussion-canvas/server/internal/htmlgen"
 	"github.com/yoavschneider/discussion-canvas/server/internal/mcp"
 	"github.com/yoavschneider/discussion-canvas/server/internal/research"
 	"github.com/yoavschneider/discussion-canvas/server/internal/speech"
@@ -106,23 +107,30 @@ func main() {
 // model and speech-to-text, each falling back to an offline mode without keys.
 func newLive(ctx context.Context, cfg config.Config, st store.Store, blobs blob.BlobStore, engines *canvas.Manager, logger *slog.Logger) (*api.Live, error) {
 	// Illustrated comparisons (and edits to them) need the Gemini planner on top of F13.
-	generator := svggen.New(cfg)
-	if cfg.GeminiAPIKey != "" && cfg.F13APIKey != "" {
+	rawGenerator := svggen.New(cfg)
+	generator := rawGenerator
+	var htmlPlanner htmlgen.Planner = htmlgen.NewMockPlanner()
+	if cfg.GeminiAPIKey != "" {
 		planner, err := agent.NewGemini(ctx, agent.GeminiOptions{APIKey: cfg.GeminiAPIKey, Model: agent.DefaultSVGPlannerModel})
 		if err != nil {
-			return nil, fmt.Errorf("configure SVG composition planner: %w", err)
+			return nil, fmt.Errorf("configure visualization planner: %w", err)
 		}
-		generator = agent.NewSVGComposer(planner, generator)
+		htmlPlanner = agent.NewHTMLPlanner(planner)
+		if cfg.F13APIKey != "" {
+			generator = agent.NewSVGComposer(planner, rawGenerator)
+		}
 	}
 	tools := mcp.NewRegistry()
 	mcp.RegisterCanvasTools(tools, mcp.Deps{
-		Engines:       engines,
-		Searcher:      research.New(cfg),
-		SVGGenerator:  generator,
-		Blobs:         blobs,
-		Assets:        st,
-		MaxAssetBytes: cfg.AssetMaxBytes,
-		// generate_svg draws in the background so agent turns stay short.
+		Engines:        engines,
+		Searcher:       research.New(cfg),
+		SVGGenerator:   generator,
+		HTMLPlanner:    htmlPlanner,
+		ImageGenerator: rawGenerator,
+		Blobs:          blobs,
+		Assets:         st,
+		MaxAssetBytes:  cfg.AssetMaxBytes,
+		// generate_svg and generate_html draw in the background so agent turns stay short.
 		BackgroundContext: ctx,
 	})
 

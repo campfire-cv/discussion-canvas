@@ -18,6 +18,9 @@ func System() string { return mustRead("system.md") }
 // SVGComposition returns the planner prompt for a single SVG request.
 func SVGComposition() string { return mustRead("svg-composition.md") }
 
+// HTMLVisualizer returns the planner prompt for progressive HTML page visualizations.
+func HTMLVisualizer() string { return mustRead("html-visualizer.md") }
+
 // Turn is the data rendered into turn.md for each agent turn.
 type Turn struct {
 	Context        string

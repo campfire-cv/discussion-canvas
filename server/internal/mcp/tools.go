@@ -9,6 +9,7 @@ import (
 
 	"github.com/yoavschneider/discussion-canvas/server/internal/blob"
 	"github.com/yoavschneider/discussion-canvas/server/internal/canvas"
+	"github.com/yoavschneider/discussion-canvas/server/internal/htmlgen"
 	"github.com/yoavschneider/discussion-canvas/server/internal/research"
 	"github.com/yoavschneider/discussion-canvas/server/internal/svggen"
 )
@@ -22,16 +23,18 @@ type AssetStore interface {
 
 // Deps provides the dependencies needed by the standard canvas MCP tools.
 type Deps struct {
-	Engines       *canvas.Manager
-	Searcher      research.Searcher
-	SVGGenerator  svggen.Generator
-	Blobs         blob.BlobStore
-	Assets        AssetStore
-	MaxAssetBytes int64
-	// BackgroundContext is the server/host lifetime. When set, generate_svg returns at
-	// once with a pending viz and draws it in the background (bounded by this context),
-	// so the agent turn ends and the loop keeps listening. When nil, generate_svg blocks
-	// until the SVG is stored (tests, one-shot tools).
+	Engines        *canvas.Manager
+	Searcher       research.Searcher
+	SVGGenerator   svggen.Generator
+	HTMLPlanner    htmlgen.Planner
+	ImageGenerator svggen.Generator // raw F13 (or mock) generator for individual HTML page elements; falls back to SVGGenerator
+	Blobs          blob.BlobStore
+	Assets         AssetStore
+	MaxAssetBytes  int64
+	// BackgroundContext is the server/host lifetime. When set, generate_svg and generate_html
+	// return at once with a pending viz and draw in the background (bounded by this context),
+	// so the agent turn ends and the loop keeps listening. When nil, they block until done
+	// (tests, one-shot tools).
 	BackgroundContext context.Context
 }
 
@@ -206,7 +209,7 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 			"required": ["topic_id", "kind", "title", "data"],
 			"properties": {
 				"topic_id": {"type": "string"},
-				"kind": {"type": "string", "enum": ["bar", "comparison_table", "cards", "timeline", "tree", "network", "map", "scatter", "svg"]},
+				"kind": {"type": "string", "enum": ["bar", "comparison_table", "cards", "timeline", "tree", "network", "map", "scatter", "svg", "html"]},
 				"title": {"type": "string"},
 				"subtitle": {"type": "string"},
 				"data": {"type": "object"},
@@ -339,7 +342,7 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 			"required": ["viz_id", "kind", "title", "data"],
 			"properties": {
 				"viz_id": {"type": "string"},
-				"kind": {"type": "string", "enum": ["bar", "comparison_table", "cards", "timeline", "tree", "network", "map", "scatter", "svg"]},
+				"kind": {"type": "string", "enum": ["bar", "comparison_table", "cards", "timeline", "tree", "network", "map", "scatter", "svg", "html"]},
 				"title": {"type": "string"},
 				"subtitle": {"type": "string"},
 				"data": {"type": "object"},
@@ -628,6 +631,185 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 				return nil, err
 			}
 			go d.runSVGJob(job, pending)
+			return generatingResult(pending, false)
+		},
+	})
+
+	r.Register(Tool{
+		Name:        "start_page",
+		Description: "Immediately announce the title of a new HTML page / drawing on the canvas as soon as you decide what to draw (even before research finishes). Emits viz.created and page.title right away and returns viz_id to pass to generate_html.",
+		InputSchema: json.RawMessage(`{
+			"type": "object",
+			"required": ["topic_id", "title"],
+			"properties": {
+				"topic_id": {"type": "string"},
+				"title": {"type": "string", "description": "Short, clear title for the upcoming page/drawing"},
+				"subtitle": {"type": "string", "description": "Optional brief subtitle"}
+			}
+		}`),
+		Handler: func(ctx context.Context, sessionID string, args json.RawMessage) (json.RawMessage, error) {
+			var in struct {
+				TopicID  string `json:"topic_id"`
+				Title    string `json:"title"`
+				Subtitle string `json:"subtitle"`
+			}
+			if err := json.Unmarshal(args, &in); err != nil {
+				return nil, fmt.Errorf("invalid arguments: %w", err)
+			}
+			eng, err := getEngine(ctx, sessionID)
+			if err != nil {
+				return nil, err
+			}
+			if dup, ok := pendingVizByTitle(eng, in.TopicID, in.Title); ok && dup.Kind == canvas.KindHTML {
+				return json.Marshal(map[string]any{
+					"viz_id":  dup.ID,
+					"title":   dup.Title,
+					"version": dup.Version,
+					"status":  canvas.VizGenerating,
+				})
+			}
+			v, err := eng.CreatePendingHTMLViz(ctx, in.TopicID, in.Title, in.Subtitle)
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(map[string]any{
+				"viz_id":  v.ID,
+				"title":   v.Title,
+				"version": v.Version,
+				"status":  canvas.VizGenerating,
+				"note":    "Page title announced on canvas. Call generate_html with this viz_id once you have the facts to render the page structure and F13 drawings.",
+			})
+		},
+	})
+
+	r.Register(Tool{
+		Name:        "generate_html",
+		Description: "Generate a rich progressive HTML <div> visualization (comparisons, annotated diagrams/scenes, timelines, process flows, grids, splits, rankings, hierarchies) where every icon, drawing, diagram, chart, or map is generated separately by F13 in parallel. Announces the title immediately (or uses a viz_id from start_page), publishes the <div> structure with pre-allocated image URLs as soon as planned, and fills in each F13 illustration as it completes. Pass viz_id + edit to revise an existing HTML page in place while reusing unchanged F13 drawings.",
+		InputSchema: json.RawMessage(`{
+			"type": "object",
+			"required": ["topic_id", "title", "prompt"],
+			"properties": {
+				"topic_id": {"type": "string"},
+				"viz_id": {"type": "string", "description": "Existing viz_id from start_page or an earlier HTML page to revise in place."},
+				"edit": {"type": "string", "description": "With viz_id: the change requested, close to the user's words."},
+				"title": {"type": "string"},
+				"subtitle": {"type": "string"},
+				"prompt": {"type": "string", "description": "What to visualize: subjects, facts, relationships, layout preference, and visual elements/drawings to include."},
+				"design_brief": {"type": "string", "description": "Optional layout or visual structure guidance (e.g. timeline, annotated diagram, comparison, split pros/cons, flow)."}
+			}
+		}`),
+		Handler: func(ctx context.Context, sessionID string, args json.RawMessage) (json.RawMessage, error) {
+			var in struct {
+				TopicID     string `json:"topic_id"`
+				VizID       string `json:"viz_id"`
+				Edit        string `json:"edit"`
+				Title       string `json:"title"`
+				Subtitle    string `json:"subtitle"`
+				Prompt      string `json:"prompt"`
+				DesignBrief string `json:"design_brief"`
+			}
+			if err := json.Unmarshal(args, &in); err != nil {
+				return nil, fmt.Errorf("invalid arguments: %w", err)
+			}
+			if d.HTMLPlanner == nil {
+				return nil, fmt.Errorf("mcp: html planner not configured")
+			}
+			if d.imageGenerator() == nil {
+				return nil, fmt.Errorf("mcp: image generator not configured")
+			}
+			if d.Blobs == nil {
+				return nil, fmt.Errorf("mcp: blob store not configured")
+			}
+			if d.Assets == nil {
+				return nil, fmt.Errorf("mcp: asset store not configured")
+			}
+			eng, err := getEngine(ctx, sessionID)
+			if err != nil {
+				return nil, err
+			}
+
+			var findings []research.Finding
+			foundTopic := false
+			for _, t := range eng.Topics() {
+				if t.ID == in.TopicID {
+					foundTopic = true
+					findings = t.Research
+					break
+				}
+			}
+			if !foundTopic {
+				return nil, fmt.Errorf("%w: %s", canvas.ErrTopicNotFound, in.TopicID)
+			}
+
+			var (
+				previous *htmlgen.Data
+				pending  canvas.Viz
+			)
+			if in.VizID != "" {
+				existing, err := eng.GetVizVersion(ctx, in.VizID, 0)
+				if err != nil {
+					return nil, err
+				}
+				if existing.Removed || existing.TopicID != in.TopicID {
+					return nil, fmt.Errorf("%w in topic %q: %q", canvas.ErrVizNotFound, in.TopicID, in.VizID)
+				}
+				previous = storedHTMLData(existing.Data)
+				if existing.Pending() && previous == nil && existing.Kind == canvas.KindHTML {
+					// Announced via start_page; adopt this pending slot directly.
+					pending = existing
+				} else {
+					pending, err = eng.MarkVizGenerating(ctx, in.VizID)
+					if errors.Is(err, canvas.ErrVizGenerating) {
+						return generatingResult(existing, true)
+					}
+					if err != nil {
+						return nil, err
+					}
+				}
+			} else {
+				if d.BackgroundContext != nil {
+					if dup, ok := pendingVizByTitle(eng, in.TopicID, in.Title); ok {
+						return generatingResult(dup, true)
+					}
+				}
+				pending, err = eng.CreatePendingHTMLViz(ctx, in.TopicID, in.Title, in.Subtitle)
+				if err != nil {
+					return nil, err
+				}
+			}
+
+			job := htmlJob{
+				eng: eng,
+				req: htmlgen.Request{
+					SessionID:   sessionID,
+					TopicID:     in.TopicID,
+					Title:       in.Title,
+					Subtitle:    in.Subtitle,
+					Prompt:      in.Prompt,
+					DesignBrief: in.DesignBrief,
+					Findings:    findings,
+					Edit:        in.Edit,
+					Previous:    previous,
+				},
+			}
+
+			if d.BackgroundContext == nil {
+				finalViz, err := d.runHTMLJob(ctx, job, pending)
+				if err != nil {
+					return nil, err
+				}
+				return json.Marshal(map[string]any{
+					"viz_id":  finalViz.ID,
+					"version": finalViz.Version,
+					"status":  finalViz.Status,
+				})
+			}
+
+			go func() {
+				jobCtx, cancel := context.WithTimeout(d.BackgroundContext, htmlGenerationTimeout)
+				defer cancel()
+				_, _ = d.runHTMLJob(jobCtx, job, pending)
+			}()
 			return generatingResult(pending, false)
 		},
 	})

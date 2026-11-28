@@ -30,6 +30,7 @@ import (
 	"github.com/yoavschneider/discussion-canvas/server/internal/blob"
 	"github.com/yoavschneider/discussion-canvas/server/internal/canvas"
 	"github.com/yoavschneider/discussion-canvas/server/internal/config"
+	"github.com/yoavschneider/discussion-canvas/server/internal/htmlgen"
 	"github.com/yoavschneider/discussion-canvas/server/internal/ids"
 	"github.com/yoavschneider/discussion-canvas/server/internal/mcp"
 	"github.com/yoavschneider/discussion-canvas/server/internal/research"
@@ -310,18 +311,25 @@ func newDeps(ctx context.Context, cfg config.Config, logger *slog.Logger) (*simD
 		return fail(err)
 	}
 	d.blobs = blobs
-	generator := svggen.New(cfg)
-	if cfg.GeminiAPIKey != "" && cfg.F13APIKey != "" {
+	rawGenerator := svggen.New(cfg)
+	generator := rawGenerator
+	var htmlPlanner htmlgen.Planner = htmlgen.NewMockPlanner()
+	if cfg.GeminiAPIKey != "" {
 		planner, err := agent.NewGemini(ctx, agent.GeminiOptions{APIKey: cfg.GeminiAPIKey, Model: agent.DefaultSVGPlannerModel})
 		if err != nil {
-			return fail(fmt.Errorf("configure SVG composition planner: %w", err))
+			return fail(fmt.Errorf("configure visualization planner: %w", err))
 		}
-		generator = agent.NewSVGComposer(planner, generator)
+		htmlPlanner = agent.NewHTMLPlanner(planner)
+		if cfg.F13APIKey != "" {
+			generator = agent.NewSVGComposer(planner, rawGenerator)
+		}
 	}
 	mcp.RegisterCanvasTools(d.reg, mcp.Deps{
 		Engines:           d.mgr,
 		Searcher:          searcher,
 		SVGGenerator:      generator,
+		HTMLPlanner:       htmlPlanner,
+		ImageGenerator:    rawGenerator,
 		Blobs:             blobs,
 		Assets:            d.st,
 		MaxAssetBytes:     cfg.AssetMaxBytes,

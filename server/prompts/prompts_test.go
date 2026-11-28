@@ -9,6 +9,9 @@ func TestSystemNotEmpty(t *testing.T) {
 	if !strings.Contains(System(), "get_canvas_state") {
 		t.Fatal("system prompt missing expected content")
 	}
+	if !strings.Contains(HTMLVisualizer(), "render_html_page") {
+		t.Fatal("html-visualizer prompt missing expected content")
+	}
 }
 
 func TestRenderTurn(t *testing.T) {

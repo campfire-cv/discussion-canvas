@@ -299,9 +299,10 @@ type mongoViz struct {
 	Sources     []canvas.Source `bson:"sources"`
 	OptionsJSON string          `bson:"options_json,omitempty"`
 	DataJSON    string          `bson:"data_json"`
-	Removed     bool            `bson:"removed"`
-	Status      string          `bson:"status,omitempty"`
-	StatusInfo  string          `bson:"status_detail,omitempty"`
+	Removed        bool            `bson:"removed"`
+	Status         string          `bson:"status,omitempty"`
+	PendingAssetID string          `bson:"pending_asset_id,omitempty"`
+	StatusInfo     string          `bson:"status_detail,omitempty"`
 	Position    int             `bson:"position"`
 	CreatedSeq  int64           `bson:"created_seq"`
 	UpdatedSeq  int64           `bson:"updated_seq"`
@@ -322,9 +323,10 @@ func (m *Mongo) UpsertViz(ctx context.Context, v *canvas.Viz) error {
 		Sources:     cp.Sources,
 		OptionsJSON: string(cp.Options),
 		DataJSON:    string(cp.Data),
-		Removed:     cp.Removed,
-		Status:      cp.Status,
-		StatusInfo:  cp.StatusDetail,
+		Removed:        cp.Removed,
+		Status:         cp.Status,
+		PendingAssetID: cp.PendingAssetID,
+		StatusInfo:     cp.StatusDetail,
 		Position:    cp.Position,
 		CreatedSeq:  cp.CreatedSeq,
 		UpdatedSeq:  cp.UpdatedSeq,
@@ -445,7 +447,7 @@ func (doc mongoViz) visualization() canvas.Viz {
 		ID: doc.ID, SessionID: doc.SessionID, TopicID: doc.TopicID, Kind: doc.Kind,
 		Title: doc.Title, Subtitle: doc.Subtitle, Version: doc.Version, Sources: sources,
 		Options: optsRaw, Data: json.RawMessage(doc.DataJSON), Removed: doc.Removed, Position: doc.Position,
-		Status: doc.Status, StatusDetail: doc.StatusInfo,
+		Status: doc.Status, PendingAssetID: doc.PendingAssetID, StatusDetail: doc.StatusInfo,
 		CreatedSeq: doc.CreatedSeq, UpdatedSeq: doc.UpdatedSeq, CreatedAt: doc.CreatedAt.UTC(), UpdatedAt: doc.UpdatedAt.UTC(),
 	}
 }

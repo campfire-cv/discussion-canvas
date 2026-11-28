@@ -21,11 +21,12 @@ import (
 type storedSVG struct {
 	id      string
 	key     string
+	asset   canvas.Asset
 	data    json.RawMessage
 	sources []canvas.Source
 }
 
-func (d Deps) storeSVG(ctx context.Context, sessionID, topicID, prompt string, result svggen.Result) (storedSVG, error) {
+func (d Deps) storeSVG(ctx context.Context, sessionID, topicID, assetID, prompt string, result svggen.Result) (storedSVG, error) {
 	sanitized, info, err := svgsafe.SanitizeWithLimit(result.SVG, d.MaxAssetBytes)
 	if err != nil {
 		return storedSVG{}, fmt.Errorf("mcp: sanitize svg: %w", err)
@@ -33,7 +34,10 @@ func (d Deps) storeSVG(ctx context.Context, sessionID, topicID, prompt string, r
 	if err := svggen.CheckSafe(sanitized); err != nil {
 		return storedSVG{}, fmt.Errorf("mcp: unsafe svg: %w", err)
 	}
-	id := ids.NewAsset()
+	id := strings.TrimSpace(assetID)
+	if id == "" {
+		id = ids.NewAsset()
+	}
 	key := blob.AssetKey(sessionID, id)
 	contentURL, err := d.Blobs.URL(ctx, key)
 	if err != nil {
@@ -85,7 +89,7 @@ func (d Deps) storeSVG(ctx context.Context, sessionID, topicID, prompt string, r
 			sources = append(sources, canvas.Source{URL: url})
 		}
 	}
-	return storedSVG{id: id, key: key, data: data, sources: sources}, nil
+	return storedSVG{id: id, key: key, asset: *asset, data: data, sources: sources}, nil
 }
 
 // storedComparison is the comparison plan saved in an svg visualization's data, if any.
@@ -110,7 +114,7 @@ type svgJob struct {
 }
 
 // generate draws and stores the SVG. Provider rejections become ToolErrors the agent can act on.
-func (d Deps) generate(ctx context.Context, job svgJob) (storedSVG, svggen.Result, error) {
+func (d Deps) generate(ctx context.Context, job svgJob, assetID string) (storedSVG, svggen.Result, error) {
 	res, err := d.SVGGenerator.Generate(ctx, job.req)
 	if err != nil {
 		var providerErr *svggen.ProviderError
@@ -123,13 +127,13 @@ func (d Deps) generate(ctx context.Context, job svgJob) (storedSVG, svggen.Resul
 		}
 		return storedSVG{}, res, err
 	}
-	saved, err := d.storeSVG(ctx, job.req.SessionID, job.req.TopicID, job.prompt, res)
+	saved, err := d.storeSVG(ctx, job.req.SessionID, job.req.TopicID, assetID, job.prompt, res)
 	return saved, res, err
 }
 
 // generateSVGNow is the blocking generate_svg path (no BackgroundContext).
 func (d Deps) generateSVGNow(ctx context.Context, job svgJob, vizID string) (json.RawMessage, error) {
-	saved, _, err := d.generate(ctx, job)
+	saved, _, err := d.generate(ctx, job, "")
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +157,7 @@ func (d Deps) runSVGJob(job svgJob, pending canvas.Viz) {
 	defer cancel()
 	log := slog.With("session_id", pending.SessionID, "viz_id", pending.ID)
 
-	saved, res, err := d.generate(ctx, job)
+	saved, res, err := d.generate(ctx, job, pending.PendingAssetID)
 	if err != nil {
 		log.Warn("background SVG generation failed", "error", err)
 		if _, ferr := job.eng.FailViz(context.WithoutCancel(ctx), pending.ID, pending.Version, failureDetail(err)); ferr != nil &&
@@ -169,6 +173,9 @@ func (d Deps) runSVGJob(job svgJob, pending canvas.Viz) {
 		}
 		d.discardSVG(ctx, pending.SessionID, saved)
 		return
+	}
+	if aerr := job.eng.EmitAssetCreated(ctx, saved.asset); aerr != nil {
+		log.Warn("could not emit asset.created for SVG", "asset_id", saved.id, "error", aerr)
 	}
 	if res.Upgrade != nil {
 		d.publishSVGUpgrade(ctx, job.eng, v, res.Upgrade)
@@ -203,7 +210,11 @@ func generatingResult(v canvas.Viz, already bool) (json.RawMessage, error) {
 	if already {
 		note = "This visualization is already being generated. Do not call generate_svg for it again; it appears on the canvas when ready."
 	}
-	return json.Marshal(map[string]any{"viz_id": v.ID, "version": v.Version, "status": canvas.VizGenerating, "note": note})
+	out := map[string]any{"viz_id": v.ID, "version": v.Version, "status": canvas.VizGenerating, "note": note}
+	if v.PendingAssetID != "" {
+		out["asset_id"] = v.PendingAssetID
+	}
+	return json.Marshal(out)
 }
 
 func (d Deps) discardSVG(ctx context.Context, sessionID string, saved storedSVG) {
@@ -226,7 +237,7 @@ func (d Deps) publishSVGUpgrade(ctx context.Context, eng *canvas.Engine, preview
 	if err != nil || current.Removed || current.Version != preview.Version {
 		return
 	}
-	saved, err := d.storeSVG(ctx, preview.SessionID, preview.TopicID, "", result)
+	saved, err := d.storeSVG(ctx, preview.SessionID, preview.TopicID, "", "", result)
 	if err != nil {
 		slog.Warn("could not save SVG picture revision", "viz_id", preview.ID, "error", err)
 		return

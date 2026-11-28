@@ -137,7 +137,7 @@ func NewEngine(ctx context.Context, st Store, sessionID string) (*Engine, error)
 	for _, v := range vizs {
 		if v.Pending() {
 			// No job survives a restart; show it as failed so the agent can retry.
-			v.Status, v.StatusDetail = VizFailed, interruptedDetail
+			v.Status, v.PendingAssetID, v.StatusDetail = VizFailed, "", interruptedDetail
 		}
 		e.vizs[v.ID] = v
 		if !v.Removed {
@@ -491,6 +491,93 @@ func (e *Engine) CreatePendingViz(ctx context.Context, topicID, kind, title stri
 	return e.createViz(ctx, topicID, kind, title, "", json.RawMessage(`{}`), nil, nil, VizGenerating)
 }
 
+// CreatePendingHTMLViz creates a pending HTML page viz (data {}, status generating) and
+// immediately emits both viz.created and page.title so clients can display the title
+// before the <div> structure and F13 illustrations are ready.
+func (e *Engine) CreatePendingHTMLViz(ctx context.Context, topicID, title, subtitle string) (Viz, error) {
+	v, err := e.createViz(ctx, topicID, KindHTML, title, subtitle, json.RawMessage(`{}`), nil, nil, VizGenerating)
+	if err != nil {
+		return Viz{}, err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.emitLocked(ctx, EventPageTitle, PageTitlePayload{
+		VizID:    v.ID,
+		TopicID:  v.TopicID,
+		Title:    v.Title,
+		Subtitle: v.Subtitle,
+	}); err != nil {
+		return Viz{}, err
+	}
+	return v, nil
+}
+
+// UpdateHTMLVizIfVersion updates an HTML visualization progressively (first with the <div>
+// structure while images are generating, then as each F13 image finishes, and finally with
+// status ready) only while expectedVersion is still current.
+func (e *Engine) UpdateHTMLVizIfVersion(ctx context.Context, vizID string, expectedVersion int, title, subtitle string, data json.RawMessage, sources []Source, status string) (Viz, error) {
+	if err := ValidateVizData(KindHTML, data); err != nil {
+		return Viz{}, err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	v, ok := e.vizs[vizID]
+	if !ok || v.Removed {
+		return Viz{}, fmt.Errorf("%w: %q", ErrVizNotFound, vizID)
+	}
+	if expectedVersion > 0 && v.Version != expectedVersion {
+		return Viz{}, fmt.Errorf("%w: %q", ErrVizVersionChanged, vizID)
+	}
+
+	prevKind := v.Kind
+	v.Kind = KindHTML
+	if strings.TrimSpace(title) != "" {
+		v.Title = title
+	}
+	if subtitle != "" {
+		v.Subtitle = subtitle
+	}
+	v.Data = slices.Clone(data)
+	if sources != nil {
+		v.Sources = slices.Clone(sources)
+	}
+	v.Status = status
+	v.StatusDetail = ""
+	v.Version++
+	v.UpdatedAt = e.now().UTC().Truncate(time.Millisecond)
+	seq, err := e.store.NextSeq(ctx, e.session.ID)
+	if err != nil {
+		return Viz{}, fmt.Errorf("next seq for html viz update: %w", err)
+	}
+	v.UpdatedSeq = seq
+	if err := e.store.UpsertViz(ctx, &v); err != nil {
+		return Viz{}, fmt.Errorf("upsert html viz: %w", err)
+	}
+	e.vizs[v.ID] = v
+
+	if prevKind != KindHTML {
+		if err := e.emitAtLocked(ctx, seq, EventVizReplaced, VizReplacedPayload{
+			Viz:          v,
+			PreviousKind: prevKind,
+		}); err != nil {
+			return Viz{}, err
+		}
+	} else {
+		if err := e.emitAtLocked(ctx, seq, EventVizUpdated, VizUpdatedPayload{Viz: v}); err != nil {
+			return Viz{}, err
+		}
+	}
+	return v, nil
+}
+
+// EmitAssetCreated broadcasts an asset.created event for a newly stored session asset.
+func (e *Engine) EmitAssetCreated(ctx context.Context, asset Asset) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.emitLocked(ctx, EventAssetCreated, AssetCreatedPayload{Asset: asset})
+}
+
 func (e *Engine) createViz(ctx context.Context, topicID, kind, title, subtitle string, data, options json.RawMessage, sources []Source, status string) (Viz, error) {
 	if strings.TrimSpace(title) == "" {
 		return Viz{}, fmt.Errorf("viz title is required")
@@ -534,6 +621,9 @@ func (e *Engine) createViz(ctx context.Context, topicID, kind, title, subtitle s
 		Position:  pos,
 		CreatedAt: now,
 		UpdatedAt: now,
+	}
+	if status == VizGenerating && kind == KindSVG {
+		v.PendingAssetID = ids.NewAsset()
 	}
 	seq, err := e.store.NextSeq(ctx, e.session.ID)
 	if err != nil {
@@ -645,7 +735,7 @@ func (e *Engine) replaceViz(ctx context.Context, vizID string, expectedVersion i
 	}
 
 	prevKind := v.Kind
-	v.Status, v.StatusDetail = VizReady, ""
+	v.Status, v.PendingAssetID, v.StatusDetail = VizReady, "", ""
 	v.Kind = kind
 	v.Title = title
 	v.Subtitle = subtitle
@@ -707,6 +797,11 @@ func (e *Engine) setVizStatus(ctx context.Context, vizID string, expectedVersion
 	}
 	// Versions are immutable in the store, so a status change is a new version.
 	v.Status, v.StatusDetail = status, detail
+	if status == VizGenerating && v.Kind == KindSVG {
+		v.PendingAssetID = ids.NewAsset()
+	} else {
+		v.PendingAssetID = ""
+	}
 	v.Version++
 	v.UpdatedAt = e.now().UTC().Truncate(time.Millisecond)
 	seq, err := e.store.NextSeq(ctx, e.session.ID)

@@ -37,8 +37,8 @@ func TestCanvasToolsEndToEndAndValidation(t *testing.T) {
 		Searcher: research.NewMock(),
 	})
 
-	if len(reg.Tools()) != 12 {
-		t.Fatalf("got %d tools, want 12", len(reg.Tools()))
+	if len(reg.Tools()) != 14 {
+		t.Fatalf("got %d tools, want 14", len(reg.Tools()))
 	}
 
 	// set_topic
