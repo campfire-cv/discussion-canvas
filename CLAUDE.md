@@ -200,6 +200,18 @@ The FE decides where viz go; the server stores and shares it per session.
 4. `reason: "user"` changes may trigger an agent turn (like `user.focus`); `auto` changes never do.
    The turn prompt shows each viz's placement so the agent can refer to "the chart on the left".
 
+## Git workflow — many people (and agents) work on this repo at once
+
+- **Commit and push to `main` early and often** — small, self-contained commits, pushed as soon as
+  they build and tests pass. Don't sit on local work; long-lived local changes cause painful conflicts.
+- Before every push: `git pull --rebase origin main`, re-run `go test ./server/...` (and the web build
+  if you touched `web/`), then `git push origin main`. If the push is rejected, pull --rebase again and retry.
+- Stage only the files you changed (`git add <paths>`, never `git add -A`) — the working tree may hold
+  other people's or other agents' uncommitted work.
+- Never force-push `main`. Resolve conflicts by rebasing, keeping both sides' intent.
+- Contract changes (`api/openapi.yaml`, `web/src/ws/protocol.ts`, Go protocol structs) land in one
+  commit and get pushed immediately so others build against the new shape.
+
 ## Conventions
 
 - **Go**: stdlib-first (`net/http`, `log/slog`, `context`). Pass `context.Context` everywhere; cancel
