@@ -39,6 +39,14 @@ type PanDrag = {
   screenY: number
 }
 
+/**
+ * Zoom per px of wheel delta, as the exponent of e. A mouse notch is ~100 px of
+ * deltaY, so `WHEEL_ZOOM` gives it about 1.2×; a pinch arrives as many small
+ * ctrl+wheel deltas, so it needs a far larger factor per px to feel direct.
+ */
+const WHEEL_ZOOM = 0.002
+const PINCH_ZOOM = 0.01
+
 export function InfiniteCanvas({
   items,
   onMoveItem,
@@ -57,8 +65,10 @@ export function InfiniteCanvas({
   const itemDrag = useRef<ItemDrag | null>(null)
   const panDrag = useRef<PanDrag | null>(null)
 
-  // Wheel: ctrl/cmd (and trackpad pinch) zooms about the cursor, plain scroll
-  // pans. Bound by hand because React's onWheel is passive, so it could not
+  // Wheel: scrolling up/down zooms about the cursor — up in, down out. A pinch
+  // (which the browser reports as ctrl+wheel) zooms too, just on its own much
+  // finer deltas. Horizontal wheel/swipe still pans sideways; drag pans freely.
+  // Bound by hand because React's onWheel is passive, so it could not
   // preventDefault the browser's own page zoom and overscroll.
   useEffect(() => {
     const el = rootRef.current
@@ -72,12 +82,12 @@ export function InfiniteCanvas({
       const py = e.clientY - rect.top
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? rect.height : 1
 
-      if (e.ctrlKey || e.metaKey) {
-        const factor = Math.exp(-e.deltaY * unit * 0.01)
+      if (e.deltaY) {
+        const perPx = e.ctrlKey || e.metaKey ? PINCH_ZOOM : WHEEL_ZOOM
+        const factor = Math.exp(-e.deltaY * unit * perPx)
         setViewport((vp) => zoomAt(vp, factor, px, py))
-      } else {
-        setViewport((vp) => pan(vp, -e.deltaX * unit, -e.deltaY * unit))
       }
+      if (e.deltaX) setViewport((vp) => pan(vp, -e.deltaX * unit, 0))
     }
 
     el.addEventListener('wheel', onWheel, { passive: false })

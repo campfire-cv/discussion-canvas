@@ -19,7 +19,7 @@
 
 /* Leave room for the centered title while the canvas is empty. */
 .waveform--hero {
-  top: calc(50% + min(7.5rem, 22vh));
+  top: 50%;
   width: 80vw;
   height: 128px;
   transform: translate(-50%, -50%);

@@ -53,6 +53,7 @@ body,
   position: relative;
 }
 
+/* Always in the top-left corner (pt-5 / pl-8), whatever is on the canvas. */
 .canvas-heading {
   position: absolute;
   z-index: 10;
@@ -65,19 +66,4 @@ body,
   line-height: 1.1;
   overflow-wrap: anywhere;
   pointer-events: none;
-  transition: top 320ms ease, left 320ms ease, translate 320ms ease, font-size 320ms ease;
-}
-
-.canvas-heading[data-centered='true'] {
-  top: 50%;
-  left: 50%;
-  translate: -50% -50%;
-  font-size: clamp(2rem, 6vw, 4.5rem);
-  text-align: center;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .canvas-heading {
-    transition: none;
-  }
 }

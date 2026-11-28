@@ -36,13 +36,16 @@ export const itemsAtom = atom<CanvasItem[]>([])
 export const activeTopicTitleAtom = atom('')
 const vizTitlesAtom = atom(new Map<string, string>())
 
-/** The newest page's title can arrive before there is a canvas item to draw. */
+/**
+ * The heading in the canvas's top-left corner: the newest page's title, or the
+ * active topic until the first visualization names a page.
+ */
 export const pageHeadingAtom = atom((get) => {
   const newest = Array.from(get(vizTitlesAtom)).at(-1)
-  if (!newest) return { title: get(activeTopicTitleAtom) || 'precis', centered: true }
+  if (!newest) return get(activeTopicTitleAtom) || 'precis'
 
-  const [id, title] = newest
-  return { title, centered: !get(itemsAtom).some((item) => item.id === id) }
+  const [, title] = newest
+  return title
 })
 
 /**

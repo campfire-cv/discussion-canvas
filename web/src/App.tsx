@@ -37,8 +37,8 @@ function App() {
 
   return (
     <>
-      <h1 className='canvas-heading' data-centered={heading.centered} aria-live='polite'>
-        {heading.title}
+      <h1 className='canvas-heading' aria-live='polite'>
+        {heading}
       </h1>
       {sessionError && (
         <p
