@@ -273,62 +273,190 @@ func TestF13FallbackOnUnusable200Completion(t *testing.T) {
 	}
 }
 
-func TestF13ProviderErrorsAndNoRetry(t *testing.T) {
-	tests := []struct {
-		name           string
-		status         int
-		code           string
-		retryAfter     string
-		wantRetryAfter time.Duration
-	}{
-		{"401 invalid key", http.StatusUnauthorized, "invalid_api_key", "", 0},
-		{"422 unsupported", http.StatusUnprocessableEntity, "unsupported_request", "", 0},
-		{"429 rate limit", http.StatusTooManyRequests, "rate_limit_exceeded", "12", 12 * time.Second},
-		{"502 generation failed", http.StatusBadGateway, "generation_failed", "", 0},
-		{"504 timeout", http.StatusGatewayTimeout, "timeout", "", 0},
-	}
+func TestF13ProviderErrorsAndRetries(t *testing.T) {
+	t.Run("non-retryable errors do not retry", func(t *testing.T) {
+		tests := []struct {
+			name   string
+			status int
+			code   string
+		}{
+			{"401 invalid key", http.StatusUnauthorized, "invalid_api_key"},
+			{"422 unsupported", http.StatusUnprocessableEntity, "unsupported_request"},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				var calls atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					calls.Add(1)
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(tt.status)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"error": map[string]any{
+							"message": "provider detail",
+							"type":    "api_error",
+							"code":    tt.code,
+						},
+					})
+				}))
+				defer srv.Close()
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var calls atomic.Int32
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls.Add(1)
-				if tt.retryAfter != "" {
-					w.Header().Set("Retry-After", tt.retryAfter)
+				fb := NewMock()
+				gen := &F13{APIKey: "esp-test", BaseURL: srv.URL, HTTP: srv.Client(), BaseBackoff: time.Millisecond, Fallback: fb}
+				_, err := gen.Generate(context.Background(), Request{Title: "Error case"})
+				if err == nil {
+					t.Fatal("expected error, got nil")
 				}
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(tt.status)
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"error": map[string]any{
-						"message": "provider detail",
-						"type":    "api_error",
-						"code":    tt.code,
-					},
-				})
-			}))
-			defer srv.Close()
+				var pe *ProviderError
+				if !errors.As(err, &pe) {
+					t.Fatalf("err = %T (%v), want *ProviderError", err, err)
+				}
+				if pe.StatusCode != tt.status || pe.Code != tt.code {
+					t.Errorf("ProviderError = %+v, want status=%d code=%q", pe, tt.status, tt.code)
+				}
+				if calls.Load() != 1 {
+					t.Errorf("calls = %d, want 1", calls.Load())
+				}
+				if len(fb.Calls()) != 0 {
+					t.Errorf("fallback should not run on provider HTTP errors, got %d calls", len(fb.Calls()))
+				}
+			})
+		}
+	})
 
-			fb := NewMock()
-			gen := &F13{APIKey: "esp-test", BaseURL: srv.URL, HTTP: srv.Client(), Fallback: fb}
-			_, err := gen.Generate(context.Background(), Request{Title: "Error case"})
-			if err == nil {
-				t.Fatal("expected error, got nil")
+	t.Run("retryable errors recover on retry", func(t *testing.T) {
+		tests := []struct {
+			name   string
+			status int
+			code   string
+		}{
+			{"429 rate limit", http.StatusTooManyRequests, "rate_limit_exceeded"},
+			{"502 generation failed", http.StatusBadGateway, "generation_failed"},
+			{"504 timeout", http.StatusGatewayTimeout, "timeout"},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+				var calls atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if calls.Add(1) < 3 {
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(tt.status)
+						_ = json.NewEncoder(w).Encode(map[string]any{
+							"error": map[string]any{"message": "transient", "code": tt.code},
+						})
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"choices": []map[string]any{
+							{"message": map[string]any{"content": sampleEspressoSVG}},
+						},
+					})
+				}))
+				defer srv.Close()
+
+				gen := &F13{APIKey: "esp-test", BaseURL: srv.URL, HTTP: srv.Client(), BaseBackoff: time.Millisecond}
+				res, err := gen.Generate(context.Background(), Request{Title: "Retry ok"})
+				if err != nil {
+					t.Fatalf("Generate() error = %v", err)
+				}
+				if calls.Load() != 3 {
+					t.Fatalf("calls = %d, want 3", calls.Load())
+				}
+				if err := CheckSafe(res.SVG); err != nil {
+					t.Fatalf("returned SVG failed CheckSafe: %v", err)
+				}
+			})
+		}
+	})
+
+	t.Run("exhausted retries return ProviderError without fallback", func(t *testing.T) {
+		t.Parallel()
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadGateway)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error": map[string]any{"message": "still failing", "code": "generation_failed"},
+			})
+		}))
+		defer srv.Close()
+
+		fb := NewMock()
+		gen := &F13{APIKey: "esp-test", BaseURL: srv.URL, HTTP: srv.Client(), BaseBackoff: time.Millisecond, Fallback: fb}
+		_, err := gen.Generate(context.Background(), Request{Title: "Exhausted"})
+		var pe *ProviderError
+		if !errors.As(err, &pe) || pe.StatusCode != http.StatusBadGateway || pe.Code != "generation_failed" {
+			t.Fatalf("err = %v, want 502 generation_failed ProviderError", err)
+		}
+		if calls.Load() != 3 {
+			t.Fatalf("calls = %d, want 3 (1 + 2 retries)", calls.Load())
+		}
+		if len(fb.Calls()) != 0 {
+			t.Fatalf("fallback should not run on provider HTTP errors, got %d calls", len(fb.Calls()))
+		}
+	})
+
+	t.Run("429 Retry-After exceeding timeout returns immediately", func(t *testing.T) {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.Header().Set("Retry-After", "12")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error": map[string]any{"message": "rate limited", "code": "rate_limit_exceeded"},
+			})
+		}))
+		defer srv.Close()
+
+		start := time.Now()
+		gen := &F13{APIKey: "esp-test", BaseURL: srv.URL, HTTP: srv.Client(), Timeout: 200 * time.Millisecond}
+		_, err := gen.Generate(context.Background(), Request{Title: "Rate limited"})
+		var pe *ProviderError
+		if !errors.As(err, &pe) || pe.StatusCode != http.StatusTooManyRequests || pe.RetryAfter != 12*time.Second {
+			t.Fatalf("err = %v, want 429 ProviderError with RetryAfter=12s", err)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("calls = %d, want 1", calls.Load())
+		}
+		if time.Since(start) > 150*time.Millisecond {
+			t.Fatalf("waited too long when Retry-After exceeded timeout: %v", time.Since(start))
+		}
+	})
+
+	t.Run("transport error recovers on retry", func(t *testing.T) {
+		t.Parallel()
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if calls.Add(1) == 1 {
+				hj, ok := w.(http.Hijacker)
+				if ok {
+					conn, _, err := hj.Hijack()
+					if err == nil {
+						conn.Close()
+						return
+					}
+				}
 			}
-			var pe *ProviderError
-			if !errors.As(err, &pe) {
-				t.Fatalf("err = %T (%v), want *ProviderError", err, err)
-			}
-			if pe.StatusCode != tt.status || pe.Code != tt.code || pe.RetryAfter != tt.wantRetryAfter {
-				t.Errorf("ProviderError = %+v, want status=%d code=%q retryAfter=%v", pe, tt.status, tt.code, tt.wantRetryAfter)
-			}
-			if calls.Load() != 1 {
-				t.Errorf("calls = %d, want 1 (zero automatic retries)", calls.Load())
-			}
-			if len(fb.Calls()) != 0 {
-				t.Errorf("fallback should not run on provider HTTP errors, got %d calls", len(fb.Calls()))
-			}
-		})
-	}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{"message": map[string]any{"content": sampleEspressoSVG}},
+				},
+			})
+		}))
+		defer srv.Close()
+
+		gen := &F13{APIKey: "esp-test", BaseURL: srv.URL, HTTP: srv.Client(), BaseBackoff: time.Millisecond}
+		if _, err := gen.Generate(context.Background(), Request{Title: "Transport retry"}); err != nil {
+			t.Fatalf("Generate() error = %v", err)
+		}
+		if calls.Load() != 2 {
+			t.Fatalf("calls = %d, want 2", calls.Load())
+		}
+	})
 }
 
 func TestF13CallerCancellation(t *testing.T) {

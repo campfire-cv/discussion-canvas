@@ -474,3 +474,94 @@ func TestR2ErrorsAndInvalidKeys(t *testing.T) {
 		}
 	})
 }
+
+func TestR2RetriesTransientFailures(t *testing.T) {
+	const (
+		accessKey = "test-access-key"
+		secretKey = "test-secret-key"
+		bucket    = "canvas-assets"
+	)
+	fake, baseClient := newFakeR2(t, accessKey, secretKey, bucket)
+	var attempts int
+	var failUntil int
+	var failStatus int
+	var failErr error
+
+	client := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			attempts++
+			if attempts <= failUntil {
+				if failErr != nil {
+					return nil, failErr
+				}
+				rec := httptest.NewRecorder()
+				rec.WriteHeader(failStatus)
+				_, _ = rec.WriteString(`<Error><Code>ServiceUnavailable</Code><Message>try again</Message></Error>`)
+				return rec.Result(), nil
+			}
+			return baseClient.Transport.RoundTrip(req)
+		}),
+	}
+	r2, err := NewR2(R2Config{
+		AccountID:       "acct123",
+		AccessKeyID:     accessKey,
+		SecretAccessKey: secretKey,
+		Bucket:          bucket,
+		HTTP:            client,
+		BaseBackoff:     time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	key := AssetKey("s_retry", "a_retry")
+
+	// Put recovers after 503 + 503.
+	attempts, failUntil, failStatus, failErr = 0, 2, http.StatusServiceUnavailable, nil
+	if err := r2.Put(ctx, key, strings.NewReader("<svg/>"), "image/svg+xml"); err != nil {
+		t.Fatalf("Put() error = %v", err)
+	}
+	if attempts != 3 {
+		t.Fatalf("Put attempts = %d, want 3", attempts)
+	}
+
+	// Get recovers after transient transport error.
+	attempts, failUntil, failStatus, failErr = 0, 1, 0, io.ErrUnexpectedEOF
+	rc, _, err := r2.Get(ctx, key)
+	if err != nil {
+		t.Fatalf("Get() error = %v", err)
+	}
+	got, _ := io.ReadAll(rc)
+	rc.Close()
+	if string(got) != "<svg/>" || attempts != 2 {
+		t.Fatalf("Get got=%q attempts=%d", got, attempts)
+	}
+
+	// Delete recovers after 429.
+	attempts, failUntil, failStatus, failErr = 0, 1, http.StatusTooManyRequests, nil
+	if err := r2.Delete(ctx, key); err != nil {
+		t.Fatalf("Delete() error = %v", err)
+	}
+	if attempts != 2 {
+		t.Fatalf("Delete attempts = %d, want 2", attempts)
+	}
+
+	// Non-retryable 403 does not retry.
+	fake.mu.Lock()
+	fake.forceStatus = http.StatusForbidden
+	fake.forceBody = `<Error><Code>AccessDenied</Code><Message>denied</Message></Error>`
+	fake.mu.Unlock()
+	defer func() {
+		fake.mu.Lock()
+		fake.forceStatus = 0
+		fake.forceBody = ""
+		fake.mu.Unlock()
+	}()
+	attempts, failUntil, failStatus, failErr = 0, 0, 0, nil
+	if err := r2.Put(ctx, key, strings.NewReader("<svg/>"), "image/svg+xml"); err == nil {
+		t.Fatal("expected 403 error")
+	}
+	if attempts != 1 {
+		t.Fatalf("403 attempts = %d, want 1", attempts)
+	}
+}

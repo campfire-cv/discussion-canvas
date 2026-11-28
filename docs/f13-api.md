@@ -136,10 +136,10 @@ code and timing without credentials, prompts, raw SVG, or response bodies.
 | `429` | `rate_limit_exceeded` | Expose `Retry-After` when present so a later call can wait. The provider can rate-limit bursts and concurrent calls. |
 | `502`, `504` | `generation_failed`, `timeout` | Return an upstream failure so the caller can decide whether to try again. |
 
-Espresso documents a client timeout of up to 300 seconds and zero automatic retries. Apply that
-timeout as a ceiling and honor any earlier caller deadline. The planned 60-second synchronous agent
-turn therefore bounds generation to its remaining time. Giving generation the full provider budget
-would require a change to the turn deadline or a background execution path.
+Espresso documents a client timeout of up to 300 seconds. Apply that timeout as a ceiling and honor
+any earlier caller deadline. Transient HTTP `408`/`429`/`5xx` responses (respecting `Retry-After`
+when it fits the remaining deadline) and transport errors are retried automatically up to twice with
+exponential backoff; non-retryable `4xx` responses (such as `401` and `422`) fail immediately.
 
 The agent can make one new `generate_svg` call after `unsupported_request`. It names one drawable
 subject or a specific supported format, preserves required values and steps, and drops optional

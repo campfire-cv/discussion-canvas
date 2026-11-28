@@ -22,6 +22,15 @@ type ComparisonRow struct {
 	Highlight  bool     `json:"highlight,omitempty"` // added or changed by the latest edit
 }
 
+// FitLayout switches to a table when the layout can't hold the row count, e.g. after an
+// edit added a fifth subject to a 2×2 grid.
+func (c *Comparison) FitLayout() {
+	n := len(c.Rows)
+	if (c.Layout == "grid" && n > 4) || (c.Layout == "triangle" && n != 3) || (c.Layout == "circle" && n < 3) {
+		c.Layout = "table"
+	}
+}
+
 func (c Comparison) Validate() error {
 	if len(c.Columns) < 1 || len(c.Columns) > 5 || len(c.Rows) < 2 || len(c.Rows) > 6 {
 		return fmt.Errorf("svg comparison requires 1–5 columns and 2–6 rows")

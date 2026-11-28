@@ -300,4 +300,30 @@ func TestTavilyWireVariantsAndErrors(t *testing.T) {
 			t.Fatalf("err = %v, want context.Canceled", err)
 		}
 	})
+
+	t.Run("transport error recovers on retry", func(t *testing.T) {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if calls.Add(1) == 1 {
+				if hj, ok := w.(http.Hijacker); ok {
+					if conn, _, err := hj.Hijack(); err == nil {
+						conn.Close()
+						return
+					}
+				}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"query":"ok","results":[{"title":"T","url":"https://e.org","content":"C","score":0.8}]}`))
+		}))
+		defer srv.Close()
+
+		c := &Tavily{APIKey: "k", BaseURL: srv.URL, HTTP: srv.Client(), BaseBackoff: time.Millisecond}
+		res, err := c.Search(context.Background(), SearchRequest{Query: "ok"})
+		if err != nil {
+			t.Fatalf("err = %v", err)
+		}
+		if calls.Load() != 2 || len(res.Findings) != 1 {
+			t.Fatalf("calls=%d findings=%d", calls.Load(), len(res.Findings))
+		}
+	})
 }

@@ -9,19 +9,25 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/yoavschneider/discussion-canvas/server/internal/retry"
 )
 
 const (
-	defaultR2Region   = "auto"
-	r2Service         = "s3"
-	r2DefaultTimeout  = 30 * time.Second
-	emptySHA256Hex    = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-	maxErrorBodyBytes = 4096
+	defaultR2Region      = "auto"
+	r2Service            = "s3"
+	r2DefaultTimeout     = 30 * time.Second
+	defaultR2MaxRetries  = 2
+	defaultR2BaseBackoff = 250 * time.Millisecond
+	r2MaxBackoff         = 4 * time.Second
+	emptySHA256Hex       = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	maxErrorBodyBytes    = 4096
 )
 
 // R2Config configures the Cloudflare R2 (S3-compatible) BlobStore driver.
@@ -41,6 +47,13 @@ type R2Config struct {
 	HTTP *http.Client
 	// Now is optional; defaults to time.Now.
 	Now func() time.Time
+	// MaxRetries controls retries on transient 408/429/5xx and transport errors
+	// (0 uses default 2; negative disables retries).
+	MaxRetries int
+	// BaseBackoff is the initial retry backoff (defaults to 250ms).
+	BaseBackoff time.Duration
+	// Logger is optional; defaults to slog.Default().
+	Logger *slog.Logger
 }
 
 // R2 stores SVG asset bytes in a Cloudflare R2 bucket via its S3-compatible HTTP API.
@@ -53,6 +66,9 @@ type R2 struct {
 	publicBaseURL   string
 	http            *http.Client
 	now             func() time.Time
+	maxRetries      int
+	baseBackoff     time.Duration
+	logger          *slog.Logger
 }
 
 var _ BlobStore = (*R2)(nil)
@@ -104,6 +120,20 @@ func NewR2(cfg R2Config) (*R2, error) {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	maxRetries := cfg.MaxRetries
+	if maxRetries == 0 {
+		maxRetries = defaultR2MaxRetries
+	} else if maxRetries < 0 {
+		maxRetries = 0
+	}
+	baseBackoff := cfg.BaseBackoff
+	if baseBackoff <= 0 {
+		baseBackoff = defaultR2BaseBackoff
+	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
 
 	return &R2{
 		endpoint:        endpoint,
@@ -114,7 +144,69 @@ func NewR2(cfg R2Config) (*R2, error) {
 		publicBaseURL:   publicBaseURL,
 		http:            client,
 		now:             nowFn,
+		maxRetries:      maxRetries,
+		baseBackoff:     baseBackoff,
+		logger:          logger,
 	}, nil
+}
+
+func (r *R2) doWithRetry(ctx context.Context, op, method, key string, body []byte, contentType string) (*http.Response, error) {
+	for attempt := 0; attempt <= r.maxRetries; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("blob r2 %s %s: %w", op, key, err)
+		}
+		req, err := r.newSignedRequest(ctx, method, key, body, contentType)
+		if err != nil {
+			return nil, fmt.Errorf("blob r2 %s %s: %w", op, key, err)
+		}
+		resp, err := r.http.Do(req)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, fmt.Errorf("blob r2 %s %s: %w", op, key, ctx.Err())
+			}
+			if attempt == r.maxRetries {
+				return nil, fmt.Errorf("blob r2 %s %s: %w", op, key, err)
+			}
+			wait := retry.Backoff(attempt, r.baseBackoff, r2MaxBackoff)
+			r.logger.Warn("r2 transport error; retrying",
+				"op", op,
+				"attempt", attempt+1,
+				"wait_ms", wait.Milliseconds(),
+				"error", err,
+			)
+			if !retry.Sleep(ctx, wait) {
+				if ctx.Err() != nil {
+					return nil, fmt.Errorf("blob r2 %s %s: %w", op, key, ctx.Err())
+				}
+				return nil, fmt.Errorf("blob r2 %s %s: %w", op, key, err)
+			}
+			continue
+		}
+		if retry.IsRetryableStatus(resp.StatusCode) && attempt < r.maxRetries {
+			s3Err := readS3Error(resp)
+			retryAfter := retry.ParseRetryAfter(resp.Header.Get("Retry-After"), r.now())
+			resp.Body.Close()
+			wait := retryAfter
+			if wait <= 0 {
+				wait = retry.Backoff(attempt, r.baseBackoff, r2MaxBackoff)
+			}
+			r.logger.Warn("r2 upstream error; retrying",
+				"op", op,
+				"status", resp.StatusCode,
+				"attempt", attempt+1,
+				"wait_ms", wait.Milliseconds(),
+			)
+			if !retry.Sleep(ctx, wait) {
+				if ctx.Err() != nil {
+					return nil, fmt.Errorf("blob r2 %s %s: %w", op, key, ctx.Err())
+				}
+				return nil, fmt.Errorf("blob r2 %s %s: %w", op, key, s3Err)
+			}
+			continue
+		}
+		return resp, nil
+	}
+	return nil, fmt.Errorf("blob r2 %s %s: retries exhausted", op, key)
 }
 
 func (r *R2) Put(ctx context.Context, key string, body io.Reader, contentType string) error {
@@ -132,13 +224,9 @@ func (r *R2) Put(ctx context.Context, key string, body io.Reader, contentType st
 		contentType = "image/svg+xml"
 	}
 
-	req, err := r.newSignedRequest(ctx, http.MethodPut, key, data, contentType)
+	resp, err := r.doWithRetry(ctx, "put", http.MethodPut, key, data, contentType)
 	if err != nil {
-		return fmt.Errorf("blob r2 put %s: %w", key, err)
-	}
-	resp, err := r.http.Do(req)
-	if err != nil {
-		return fmt.Errorf("blob r2 put %s: %w", key, err)
+		return err
 	}
 	defer resp.Body.Close()
 
@@ -157,13 +245,9 @@ func (r *R2) Get(ctx context.Context, key string) (io.ReadCloser, string, error)
 		return nil, "", err
 	}
 
-	req, err := r.newSignedRequest(ctx, http.MethodGet, key, nil, "")
+	resp, err := r.doWithRetry(ctx, "get", http.MethodGet, key, nil, "")
 	if err != nil {
-		return nil, "", fmt.Errorf("blob r2 get %s: %w", key, err)
-	}
-	resp, err := r.http.Do(req)
-	if err != nil {
-		return nil, "", fmt.Errorf("blob r2 get %s: %w", key, err)
+		return nil, "", err
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		_, _ = io.Copy(io.Discard, resp.Body)
@@ -190,13 +274,9 @@ func (r *R2) Delete(ctx context.Context, key string) error {
 		return err
 	}
 
-	req, err := r.newSignedRequest(ctx, http.MethodDelete, key, nil, "")
+	resp, err := r.doWithRetry(ctx, "delete", http.MethodDelete, key, nil, "")
 	if err != nil {
-		return fmt.Errorf("blob r2 delete %s: %w", key, err)
-	}
-	resp, err := r.http.Do(req)
-	if err != nil {
-		return fmt.Errorf("blob r2 delete %s: %w", key, err)
+		return err
 	}
 	defer resp.Body.Close()
 

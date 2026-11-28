@@ -8,13 +8,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math/rand/v2"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/yoavschneider/discussion-canvas/server/internal/config"
+	"github.com/yoavschneider/discussion-canvas/server/internal/retry"
 )
 
 const (
@@ -110,7 +109,23 @@ func (t *Tavily) Search(ctx context.Context, req SearchRequest) (SearchResult, e
 			if ctx.Err() != nil {
 				return SearchResult{}, fmt.Errorf("research: %w", ctx.Err())
 			}
-			return SearchResult{}, fmt.Errorf("research: transport error: %w", err)
+			lastErr = fmt.Errorf("research: transport error: %w", err)
+			if budgetCtx.Err() != nil || attempt == tavilyMaxRetries {
+				return SearchResult{}, lastErr
+			}
+			wait := retry.Backoff(attempt, t.baseBackoff(), 0)
+			logger.Warn("tavily transport error; retrying",
+				"attempt", attempt+1,
+				"wait_ms", wait.Milliseconds(),
+				"error", err,
+			)
+			if !retry.Sleep(budgetCtx, wait) {
+				if ctx.Err() != nil {
+					return SearchResult{}, fmt.Errorf("research: %w", ctx.Err())
+				}
+				return SearchResult{}, lastErr
+			}
+			continue
 		}
 
 		res, retryable, retryAfter, statusErr := t.handleResponse(resp, req.IncludeAnswer, logger, attempt)
@@ -125,23 +140,13 @@ func (t *Tavily) Search(ctx context.Context, req SearchRequest) (SearchResult, e
 
 		wait := retryAfter
 		if wait <= 0 {
-			wait = t.jitteredBackoff(attempt)
+			wait = retry.Backoff(attempt, t.baseBackoff(), 0)
 		}
 
-		if deadline, ok := budgetCtx.Deadline(); ok {
-			if remaining := time.Until(deadline); remaining <= wait {
-				return SearchResult{}, lastErr
+		if !retry.Sleep(budgetCtx, wait) {
+			if ctx.Err() != nil {
+				return SearchResult{}, fmt.Errorf("research: %w", ctx.Err())
 			}
-		}
-
-		timer := time.NewTimer(wait)
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			timer.Stop()
-			return SearchResult{}, fmt.Errorf("research: %w", ctx.Err())
-		case <-budgetCtx.Done():
-			timer.Stop()
 			return SearchResult{}, lastErr
 		}
 	}
@@ -166,7 +171,7 @@ func (t *Tavily) handleResponse(resp *http.Response, includeAnswer bool, logger 
 	limited := io.LimitReader(resp.Body, tavilyMaxRespBytes+1)
 	raw, err := io.ReadAll(limited)
 	if err != nil {
-		return SearchResult{}, false, 0, fmt.Errorf("research: read response: %w", err)
+		return SearchResult{}, true, 0, fmt.Errorf("research: read response: %w", err)
 	}
 	if int64(len(raw)) > tavilyMaxRespBytes {
 		return SearchResult{}, false, 0, fmt.Errorf("research: response exceeds %d bytes", tavilyMaxRespBytes)
@@ -195,7 +200,7 @@ func (t *Tavily) handleResponse(resp *http.Response, includeAnswer bool, logger 
 		return res, false, 0, nil
 	}
 
-	retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"), t.now())
+	retryAfter := retry.ParseRetryAfter(resp.Header.Get("Retry-After"), t.now())
 
 	logger.Warn("tavily non-200 response",
 		"status", resp.StatusCode,
@@ -208,7 +213,7 @@ func (t *Tavily) handleResponse(resp *http.Response, includeAnswer bool, logger 
 		return SearchResult{}, false, 0, ErrUnauthorized
 	case resp.StatusCode == http.StatusTooManyRequests:
 		return SearchResult{}, true, retryAfter, ErrRateLimited
-	case resp.StatusCode >= 500 && resp.StatusCode <= 599:
+	case retry.IsRetryableStatus(resp.StatusCode):
 		return SearchResult{}, true, retryAfter, &UpstreamError{StatusCode: resp.StatusCode, RequestID: reqID}
 	default:
 		return SearchResult{}, false, 0, &UpstreamError{StatusCode: resp.StatusCode, RequestID: reqID}
@@ -243,36 +248,11 @@ func (t *Tavily) logger() *slog.Logger {
 	return slog.Default()
 }
 
-func (t *Tavily) jitteredBackoff(attempt int) time.Duration {
-	base := t.BaseBackoff
-	if base <= 0 {
-		base = tavilyDefaultBackoff
+func (t *Tavily) baseBackoff() time.Duration {
+	if t.BaseBackoff > 0 {
+		return t.BaseBackoff
 	}
-	d := base << attempt
-	// +/- 25% jitter.
-	factor := 0.75 + rand.Float64()*0.5
-	return time.Duration(float64(d) * factor)
-}
-
-func parseRetryAfter(val string, now time.Time) time.Duration {
-	val = strings.TrimSpace(val)
-	if val == "" {
-		return 0
-	}
-	if secs, err := strconv.Atoi(val); err == nil {
-		if secs <= 0 {
-			return 0
-		}
-		return time.Duration(secs) * time.Second
-	}
-	if when, err := http.ParseTime(val); err == nil {
-		d := when.Sub(now)
-		if d <= 0 {
-			return 0
-		}
-		return d
-	}
-	return 0
+	return tavilyDefaultBackoff
 }
 
 // IsUpstreamStatus reports whether err wraps an UpstreamError with the given HTTP status.

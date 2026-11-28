@@ -51,3 +51,21 @@ func TestComparisonLayoutsFitAndKeepHeadingOptional(t *testing.T) {
 		})
 	}
 }
+
+func TestComparisonFitLayout(t *testing.T) {
+	rows := func(n int) []ComparisonRow { return make([]ComparisonRow, n) }
+	for _, tc := range []struct {
+		layout string
+		n      int
+		want   string
+	}{
+		{"grid", 4, "grid"}, {"grid", 5, "table"}, {"triangle", 3, "triangle"}, {"triangle", 4, "table"},
+		{"circle", 2, "table"}, {"circle", 5, "circle"}, {"row", 6, "row"}, {"", 6, ""},
+	} {
+		c := Comparison{Layout: tc.layout, Rows: rows(tc.n)}
+		c.FitLayout()
+		if c.Layout != tc.want {
+			t.Errorf("%s with %d rows: got %q, want %q", tc.layout, tc.n, c.Layout, tc.want)
+		}
+	}
+}

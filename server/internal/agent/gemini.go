@@ -5,27 +5,41 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"google.golang.org/genai"
 
 	"github.com/yoavschneider/discussion-canvas/server/internal/mcp"
+	"github.com/yoavschneider/discussion-canvas/server/internal/retry"
 )
 
-const DefaultModelName = "gemini-3.8-flash"
+const (
+	DefaultModelName         = "gemini-3.8-flash"
+	defaultGeminiMaxRetries  = 2
+	defaultGeminiBaseBackoff = 500 * time.Millisecond
+	geminiMaxBackoff         = 8 * time.Second
+)
 
 // GeminiOptions configures the Gemini LLM client.
 type GeminiOptions struct {
-	APIKey     string
-	Model      string
-	HTTPClient *http.Client
+	APIKey      string
+	Model       string
+	HTTPClient  *http.Client
+	MaxRetries  int           // 0 uses default (2); negative disables retries
+	BaseBackoff time.Duration // 0 uses default (500ms)
+	Logger      *slog.Logger
 }
 
 // Gemini implements Model using google.golang.org/genai with function calling.
 type Gemini struct {
-	client *genai.Client
-	model  string
+	client      *genai.Client
+	model       string
+	maxRetries  int
+	baseBackoff time.Duration
+	logger      *slog.Logger
 }
 
 var _ Model = (*Gemini)(nil)
@@ -39,6 +53,20 @@ func NewGemini(ctx context.Context, opts GeminiOptions) (*Gemini, error) {
 	if model == "" {
 		model = DefaultModelName
 	}
+	maxRetries := opts.MaxRetries
+	if maxRetries == 0 {
+		maxRetries = defaultGeminiMaxRetries
+	} else if maxRetries < 0 {
+		maxRetries = 0
+	}
+	baseBackoff := opts.BaseBackoff
+	if baseBackoff <= 0 {
+		baseBackoff = defaultGeminiBaseBackoff
+	}
+	logger := opts.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
 	cc := &genai.ClientConfig{
 		APIKey:     opts.APIKey,
 		Backend:    genai.BackendGeminiAPI,
@@ -49,8 +77,11 @@ func NewGemini(ctx context.Context, opts GeminiOptions) (*Gemini, error) {
 		return nil, fmt.Errorf("agent gemini new client: %w", err)
 	}
 	return &Gemini{
-		client: client,
-		model:  model,
+		client:      client,
+		model:       model,
+		maxRetries:  maxRetries,
+		baseBackoff: baseBackoff,
+		logger:      logger,
 	}, nil
 }
 
@@ -72,9 +103,34 @@ func (g *Gemini) Generate(ctx context.Context, system string, history []Message,
 		cfg.Tools = []*genai.Tool{{FunctionDeclarations: decls}}
 	}
 
-	resp, err := g.client.Models.GenerateContent(ctx, g.model, contents, cfg)
-	if err != nil {
-		return Response{}, fmt.Errorf("agent gemini generate (%s): %w", g.model, err)
+	var resp *genai.GenerateContentResponse
+	for attempt := 0; attempt <= g.maxRetries; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return Response{}, fmt.Errorf("agent gemini generate (%s): %w", g.model, err)
+		}
+		resp, err = g.client.Models.GenerateContent(ctx, g.model, contents, cfg)
+		if err == nil {
+			break
+		}
+		if ctx.Err() != nil {
+			return Response{}, fmt.Errorf("agent gemini generate (%s): %w", g.model, ctx.Err())
+		}
+		if !isRetryableGeminiError(err) || attempt == g.maxRetries {
+			return Response{}, fmt.Errorf("agent gemini generate (%s): %w", g.model, err)
+		}
+		wait := retry.Backoff(attempt, g.baseBackoff, geminiMaxBackoff)
+		g.logger.Warn("gemini request failed; retrying",
+			"model", g.model,
+			"attempt", attempt+1,
+			"wait_ms", wait.Milliseconds(),
+			"error", err,
+		)
+		if !retry.Sleep(ctx, wait) {
+			if ctx.Err() != nil {
+				return Response{}, fmt.Errorf("agent gemini generate (%s): %w", g.model, ctx.Err())
+			}
+			return Response{}, fmt.Errorf("agent gemini generate (%s): %w", g.model, err)
+		}
 	}
 	if len(resp.Candidates) == 0 || resp.Candidates[0].Content == nil {
 		return Response{}, nil
@@ -190,4 +246,18 @@ func toGenAITools(tools []mcp.Tool) ([]*genai.FunctionDeclaration, error) {
 		})
 	}
 	return decls, nil
+}
+
+func isRetryableGeminiError(err error) bool {
+	var apiErr genai.APIError
+	if errors.As(err, &apiErr) {
+		return retry.IsRetryableStatus(apiErr.Code)
+	}
+	var apiErrPtr *genai.APIError
+	if errors.As(err, &apiErrPtr) && apiErrPtr != nil {
+		return retry.IsRetryableStatus(apiErrPtr.Code)
+	}
+	// Non-API errors (connection reset, EOF, transient DNS/TLS issues) are
+	// retryable as long as the caller's context is still active.
+	return true
 }

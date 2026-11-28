@@ -9,23 +9,26 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/yoavschneider/discussion-canvas/server/internal/config"
+	"github.com/yoavschneider/discussion-canvas/server/internal/retry"
 	"github.com/yoavschneider/discussion-canvas/server/internal/svgsafe"
 	"github.com/yoavschneider/discussion-canvas/server/prompts"
 )
 
 const (
-	DefaultF13BaseURL = "https://ls-espresso-openai-yezmxbhcwq-ew.a.run.app/v1"
-	DefaultF13Model   = "espresso"
-	DefaultF13Timeout = 300 * time.Second
-	MaxF13PromptChars = 8000
-	f13RequestSpacing = 550 * time.Millisecond // Espresso permits two request starts per second.
+	DefaultF13BaseURL     = "https://ls-espresso-openai-yezmxbhcwq-ew.a.run.app/v1"
+	DefaultF13Model       = "espresso"
+	DefaultF13Timeout     = 300 * time.Second
+	MaxF13PromptChars     = 8000
+	f13RequestSpacing     = 550 * time.Millisecond // Espresso permits two request starts per second.
+	defaultF13MaxRetries  = 2
+	defaultF13BaseBackoff = 500 * time.Millisecond
+	f13MaxBackoff         = 10 * time.Second
 )
 
 var (
@@ -62,9 +65,12 @@ type F13 struct {
 	APIKey        string
 	BaseURL       string
 	HTTP          *http.Client
-	Timeout       time.Duration // ceiling; defaults to DefaultF13Timeout (300s)
-	MaxAssetBytes int64         // defaults to svgsafe.DefaultMaxBytes
-	Fallback      Generator     // defaults to NewMock()
+	Timeout       time.Duration    // ceiling; defaults to DefaultF13Timeout (300s)
+	MaxRetries    int              // 0 uses default (2); negative disables retries
+	BaseBackoff   time.Duration    // initial retry backoff; defaults to 500ms
+	Now           func() time.Time // clock hook for tests; defaults to time.Now
+	MaxAssetBytes int64            // defaults to svgsafe.DefaultMaxBytes
+	Fallback      Generator        // defaults to NewMock()
 	Logger        *slog.Logger
 
 	startMu   sync.Mutex
@@ -120,7 +126,8 @@ type f13ErrorEnvelope struct {
 	} `json:"error"`
 }
 
-// Generate sends one non-streaming completion request to Espresso, validates
+// Generate sends a non-streaming completion request to Espresso (retrying
+// transient 429/5xx and transport errors within the caller deadline), validates
 // and sanitizes the returned SVG, and falls back once to the local mock
 // generator only if an HTTP 200 completion produces unusable SVG.
 func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
@@ -155,47 +162,78 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 	defer cancel()
 
 	endpoint := strings.TrimRight(f.baseURL(), "/") + "/chat/completions"
-	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
-	if err != nil {
-		return Result{}, fmt.Errorf("svggen: build request: %w", err)
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+f.APIKey)
-
-	if err := f.waitForRequestStart(reqCtx); err != nil {
-		return Result{}, fmt.Errorf("svggen: wait to start Espresso request: %w", err)
-	}
-	start := time.Now()
-	resp, err := f.httpClient().Do(httpReq)
-	elapsed := time.Since(start)
-	if err != nil {
-		f.logger().Warn("f13 transport error", "duration_ms", elapsed.Milliseconds())
-		if ctx.Err() != nil {
-			return Result{}, fmt.Errorf("svggen: %w", ctx.Err())
-		}
-		return Result{}, fmt.Errorf("svggen: f13 transport error: %w", err)
-	}
-	defer resp.Body.Close()
-
 	maxAsset := f.maxAssetBytes()
 	maxHTTPBody := maxAsset*2 + 64*1024
 	if req.Photo {
 		maxHTTPBody = maxAsset*5 + 64*1024
 	}
-	rawBody, readErr := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBody+1))
-	if readErr != nil {
-		f.logger().Warn("f13 read body error", "status", resp.StatusCode, "duration_ms", elapsed.Milliseconds())
-		if ctx.Err() != nil {
-			return Result{}, fmt.Errorf("svggen: %w", ctx.Err())
-		}
-		return Result{}, fmt.Errorf("svggen: read response: %w", readErr)
-	}
 
-	if resp.StatusCode != http.StatusOK {
-		pe := classifyF13Error(resp.StatusCode, resp.Header.Get("Retry-After"), rawBody)
+	maxRetries := f.maxRetries()
+	var (
+		rawBody    []byte
+		statusCode int
+		elapsed    time.Duration
+	)
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return Result{}, fmt.Errorf("svggen: %w", err)
+		}
+
+		var retryAfterHdr string
+		var attemptErr error
+		statusCode, retryAfterHdr, rawBody, elapsed, attemptErr = f.doAttempt(reqCtx, endpoint, bodyBytes, maxHTTPBody)
+		if attemptErr != nil {
+			if ctx.Err() != nil {
+				return Result{}, fmt.Errorf("svggen: %w", ctx.Err())
+			}
+			if reqCtx.Err() != nil || attempt == maxRetries {
+				return Result{}, attemptErr
+			}
+			wait := retry.Backoff(attempt, f.baseBackoff(), f13MaxBackoff)
+			f.logger().Warn("f13 transient error; retrying",
+				"attempt", attempt+1,
+				"wait_ms", wait.Milliseconds(),
+				"duration_ms", elapsed.Milliseconds(),
+			)
+			if !retry.Sleep(reqCtx, wait) {
+				if ctx.Err() != nil {
+					return Result{}, fmt.Errorf("svggen: %w", ctx.Err())
+				}
+				return Result{}, attemptErr
+			}
+			continue
+		}
+
+		if statusCode == http.StatusOK {
+			break
+		}
+
+		pe := classifyF13Error(statusCode, retryAfterHdr, rawBody, f.now())
+		if retry.IsRetryableStatus(statusCode) && attempt < maxRetries {
+			wait := pe.RetryAfter
+			if wait <= 0 {
+				wait = retry.Backoff(attempt, f.baseBackoff(), f13MaxBackoff)
+			}
+			f.logger().Warn("f13 provider error; retrying",
+				"status", pe.StatusCode,
+				"code", pe.Code,
+				"attempt", attempt+1,
+				"wait_ms", wait.Milliseconds(),
+				"duration_ms", elapsed.Milliseconds(),
+			)
+			if !retry.Sleep(reqCtx, wait) {
+				if ctx.Err() != nil {
+					return Result{}, fmt.Errorf("svggen: %w", ctx.Err())
+				}
+				return Result{}, pe
+			}
+			continue
+		}
+
 		f.logger().Warn("f13 provider error",
 			"status", pe.StatusCode,
 			"code", pe.Code,
+			"attempt", attempt+1,
 			"duration_ms", elapsed.Milliseconds(),
 		)
 		return Result{}, pe
@@ -203,7 +241,7 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 
 	if int64(len(rawBody)) > maxHTTPBody {
 		f.logger().Warn("f13 response body too large; falling back to local mock",
-			"status", resp.StatusCode,
+			"status", statusCode,
 			"duration_ms", elapsed.Milliseconds(),
 		)
 		return f.fallbackResult(ctx, req, userPrompt, maxAsset)
@@ -212,7 +250,7 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 	var parsed f13Response
 	if err := json.Unmarshal(rawBody, &parsed); err != nil {
 		f.logger().Warn("f13 malformed completion json; falling back to local mock",
-			"status", resp.StatusCode,
+			"status", statusCode,
 			"duration_ms", elapsed.Milliseconds(),
 		)
 		return f.fallbackResult(ctx, req, userPrompt, maxAsset)
@@ -221,7 +259,7 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 	rawSVG, err := extractCompletionSVG(parsed)
 	if err != nil {
 		f.logger().Warn("f13 unusable completion; falling back to local mock",
-			"status", resp.StatusCode,
+			"status", statusCode,
 			"reason", err.Error(),
 			"duration_ms", elapsed.Milliseconds(),
 		)
@@ -231,7 +269,7 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 	sanitized, info, err := validateAndSanitizeSVG(rawSVG, maxAsset)
 	if err != nil {
 		f.logger().Warn("f13 svg failed safety/size check; falling back to local mock",
-			"status", resp.StatusCode,
+			"status", statusCode,
 			"reason", err.Error(),
 			"duration_ms", elapsed.Milliseconds(),
 		)
@@ -239,7 +277,7 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 	}
 
 	f.logger().Info("f13 svg generated",
-		"status", resp.StatusCode,
+		"status", statusCode,
 		"bytes", len(sanitized),
 		"duration_ms", elapsed.Milliseconds(),
 	)
@@ -260,6 +298,34 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 		}
 	}
 	return result, nil
+}
+
+func (f *F13) doAttempt(ctx context.Context, endpoint string, bodyBytes []byte, maxHTTPBody int64) (status int, retryAfter string, rawBody []byte, elapsed time.Duration, err error) {
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return 0, "", nil, 0, fmt.Errorf("svggen: build request: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Authorization", "Bearer "+f.APIKey)
+
+	if err := f.waitForRequestStart(ctx); err != nil {
+		return 0, "", nil, 0, fmt.Errorf("svggen: wait to start Espresso request: %w", err)
+	}
+	start := time.Now()
+	resp, err := f.httpClient().Do(httpReq)
+	elapsed = time.Since(start)
+	if err != nil {
+		f.logger().Warn("f13 transport error", "duration_ms", elapsed.Milliseconds())
+		return 0, "", nil, elapsed, fmt.Errorf("svggen: f13 transport error: %w", err)
+	}
+	defer resp.Body.Close()
+
+	rawBody, readErr := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBody+1))
+	if readErr != nil {
+		f.logger().Warn("f13 read body error", "status", resp.StatusCode, "duration_ms", elapsed.Milliseconds())
+		return resp.StatusCode, "", nil, elapsed, fmt.Errorf("svggen: read response: %w", readErr)
+	}
+	return resp.StatusCode, resp.Header.Get("Retry-After"), rawBody, elapsed, nil
 }
 
 func (f *F13) waitForRequestStart(ctx context.Context) error {
@@ -540,11 +606,11 @@ func buildAlt(req Request) string {
 	}
 }
 
-func classifyF13Error(status int, retryAfterHdr string, body []byte) *ProviderError {
+func classifyF13Error(status int, retryAfterHdr string, body []byte, now time.Time) *ProviderError {
 	var env f13ErrorEnvelope
 	_ = json.Unmarshal(body, &env)
 	code := strings.TrimSpace(env.Error.Code)
-	retryAfter := parseF13RetryAfter(retryAfterHdr)
+	retryAfter := retry.ParseRetryAfter(retryAfterHdr, now)
 
 	action := ""
 	switch status {
@@ -576,20 +642,28 @@ func classifyF13Error(status int, retryAfterHdr string, body []byte) *ProviderEr
 	}
 }
 
-func parseF13RetryAfter(val string) time.Duration {
-	val = strings.TrimSpace(val)
-	if val == "" {
+func (f *F13) maxRetries() int {
+	if f.MaxRetries < 0 {
 		return 0
 	}
-	if secs, err := strconv.Atoi(val); err == nil && secs > 0 {
-		return time.Duration(secs) * time.Second
+	if f.MaxRetries == 0 {
+		return defaultF13MaxRetries
 	}
-	if when, err := http.ParseTime(val); err == nil {
-		if d := time.Until(when); d > 0 {
-			return d
-		}
+	return f.MaxRetries
+}
+
+func (f *F13) baseBackoff() time.Duration {
+	if f.BaseBackoff > 0 {
+		return f.BaseBackoff
 	}
-	return 0
+	return defaultF13BaseBackoff
+}
+
+func (f *F13) now() time.Time {
+	if f.Now != nil {
+		return f.Now()
+	}
+	return time.Now()
 }
 
 func (f *F13) baseURL() string {

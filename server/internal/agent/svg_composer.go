@@ -145,6 +145,7 @@ func (c *SVGComposer) Generate(ctx context.Context, req svggen.Request) (svggen.
 				comparison.Rows[i].Highlight = false
 			}
 		}
+		comparison.FitLayout()
 		if err := comparison.Validate(); err != nil {
 			return svggen.Result{}, err
 		}

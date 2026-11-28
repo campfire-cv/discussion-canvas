@@ -47,7 +47,7 @@ func TestSVGComposerStoresOneIllustratedComparison(t *testing.T) {
 		canceled <-chan struct{}
 	}
 	started := make(chan drawingRequest, 3)
-	draw := &svggen.F13{APIKey: "test-key", HTTP: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+	draw := &svggen.F13{APIKey: "test-key", MaxRetries: -1, HTTP: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		start := time.Now()
 		defer r.Body.Close()
 		var request struct{ Messages []struct{ Content string } }
