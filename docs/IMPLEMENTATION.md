@@ -48,7 +48,7 @@ WP0 foundations ─┼──────────────► WP3 Tavily c
   config, main)  ├──────────────► WP5 speech (STT) ───────────┤                                                ├─► WP11 integration
                  │                                            └─► WP8 HTTP API + WebSocket ────────────────────┤
                  │                                                                                             │
- (no Go deps) ───┴─► WP9 web shell ───► WP10 D3 renderers ─────────────────────────────────────────────────────┘
+ (no Go deps) ───┴─► WP9 web shell ───► WP10 SVG viz component ─────────────────────────────────────────────────┘
 ```
 
 - **WP0 must land first** (small, about half a day). Everything Go depends on its types.
@@ -311,23 +311,27 @@ updated, replaced, focused, removed); Vitest covers the reducer (gap → snapsho
 
 ---
 
-## WP10 — D3 renderers
+## WP10 — SVG viz component
 
 **Owns:** `web/src/viz/`.
 
-- One component per kind: `bar`, `comparison_table`, `cards`, `timeline`, `tree`, `network`, `map`,
-  `scatter`, `svg`. Signature `({ viz, focused, highlight }: VizProps<K>) => JSX`. D3 draws inside a
-  ref'd `<svg>`; React owns the container. `ResizeObserver` for size.
-- On `version` change, **transition** (enter/update/exit), never remount. Remount only when the kind changes.
-- `highlight` ids emphasize rows, cards or nodes. Show `sources` as a footer of favicon links.
-- `svg` kind: `<img src={content_url} alt={alt}>`, never `innerHTML`.
-- `map`: `d3-geo` + bundled TopoJSON (world-110m); ISO codes → features.
-- Light and dark themes via CSS variables; colorblind-safe palette; empty/invalid data shows an inline
-  error card, not a crash.
-- Gallery page `/dev/gallery` renders every kind from fixtures, with an "update" button to check transitions.
+- **No charting library.** Every viz is an SVG produced server-side by `svggen` (F13) and served as a
+  session asset, so there is exactly one component, not one per kind.
+- `<VizCard>`: signature `({ viz, focused, highlight }: VizProps) => JSX`. Renders
+  `<img src={content_url} alt={alt}>` — never `innerHTML`, so the SVG cannot execute script.
+  `ResizeObserver` for size; the SVG scales to the placement box.
+- On `version` change the `content_url` changes: swap the `src`, keyed by `viz_id` so the component
+  updates without remounting. Cross-fade the old and new image rather than flashing empty.
+- `focused` enlarges and highlights the card; `highlight` is a no-op for now (it was for emphasising
+  rows/nodes inside a data-driven chart — keep the prop so the signature is stable).
+- Show `sources` as a footer of favicon links. Chrome around the SVG (title, sources, focus ring) is
+  ordinary React + CSS: light and dark themes via CSS variables.
+- A missing or failed asset shows an inline error card, not a crash.
+- Gallery page `/dev/gallery` renders fixture viz in both themes, with an "update" button that swaps
+  `content_url` to check the transition.
 
-**Accept:** gallery renders all kinds in both themes; Vitest + Testing Library smoke test per kind
-(renders, survives an update, handles empty data).
+**Accept:** gallery renders in both themes; Vitest + Testing Library smoke test (renders, survives a
+`version`/`content_url` swap without remount, handles a broken asset url).
 
 ---
 
