@@ -97,7 +97,7 @@ function picture(viz: Viz): CanvasPicture | null {
     const data = raw?.layout && raw.items?.length && Array.isArray(raw.icons)
       ? raw as InfographicData : undefined
     if (!data && viz.status === 'generating') return null
-    const layout = data && positionInfographic(data)
+    const layout = data && positionInfographic(data, viz.title)
     return {
       kind: 'infographic',
       data,

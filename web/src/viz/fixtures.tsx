@@ -1,0 +1,97 @@
+// Dev-only gallery of infographic layouts: open /fixtures.html on the Vite dev server.
+/* eslint-disable react-refresh/only-export-components -- page entry, not a component module */
+import { createRoot } from 'react-dom/client'
+import '../index.css'
+import type { InfographicData, InfographicIcon } from '../ws/protocol'
+import { positionInfographic } from './infographicLayout'
+import { Infographic } from './Infographic'
+
+const ready = (id: string, file: string): InfographicIcon => ({ id, asset_id: id, content_url: `/fixtures/${file}.svg`, status: 'ready', alt: file })
+const pending = (id: string): InfographicIcon => ({ id, asset_id: id, content_url: '', status: 'generating' })
+const failed = (id: string): InfographicIcon => ({ id, asset_id: id, content_url: '', status: 'failed', error: 'F13 timed out' })
+
+const fixtures: { title: string; data: InfographicData }[] = [
+  {
+    title: 'Miniature Poodle vs. French Bulldog',
+    data: {
+      layout: 'comparison',
+      description: 'For an apartment-dwelling family with kids in Berlin.',
+      hero_icon_id: 'hero',
+      items: [
+        { id: 'poodle', label: 'Miniature Poodle', icon_id: 'p', facts: [
+          { label: 'Size', value: '28–38 cm · 5–9 kg' }, { label: 'Coat', value: 'Curly, very low shedding' },
+          { label: 'Grooming', value: 'Clip every 6–8 weeks' }, { label: 'Energy', value: 'High — needs puzzles' },
+          { label: 'With kids', value: 'Gentle, playful' } ] },
+        { id: 'frenchie', label: 'French Bulldog', icon_id: 'f', facts: [
+          { label: 'Size', value: '28–33 cm · 8–13 kg' }, { label: 'Coat', value: 'Smooth, light shedding' },
+          { label: 'Grooming', value: 'Weekly brush' }, { label: 'Energy', value: 'Low–moderate' },
+          { label: 'With kids', value: 'Affectionate, sturdy' } ] },
+      ],
+      icons: [ready('hero', 'balcony'), ready('p', 'poodle'), ready('f', 'bulldog')],
+    },
+  },
+  {
+    title: 'Yearly cost of a dog in Berlin',
+    data: {
+      layout: 'range',
+      description: 'Recurring costs per year. Bulldogs run higher on vet bills because of breathing and skin issues.',
+      unit: '€ / year',
+      hero_icon_id: 'hero',
+      series: [{ id: 'p', label: 'Miniature Poodle' }, { id: 'f', label: 'French Bulldog' }],
+      items: [
+        { id: 'vet', label: 'Vet & insurance', icon_id: 'vet', values: [{ series: 'p', low: 400, high: 700 }, { series: 'f', low: 800, high: 1500 }] },
+        { id: 'food', label: 'Food & daily care', icon_id: 'food', values: [{ series: 'p', low: 500, high: 700 }, { series: 'f', low: 500, high: 700 }] },
+        { id: 'groom', label: 'Grooming', description: 'Poodle clips every 6–8 weeks', values: [{ series: 'p', low: 500, high: 800 }, { series: 'f', low: 50, high: 150 }] },
+        { id: 'tax', label: 'Hundesteuer', description: 'Fixed municipal rate', values: [{ series: 'p', value: 120, low: 120, high: 120 }, { series: 'f', low: 120, high: 120 }] },
+      ],
+      icons: [pending('hero'), ready('vet', 'stethoscope'), ready('food', 'bowl')],
+    },
+  },
+  {
+    title: 'Puppy training in Berlin: price per session',
+    data: {
+      layout: 'range',
+      unit: '€ / session',
+      items: [
+        { id: 'group', label: 'Welpengruppe', description: 'Puppy group, 8–16 weeks', low: 15, high: 25 },
+        { id: 'junior', label: 'Junghundekurs', description: 'Adolescent, 4–9 months', low: 20, high: 30 },
+        { id: 'private', label: 'Einzeltraining', description: 'Private, per hour', low: 60, high: 90, value: 75 },
+      ],
+      icons: [],
+    },
+  },
+  {
+    title: 'Puppy starter kit',
+    data: {
+      layout: 'bar',
+      description: 'Typical one-off setup cost, about €245 in total.',
+      unit: '€',
+      hero_icon_id: 'hero',
+      items: [
+        { id: 'sleep', label: 'Sleep & crate', value: 90, low: 60, high: 120 },
+        { id: 'walk', label: 'Walk & safety', value: 45, low: 30, high: 60 },
+        { id: 'feed', label: 'Feeding', value: 40, low: 30, high: 50, icon_id: 'bowl' },
+        { id: 'groom', label: 'Grooming & care', value: 35 },
+        { id: 'play', label: 'Play & training', value: 35 },
+      ],
+      icons: [failed('hero'), pending('bowl')],
+    },
+  },
+]
+
+function Gallery() {
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 32, padding: 32, alignItems: 'flex-start' }}>
+      {fixtures.map(({ title, data }) => {
+        const { width, height } = positionInfographic(data, title)
+        return (
+          <div key={title} style={{ width, height }}>
+            <Infographic title={title} data={data} status="ready" />
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(<Gallery />)

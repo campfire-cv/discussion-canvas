@@ -1,6 +1,6 @@
 import { stratify, tree } from 'd3-hierarchy'
 import { scaleLinear, scalePoint } from 'd3-scale'
-import type { InfographicData, InfographicItem } from '../ws/protocol'
+import type { InfographicData, InfographicItem, InfographicSeries } from '../ws/protocol'
 
 export type PositionedItem = {
   item: InfographicItem
@@ -10,17 +10,91 @@ export type PositionedItem = {
   height: number
   illustrated?: boolean
   marker?: string
-  bar?: { x: number; width: number; zero: number }
   funnelWidth?: number
 }
 
 type Link = { x1: number; y1: number; x2: number; y2: number }
 
-type InfographicLayout = {
+/** Lines of wrapped text with the baseline of the first line. */
+export type TextLines = { x: number; y: number; lines: string[]; lineHeight: number }
+
+export type Header = {
+  title: TextLines
+  description?: TextLines
+  hero?: { iconId: string; x: number; y: number; size: number }
+  legend?: { x: number; y: number; series: InfographicSeries; color: number }[]
+  bottom: number
+}
+
+/** One mark in a chart row: an interval (low–high), a bar from zero, and/or a point. */
+export type ChartMark = {
+  series?: InfographicSeries
+  color: number
+  y: number
+  x0: number
+  x1: number
+  interval: boolean
+  /** Bar charts: a low–high whisker drawn over the bar. */
+  whisker?: [number, number]
+  point?: number
+  label: string
+  labelX: number
+}
+
+export type ChartRow = {
+  item: InfographicItem
+  y: number
+  height: number
+  label: TextLines
+  description?: TextLines
+  icon?: { x: number; y: number; size: number }
+  marks: ChartMark[]
+}
+
+export type Chart = {
+  plotX0: number
+  plotX1: number
+  axisY: number
+  gridY0: number
+  gridY1: number
+  ticks: { x: number; label: string }[]
+  zero?: number
+  rows: ChartRow[]
+}
+
+export type MatrixColumn = {
+  item: InfographicItem
+  x: number
+  width: number
+  portrait: { x: number; y: number; size: number }
+  label: TextLines
+  description?: TextLines
+}
+
+export type MatrixRow = {
+  y: number
+  height: number
+  label: TextLines
+  cells: TextLines[]
+}
+
+export type Matrix = {
+  x: number
+  width: number
+  headerY: number
+  headerHeight: number
+  columns: MatrixColumn[]
+  rows: MatrixRow[]
+}
+
+export type InfographicLayout = {
   width: number
   height: number
+  header: Header
   items: PositionedItem[]
   links: Link[]
+  chart?: Chart
+  matrix?: Matrix
 }
 
 export const infographicWidth = 640
@@ -29,10 +103,75 @@ export const drawingTop = 8
 const illustratedHeight = 174
 const padding = 24
 const gap = 16
+const heroSize = 136
 
-export function positionInfographic(data: InfographicData): InfographicLayout {
-  const top = data.description ? 104 : 72
+/** Approximate average glyph widths (em) for the canvas font, used to wrap SVG text. */
+const em = { title: 26 * 0.56, label: 16 * 0.54, detail: 14 * 0.53, small: 13 * 0.53 }
+
+export function wrap(text: string | undefined, width: number, glyph: number, maxLines: number): string[] {
+  const max = Math.max(4, Math.floor(width / glyph))
+  const words = (text ?? '').trim().split(/\s+/).filter(Boolean)
+  const lines: string[] = []
+  let line = ''
+  for (const word of words) {
+    if (line && Array.from(`${line} ${word}`).length > max) {
+      lines.push(line)
+      line = ''
+    }
+    line = line ? `${line} ${word}` : word
+  }
+  if (line) lines.push(line)
+  const visible = lines.slice(0, maxLines)
+  return visible.map((l, i) => {
+    const letters = Array.from(l)
+    const cut = letters.length > max || (i === maxLines - 1 && lines.length > maxLines)
+    return cut ? `${letters.slice(0, max - 1).join('').trimEnd()}…` : l
+  })
+}
+
+function block(text: string | undefined, x: number, top: number, width: number, glyph: number, size: number, maxLines: number, leading = 1.3): TextLines {
+  const lineHeight = Math.round(size * leading)
+  return { x, y: top + Math.round(size * 0.95), lines: wrap(text, width, glyph, maxLines), lineHeight }
+}
+
+export const blockBottom = (t: TextLines) => t.y + (t.lines.length - 1) * t.lineHeight + t.lineHeight * 0.35
+
+const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 })
+export const formatNumber = (v: number) => numberFormat.format(v)
+
+function header(data: InfographicData, title: string, width: number): Header {
+  // A hero F13 could not draw leaves no empty frame behind: the title takes the full width.
+  const heroFailed = data.icons.find((icon) => icon.id === data.hero_icon_id)?.status === 'failed'
+  const hero = data.hero_icon_id && !heroFailed ? { iconId: data.hero_icon_id, x: width - padding - heroSize, y: padding, size: heroSize } : undefined
+  const textWidth = width - 2 * padding - (hero ? heroSize + 20 : 0)
+  const t = block(title, padding, padding - 2, textWidth, em.title, 26, 3, 1.2)
+  let bottom = blockBottom(t)
+  let description: TextLines | undefined
+  if (data.description) {
+    description = block(data.description, padding, bottom + 8, textWidth, em.detail, 14, 4, 1.4)
+    bottom = blockBottom(description)
+  }
+  let legend: Header['legend']
+  if (data.series?.length) {
+    let x = padding
+    const y = bottom + 22
+    legend = data.series.map((series, color) => {
+      const entry = { x, y, series, color }
+      x += 26 + Array.from(series.label).length * em.small + 18
+      return entry
+    })
+    bottom = y + 6
+  }
+  return { title: t, description, hero, legend, bottom: Math.max(bottom, hero ? hero.y + hero.size : 0) + 22 }
+}
+
+export function positionInfographic(data: InfographicData, title = ''): InfographicLayout {
+  if (data.layout === 'bar' || data.layout === 'range') return positionChart(data, title)
+  if (data.layout === 'comparison') return positionMatrix(data, title)
+
   const width = infographicWidth
+  const head = header(data, title, width)
+  const top = head.bottom
   const bodyWidth = width - 2 * padding
   const { items, layout } = data
   const links: Link[] = []
@@ -60,8 +199,10 @@ export function positionInfographic(data: InfographicData): InfographicLayout {
         y2: top + target.x - minY + drawingTop + drawingSize / 2,
       })
     }
+    const fullWidth = Math.max(width, graph.height * depthGap + nodeWidth + 2 * padding)
     return {
-      width: Math.max(width, graph.height * depthGap + nodeWidth + 2 * padding),
+      width: fullWidth,
+      header: fullWidth === width ? head : header(data, title, fullWidth),
       height: Math.max(...positions.map((item) => item.y + item.height)) + padding,
       items: positions,
       links,
@@ -79,7 +220,7 @@ export function positionInfographic(data: InfographicData): InfographicLayout {
       const column = i % columns
       // Reverse every second process row so a turn connects the same columns.
       const reversed = layout === 'steps' && row % 2 === 1
-      const center = columnX(reversed ? columns - 1 - column : column)!
+      const center = columns === 1 ? width / 2 : columnX(reversed ? columns - 1 - column : column)!
       return {
         item, x: center - tileWidth / 2, y: top + row * (illustratedHeight + gap),
         width: tileWidth, height: illustratedHeight,
@@ -104,40 +245,187 @@ export function positionInfographic(data: InfographicData): InfographicLayout {
         })
       }
     }
-    return { width, height: positions[positions.length - 1].y + illustratedHeight + padding, items: positions, links }
+    return { width, header: head, height: positions[positions.length - 1].y + illustratedHeight + padding, items: positions, links }
   }
 
-  const numeric = layout === 'bar' || layout === 'funnel'
+  const funnel = layout === 'funnel'
   const timeline = layout === 'timeline'
-  const columns = layout === 'quadrant' || layout === 'comparison' ? 2 : 1
+  const columns = layout === 'quadrant' ? 2 : 1
   const indent = timeline ? 44 : 0
   const cardWidth = (bodyWidth - (columns - 1) * gap - indent) / columns
-  const cardHeight = numeric ? 122 : 106
-  const values = numeric ? items.map((item) => item.value ?? 0) : []
-  const magnitude = Math.max(...values.map(Math.abs), 0) || 1
-  const low = Math.min(0, ...values) / magnitude
-  const high = Math.max(0, ...values) / magnitude
-  const bar = scaleLinear([low, high || (low === 0 ? 1 : 0)], [0, cardWidth - 32])
-  const funnel = scaleLinear([0, high || 1], [0, cardWidth - 32])
-  const positions = items.map((item, i): PositionedItem => {
-    const value = (item.value ?? 0) / magnitude
-    const x = padding + indent + (i % columns) * (cardWidth + gap)
-    const y = top + Math.floor(i / columns) * (cardHeight + gap)
-    return {
-      item, x, y, width: cardWidth, height: cardHeight,
-      marker: timeline ? '' : undefined,
-      bar: layout === 'bar' ? { x: Math.min(bar(0), bar(value)), width: Math.abs(bar(value) - bar(0)), zero: bar(0) } : undefined,
-      funnelWidth: layout === 'funnel' ? funnel(value) : undefined,
-    }
-  })
+  const cardHeight = funnel ? 122 : 106
+  const high = Math.max(0, ...items.map((item) => item.value ?? 0)) || 1
+  const funnelScale = scaleLinear([0, high], [0, cardWidth - 32])
+  const positions = items.map((item, i): PositionedItem => ({
+    item,
+    x: padding + indent + (i % columns) * (cardWidth + gap),
+    y: top + Math.floor(i / columns) * (cardHeight + gap),
+    width: cardWidth,
+    height: cardHeight,
+    marker: timeline ? '' : undefined,
+    funnelWidth: funnel ? funnelScale(item.value ?? 0) : undefined,
+  }))
   if (timeline && positions.length > 1) {
     const last = positions[positions.length - 1]
     links.push({ x1: padding + 12, y1: top + 34, x2: padding + 12, y2: last.y + 34 })
   }
   return {
     width,
+    header: head,
     height: top + Math.ceil(items.length / columns) * (cardHeight + gap) - gap + padding,
     items: positions,
     links,
+  }
+}
+
+type Measure = { series?: InfographicSeries; color: number; value?: number; low?: number; high?: number }
+
+function measures(data: InfographicData, item: InfographicItem): Measure[] {
+  if (data.series?.length) {
+    return data.series.flatMap((series, color) => {
+      const v = item.values?.find((value) => value.series === series.id)
+      return v ? [{ series, color, value: v.value, low: v.low, high: v.high }] : []
+    })
+  }
+  return [{ color: 0, value: item.value, low: item.low, high: item.high }]
+}
+
+/** Horizontal bar / range chart on one shared D3 linear scale with a labelled axis. */
+function positionChart(data: InfographicData, title: string): InfographicLayout {
+  const width = infographicWidth
+  const head = header(data, title, width)
+  const lanes = Math.max(1, data.series?.length ?? 0)
+  const hasIcons = data.items.some((item) => item.icon_id)
+  const iconSize = 40
+  const labelWidth = 188
+  const plotX0 = padding + labelWidth + 16
+  const plotX1 = width - padding - 78
+  const all = data.items.flatMap((item) => measures(data, item))
+  const numbers = all.flatMap((m) => [m.value, m.low, m.high]).filter((v): v is number => v !== undefined)
+  const min = Math.min(...numbers)
+  const max = Math.max(...numbers)
+  // Bars always start at zero; ranges do too unless every interval sits far from it.
+  const fromZero = data.layout === 'bar' || min <= 0 || min < max * 0.5
+  const x = scaleLinear([fromZero ? Math.min(0, min) : min, Math.max(fromZero ? 0 : max, max)], [plotX0, plotX1]).nice(5)
+  const ticks = x.ticks(5).map((t) => ({ x: x(t), label: formatNumber(t) }))
+  const axisY = head.bottom + 4
+  const laneHeight = 14
+  const laneGap = 6
+  const rowTop = axisY + 16
+  let y = rowTop
+  const rows: ChartRow[] = data.items.map((item) => {
+    const textX = padding + (item.icon_id ? iconSize + 10 : hasIcons ? iconSize + 10 : 0)
+    const textWidth = padding + labelWidth - textX
+    const label = block(item.label, textX, 0, textWidth, em.label, 16, 2, 1.2)
+    const description = item.description ? block(item.description, textX, blockBottom(label) + 2, textWidth, em.small, 13, 2, 1.3) : undefined
+    const textHeight = blockBottom(description ?? label)
+    const marksHeight = lanes * laneHeight + (lanes - 1) * laneGap
+    const height = Math.max(hasIcons ? iconSize : 0, textHeight, marksHeight) + 22
+    const rowY = y
+    y += height
+    const marksTop = rowY + (height - marksHeight) / 2
+    const marks = measures(data, item).map((m): ChartMark => {
+      const lane = data.series?.length ? m.color : 0
+      const hasRange = m.low !== undefined && m.high !== undefined && m.high > m.low
+      const point = m.value ?? (m.low !== undefined && m.low === m.high ? m.low : undefined)
+      // Bars grow from zero to the value (with any range as a whisker); ranges span low–high.
+      const interval = hasRange && (data.layout === 'range' || point === undefined)
+      const whisker = !interval && hasRange ? [x(m.low!), x(m.high!)] as [number, number] : undefined
+      const x0 = interval ? x(m.low!) : data.layout === 'range' ? x(point!) : x(Math.min(0, point!))
+      const x1 = interval ? x(m.high!) : data.layout === 'range' ? x(point!) : x(Math.max(0, point!))
+      const range = hasRange ? `${formatNumber(m.low!)}–${formatNumber(m.high!)}` : ''
+      const text = interval ? range : whisker ? `${formatNumber(point!)}  (${range})` : formatNumber(point!)
+      const end = Math.max(x1, whisker?.[1] ?? x1)
+      return {
+        series: m.series,
+        color: m.color,
+        y: marksTop + lane * (laneHeight + laneGap),
+        x0,
+        x1,
+        interval,
+        whisker,
+        point: point !== undefined && (interval || x1 - x0 < 1) ? x(point) : undefined,
+        label: text,
+        labelX: end + (x1 - x0 < 1 ? 14 : 8),
+      }
+    })
+    const shift = (t: TextLines): TextLines => ({ ...t, y: t.y + rowY + Math.max(0, (height - 22 - textHeight) / 2) + 11 })
+    return {
+      item,
+      y: rowY,
+      height,
+      label: shift(label),
+      description: description && shift(description),
+      icon: item.icon_id ? { x: padding, y: rowY + (height - iconSize) / 2, size: iconSize } : undefined,
+      marks,
+    }
+  })
+  return {
+    width,
+    height: y + padding - 6,
+    header: head,
+    items: [],
+    links: [],
+    chart: {
+      plotX0, plotX1, axisY,
+      gridY0: rowTop - 6,
+      gridY1: y,
+      ticks,
+      zero: x.domain()[0] < 0 && x.domain()[1] > 0 ? x(0) : undefined,
+      rows,
+    },
+  }
+}
+
+/** Comparison as a matrix: one illustrated column per subject, one row per shared criterion. */
+function positionMatrix(data: InfographicData, title: string): InfographicLayout {
+  const n = data.items.length
+  const criteria: string[] = []
+  for (const item of data.items) {
+    for (const fact of item.facts ?? []) {
+      if (!criteria.includes(fact.label)) criteria.push(fact.label)
+    }
+  }
+  const criterionWidth = criteria.length ? 124 : 0
+  const minColumn = 156
+  const width = Math.max(infographicWidth, 2 * padding + criterionWidth + n * minColumn)
+  const head = header(data, title, width)
+  const columnWidth = (width - 2 * padding - criterionWidth) / n
+  const x0 = padding + criterionWidth
+  const portraitSize = Math.min(120, columnWidth - 28)
+  const headerY = head.bottom
+  let headerHeight = 0
+  const columns = data.items.map((item, i): MatrixColumn => {
+    const x = x0 + i * columnWidth
+    const inner = columnWidth - 20
+    const portrait = { x: x + (columnWidth - portraitSize) / 2, y: headerY, size: portraitSize }
+    const label = block(item.label, x + columnWidth / 2, headerY + portraitSize + 10, inner, em.label * 1.06, 17, 2, 1.2)
+    const description = item.description
+      ? block(item.description, x + columnWidth / 2, blockBottom(label) + 4, inner, em.small, 13, criteria.length ? 2 : 5, 1.35)
+      : undefined
+    headerHeight = Math.max(headerHeight, blockBottom(description ?? label) - headerY + 16)
+    return { item, x, width: columnWidth, portrait, label, description }
+  })
+  let y = headerY + headerHeight
+  const rows: MatrixRow[] = criteria.map((criterion) => {
+    const label = block(criterion, padding + 4, 0, criterionWidth - 12, em.small * 1.05, 12.5, 3, 1.3)
+    const cells = data.items.map((item, i) => {
+      const fact = item.facts?.find((f) => f.label === criterion)
+      return block(fact?.value ?? '—', x0 + i * columnWidth + columnWidth / 2, 0, columnWidth - 24, em.detail, 14, 4, 1.35)
+    })
+    const lines = Math.max(label.lines.length, ...cells.map((c) => c.lines.length))
+    const height = 20 + lines * Math.round(14 * 1.35)
+    const place = (t: TextLines): TextLines => ({ ...t, y: t.y + y + 11 })
+    const row = { y, height, label: place(label), cells: cells.map(place) }
+    y += height
+    return row
+  })
+  return {
+    width,
+    height: y + padding - (rows.length ? 0 : 8),
+    header: head,
+    items: [],
+    links: [],
+    matrix: { x: padding, width: width - 2 * padding, headerY, headerHeight, columns, rows },
   }
 }

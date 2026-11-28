@@ -158,8 +158,11 @@ type VizPlacement struct {
 ```
 
 The React canvas displays `svg` and `infographic` visualizations. A standalone SVG uses
-`{asset_id, content_url}`. An infographic uses `{layout, items, icons}` with optional description
-and unit. Items reference F13 asset slots by `icon_id`. Once planned, the layout and slot statuses
+`{asset_id, content_url}`. An infographic uses `{layout, items, icons}` with optional description,
+unit, `series` and `hero_icon_id`. D3 draws `bar`/`range` as real charts on one shared axis
+(items carry `value`, `low`/`high`, or per-series `values`), `comparison` as a criteria matrix
+(items carry `facts`), and the hero as a large header illustration. Items reference F13 asset
+slots by `icon_id`. Dev gallery: `web/fixtures.html` on the Vite dev server. Once planned, the layout and slot statuses
 arrive as `viz.updated` events under the same visualization id. The React canvas loads each drawing
 as an SVG `<image>` when its slot is ready. The initial topic title appears in the center as soon
 as `topic.set` arrives. A new visualization supplies the heading for its page, and the heading

@@ -13,7 +13,11 @@ import (
 	"github.com/yoavschneider/discussion-canvas/server/internal/research"
 )
 
-const MaxItems = 12
+const (
+	MaxItems  = 12
+	MaxSeries = 4
+	MaxFacts  = 8
+)
 
 var (
 	ErrEmptyTitle = errors.New("infographic: empty title")
@@ -47,16 +51,46 @@ type Item struct {
 	Label       string   `json:"label"`
 	Description string   `json:"description,omitempty"`
 	Value       *float64 `json:"value,omitempty"`
-	Date        string   `json:"date,omitempty"`
-	ParentID    string   `json:"parent_id,omitempty"`
-	IconID      string   `json:"icon_id,omitempty"`
+	// Low and High give an interval (bar and range layouts), e.g. a price range.
+	Low  *float64 `json:"low,omitempty"`
+	High *float64 `json:"high,omitempty"`
+	// Values holds one measurement per Spec.Series entry (bar and range layouts).
+	Values   []SeriesValue `json:"values,omitempty"`
+	Facts    []Fact        `json:"facts,omitempty"` // comparison: one short value per criterion
+	Date     string        `json:"date,omitempty"`
+	ParentID string        `json:"parent_id,omitempty"`
+	IconID   string        `json:"icon_id,omitempty"`
+}
+
+// Series names one measured subject in a grouped bar or range chart.
+type Series struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+// SeriesValue is an item's measurement for one series: a point Value, an interval
+// Low–High, or both (Value then marks a typical point inside the interval).
+type SeriesValue struct {
+	Series string   `json:"series"`
+	Value  *float64 `json:"value,omitempty"`
+	Low    *float64 `json:"low,omitempty"`
+	High   *float64 `json:"high,omitempty"`
+}
+
+// Fact is one criterion of a comparison column, e.g. {"Size", "28–38 cm"}.
+type Fact struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
 }
 
 type Spec struct {
-	Layout      string `json:"layout"`
-	Description string `json:"description,omitempty"`
-	Unit        string `json:"unit,omitempty"`
-	Items       []Item `json:"items"`
+	Layout      string   `json:"layout"`
+	Description string   `json:"description,omitempty"`
+	Unit        string   `json:"unit,omitempty"`
+	Series      []Series `json:"series,omitempty"`
+	// HeroIconID is the page's lead illustration, drawn large in the header.
+	HeroIconID string `json:"hero_icon_id,omitempty"`
+	Items      []Item `json:"items"`
 }
 
 type Plan struct {
@@ -84,9 +118,23 @@ func (l Spec) Validate() error {
 		if n != 4 {
 			return errors.New("infographic: quadrant needs exactly four items")
 		}
-	case "list", "steps", "funnel", "timeline", "hierarchy", "bar":
+	case "list", "steps", "funnel", "timeline", "hierarchy", "bar", "range":
 	default:
 		return fmt.Errorf("infographic: unsupported layout %q", l.Layout)
+	}
+	charted := l.Layout == "bar" || l.Layout == "range"
+	if len(l.Series) > 0 && !charted {
+		return fmt.Errorf("infographic: series are only supported by bar and range layouts")
+	}
+	if len(l.Series) > MaxSeries {
+		return fmt.Errorf("infographic: at most %d series", MaxSeries)
+	}
+	series := make(map[string]bool, len(l.Series))
+	for _, s := range l.Series {
+		if !slotID.MatchString(s.ID) || strings.TrimSpace(s.Label) == "" || series[s.ID] {
+			return fmt.Errorf("infographic: series %q needs a unique valid id and a label", s.ID)
+		}
+		series[s.ID] = true
 	}
 
 	parents := make(map[string]string, n)
@@ -102,13 +150,31 @@ func (l Spec) Validate() error {
 		if item.ParentID == "" {
 			roots++
 		}
-		switch l.Layout {
-		case "bar", "funnel":
-			if item.Value == nil {
-				return fmt.Errorf("infographic: %s item %q needs a value", l.Layout, item.ID)
-			}
-			if l.Layout == "funnel" && *item.Value < 0 {
+		if len(item.Facts) > MaxFacts {
+			return fmt.Errorf("infographic: item %q has more than %d facts", item.ID, MaxFacts)
+		}
+		switch {
+		case l.Layout == "funnel":
+			if item.Value == nil || *item.Value < 0 {
 				return fmt.Errorf("infographic: funnel item %q needs a nonnegative value", item.ID)
+			}
+		case charted && len(l.Series) > 0:
+			if len(item.Values) == 0 {
+				return fmt.Errorf("infographic: %s item %q needs values for its series", l.Layout, item.ID)
+			}
+			seen := make(map[string]bool, len(item.Values))
+			for _, v := range item.Values {
+				if !series[v.Series] || seen[v.Series] {
+					return fmt.Errorf("infographic: item %q has an unknown or repeated series %q", item.ID, v.Series)
+				}
+				seen[v.Series] = true
+				if err := checkMeasure(l.Layout, item.ID, v.Value, v.Low, v.High); err != nil {
+					return err
+				}
+			}
+		case charted:
+			if err := checkMeasure(l.Layout, item.ID, item.Value, item.Low, item.High); err != nil {
+				return err
 			}
 		}
 	}
@@ -135,6 +201,23 @@ func (l Spec) Validate() error {
 	return nil
 }
 
+// checkMeasure requires a point value (bar) or an interval (range), and a well-ordered interval when one is given.
+func checkMeasure(layout, id string, value, low, high *float64) error {
+	if (low == nil) != (high == nil) {
+		return fmt.Errorf("infographic: item %q needs both low and high", id)
+	}
+	if low != nil && *low > *high {
+		return fmt.Errorf("infographic: item %q has low above high", id)
+	}
+	if layout == "range" && low == nil {
+		return fmt.Errorf("infographic: range item %q needs low and high", id)
+	}
+	if value == nil && low == nil {
+		return fmt.Errorf("infographic: %s item %q needs a value", layout, id)
+	}
+	return nil
+}
+
 // Validate normalizes icon slots and retains only the referenced ones in item order.
 func (p *Plan) Validate() error {
 	if err := p.Spec.Validate(); err != nil {
@@ -157,8 +240,15 @@ func (p *Plan) Validate() error {
 		icon.Format = normalizeFormat(icon.Format)
 		specs[icon.ID] = icon
 	}
-	icons := make([]htmlgen.ImageSpec, 0, len(p.Items))
+	icons := make([]htmlgen.ImageSpec, 0, len(p.Items)+1)
 	seen := make(map[string]bool)
+	p.HeroIconID = strings.TrimSpace(p.HeroIconID)
+	if hero, exists := specs[p.HeroIconID]; exists {
+		icons = append(icons, hero)
+		seen[hero.ID] = true
+	} else {
+		p.HeroIconID = ""
+	}
 	for i := range p.Items {
 		id := strings.TrimSpace(p.Items[i].IconID)
 		icon, exists := specs[id]
@@ -194,6 +284,9 @@ func (d Data) Validate() error {
 			return fmt.Errorf("infographic: invalid icon status %q", icon.Status)
 		}
 		slots[icon.ID] = true
+	}
+	if d.HeroIconID != "" && !slots[d.HeroIconID] {
+		return fmt.Errorf("infographic: hero references unknown icon slot %q", d.HeroIconID)
 	}
 	for _, item := range d.Items {
 		if item.IconID != "" && !slots[item.IconID] {

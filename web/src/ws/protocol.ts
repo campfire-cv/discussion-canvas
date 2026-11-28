@@ -83,15 +83,25 @@ export type InfographicItem = {
   label: string
   description?: string
   value?: number
+  low?: number
+  high?: number
+  values?: InfographicSeriesValue[]
+  facts?: InfographicFact[]
   date?: string
   parent_id?: string
   icon_id?: string
 }
 
+export type InfographicSeries = { id: string; label: string }
+export type InfographicSeriesValue = { series: string; value?: number; low?: number; high?: number }
+export type InfographicFact = { label: string; value: string }
+
 export type InfographicData = {
-  layout: 'list' | 'steps' | 'comparison' | 'quadrant' | 'funnel' | 'timeline' | 'hierarchy' | 'bar'
+  layout: 'list' | 'steps' | 'comparison' | 'quadrant' | 'funnel' | 'timeline' | 'hierarchy' | 'bar' | 'range'
   description?: string
   unit?: string
+  series?: InfographicSeries[]
+  hero_icon_id?: string
   items: InfographicItem[]
   icons: InfographicIcon[]
 }

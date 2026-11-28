@@ -1074,9 +1074,20 @@ components:
       properties:
         layout:
           type: string
-          enum: [list, steps, comparison, quadrant, funnel, timeline, hierarchy, bar]
+          enum: [list, steps, comparison, quadrant, funnel, timeline, hierarchy, bar, range]
         description: { type: string }
-        unit: { type: string, description: Shared value unit for bar and funnel layouts }
+        unit: { type: string, description: Shared value unit for bar, range and funnel layouts }
+        hero_icon_id: { type: string, description: Icon slot drawn large in the header as the page's lead illustration }
+        series:
+          type: array
+          maxItems: 4
+          description: Bar and range only. Subjects measured side by side; items then carry `values`.
+          items:
+            type: object
+            required: [id, label]
+            properties:
+              id: { type: string, pattern: '^[A-Za-z0-9_]{1,32}$' }
+              label: { type: string, minLength: 1 }
         items:
           type: array
           minItems: 1
@@ -1097,7 +1108,32 @@ components:
         description: { type: string }
         value:
           type: number
-          description: Required for bars and funnels. Funnel values must be nonnegative.
+          description: |
+            Point value for bars and funnels (funnel values must be nonnegative); the typical value
+            inside a range. A bar item needs `value` or `low`+`high`; a range item needs `low`+`high`.
+        low: { type: number, description: Interval start (bar and range); requires high }
+        high: { type: number, description: Interval end (bar and range); requires low }
+        values:
+          type: array
+          description: With `series`, one measurement per series id instead of value/low/high.
+          items:
+            type: object
+            required: [series]
+            properties:
+              series: { type: string }
+              value: { type: number }
+              low: { type: number }
+              high: { type: number }
+        facts:
+          type: array
+          maxItems: 8
+          description: Comparison criteria for this subject, the same labels in the same order on every item.
+          items:
+            type: object
+            required: [label, value]
+            properties:
+              label: { type: string }
+              value: { type: string }
         date: { type: string, description: Date or period shown next to a timeline item }
         parent_id:
           type: string

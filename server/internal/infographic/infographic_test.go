@@ -28,6 +28,11 @@ func TestLayoutValidation(t *testing.T) {
 		{name: "negative funnel", layout: "funnel", items: []Item{{ID: "a", Label: "A", Value: &negative}}},
 		{name: "signed bar", layout: "bar", items: []Item{{ID: "a", Label: "A", Value: &negative}}, ok: true},
 		{name: "missing value", layout: "bar", items: []Item{a}},
+		{name: "bar interval", layout: "bar", items: []Item{{ID: "a", Label: "A", Low: &negative, High: &zero}}, ok: true},
+		{name: "range", layout: "range", items: []Item{{ID: "a", Label: "A", Low: &negative, High: &zero}}, ok: true},
+		{name: "range without interval", layout: "range", items: []Item{{ID: "a", Label: "A", Value: &zero}}},
+		{name: "reversed range", layout: "range", items: []Item{{ID: "a", Label: "A", Low: &zero, High: &negative}}},
+		{name: "half range", layout: "bar", items: []Item{{ID: "a", Label: "A", Value: &zero, Low: &zero}}},
 		{name: "root and child", layout: "hierarchy", items: []Item{b, a}, ok: true},
 		{name: "unknown parent", layout: "hierarchy", items: []Item{a, {ID: "b", Label: "B", ParentID: "x"}}},
 		{name: "cycle", layout: "hierarchy", items: []Item{a, {ID: "b", Label: "B", ParentID: "b"}}},
@@ -39,6 +44,52 @@ func TestLayoutValidation(t *testing.T) {
 				t.Fatalf("Validate = %v, want valid = %v", err, tt.ok)
 			}
 		})
+	}
+}
+
+func TestSeriesValidation(t *testing.T) {
+	lo, hi := 1.0, 2.0
+	series := []Series{{ID: "p", Label: "Poodle"}, {ID: "f", Label: "Bulldog"}}
+	both := Item{ID: "vet", Label: "Vet", Values: []SeriesValue{{Series: "p", Low: &lo, High: &hi}, {Series: "f", Low: &lo, High: &hi}}}
+	tests := []struct {
+		name   string
+		layout string
+		series []Series
+		items  []Item
+		ok     bool
+	}{
+		{name: "grouped range", layout: "range", series: series, items: []Item{both}, ok: true},
+		{name: "grouped bar", layout: "bar", series: series, items: []Item{{ID: "a", Label: "A", Values: []SeriesValue{{Series: "p", Value: &lo}}}}, ok: true},
+		{name: "missing values", layout: "range", series: series, items: []Item{{ID: "a", Label: "A", Low: &lo, High: &hi}}},
+		{name: "unknown series", layout: "bar", series: series, items: []Item{{ID: "a", Label: "A", Values: []SeriesValue{{Series: "x", Value: &lo}}}}},
+		{name: "repeated series", layout: "bar", series: series, items: []Item{{ID: "a", Label: "A", Values: []SeriesValue{{Series: "p", Value: &lo}, {Series: "p", Value: &hi}}}}},
+		{name: "series outside charts", layout: "list", series: series, items: []Item{{ID: "a", Label: "A"}}},
+		{name: "duplicate series", layout: "range", series: []Series{{ID: "p", Label: "P"}, {ID: "p", Label: "Q"}}, items: []Item{both}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := (Spec{Layout: tt.layout, Series: tt.series, Items: tt.items}).Validate()
+			if (err == nil) != tt.ok {
+				t.Fatalf("Validate = %v, want valid = %v", err, tt.ok)
+			}
+		})
+	}
+}
+
+func TestPlanValidateKeepsHeroIcon(t *testing.T) {
+	p := Plan{
+		Spec:  Spec{Layout: "list", HeroIconID: "hero", Items: []Item{{ID: "a", Label: "A", IconID: "img_1"}}},
+		Icons: []htmlgen.ImageSpec{{ID: "img_1", Prompt: "a"}, {ID: "hero", Prompt: "scene"}},
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Icons) != 2 || p.Icons[0].ID != "hero" {
+		t.Fatalf("icons = %+v, want hero first", p.Icons)
+	}
+	p.HeroIconID = "missing"
+	if err := p.Validate(); err != nil || p.HeroIconID != "" {
+		t.Fatalf("unknown hero kept: %q (%v)", p.HeroIconID, err)
 	}
 }
 

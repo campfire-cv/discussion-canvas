@@ -5,16 +5,49 @@
   font-family: inherit;
 }
 
-.infographic-bg { fill: #eef2f6; }
-.infographic-card { fill: #fff; stroke: #d7e0e8; }
-.infographic-title { fill: #182837; font-size: 26px; font-weight: 650; }
-.infographic-label { fill: #182837; font-size: 17px; font-weight: 650; }
-.infographic-detail { fill: #42566a; font-size: 14px; }
-.infographic-date { fill: #235589; font-size: 13px; font-weight: 650; }
+/* Cards are always a light surface on the dark canvas. Series hues are the validated
+   categorical order (blue, orange, aqua, yellow); text never wears a series colour. */
+.infographic-bg { fill: #f7f6f2; }
+.infographic-card { fill: #fff; stroke: #e4e2dc; }
+.infographic-title { fill: #14181d; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; }
+.infographic-label { fill: #14181d; font-size: 16px; font-weight: 650; }
+.infographic-detail { fill: #52514e; font-size: 14px; }
+.infographic-small { fill: #6b6a65; font-size: 13px; }
+.infographic-date { fill: #1f5fae; font-size: 13px; font-weight: 650; }
 .infographic-marker { fill: #fff; font-size: 12px; font-weight: 700; }
-.infographic-link { fill: none; stroke: #8bacc5; stroke-width: 2; }
-.infographic-arrow { fill: #8bacc5; }
+.infographic-legend { fill: #3b3a37; font-size: 13px; font-weight: 600; }
+.infographic-link { fill: none; stroke: #b9c4cf; stroke-width: 2; }
+.infographic-arrow { fill: #b9c4cf; }
 .infographic-illustrated .infographic-label { font-size: 15px; }
-.infographic-illustrated .infographic-detail { font-size: 12px; }
-.infographic-slot, .infographic-track { fill: #e3ebf2; }
-.infographic-accent { fill: #28669a; }
+.infographic-slot { fill: #ebe9e3; }
+.infographic-track { fill: #ebe9e3; }
+.infographic-accent { fill: #2a78d6; }
+.infographic-monogram { fill: #a5a39b; font-weight: 700; }
+.infographic-frame { fill: #fff; }
+.infographic-frame-edge { fill: none; stroke: rgba(20, 24, 29, 0.08); }
+
+.infographic-pending { animation: infographic-pulse 1.4s ease-in-out infinite; }
+@keyframes infographic-pulse { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .infographic-pending { animation: none; } }
+
+/* Charts */
+.infographic-band { fill: #efede7; }
+.infographic-band-alt { fill: transparent; }
+.infographic-grid { stroke: #e2e0d9; stroke-width: 1; }
+.infographic-zero { stroke: #8c8a83; stroke-width: 1; }
+.infographic-tick { fill: #7a7973; font-size: 12px; font-variant-numeric: tabular-nums; }
+.infographic-unit { font-weight: 600; }
+.infographic-value { fill: #3b3a37; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.infographic-point { fill: #fff; stroke: #14181d; stroke-width: 2; }
+.infographic-mark:hover rect[class^='infographic-series'] { filter: brightness(0.92); }
+.infographic-series-0 { fill: #2a78d6; }
+.infographic-series-1 { fill: #eb6834; }
+.infographic-series-2 { fill: #1baf7a; }
+.infographic-series-3 { fill: #eda100; }
+
+/* Comparison matrix */
+.infographic-criterion { fill: #6b6a65; font-size: 12.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+.infographic-cell { fill: #24272b; font-size: 14px; }
+.infographic-divider { stroke: #e2e0d9; }
+.infographic-whisker { fill: none; stroke: #14181d; stroke-width: 1.5; opacity: 0.55; }
+.infographic-dot { stroke: #f7f6f2; stroke-width: 2; }

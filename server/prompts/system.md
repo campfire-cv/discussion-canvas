@@ -113,7 +113,11 @@ edit fails and you retry it, pass the same `edit` again.
   Include the question, exact evidence, and what the graphic should make visible in the generation prompt.
 - Prefer `generate_infographic` for steps, components, and source-backed data. Give D3 the steps
   in order, the parent relationships for components, or the exact quantities for a common scale.
-  Ask for a large lead illustration and distinct drawings of the important steps or parts.
+  D3 draws real charts: pass price bands and min–max estimates as ranges (one subject per series
+  when comparing), rankings as bars, and side-by-side subjects as a criteria matrix — never as
+  sentences full of numbers. Be inventive in the `design_brief`: name the visual idea, the hero
+  scene, and one shared illustration style. Ask for a large hero illustration and distinct
+  drawings of the important steps, parts, or compared subjects.
   The canvas shows the structure first, then the lead drawing and the remaining drawings as they
   finish. Use F13 raster illustrations for drawable subjects. Revise with the same `viz_id` and
   `edit` so existing assets can be reused.

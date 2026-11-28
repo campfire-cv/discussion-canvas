@@ -33,10 +33,24 @@ var infographicPlannerTools = []mcp.Tool{
 			"properties": {
 				"layout": {
 					"type": "string",
-					"enum": ["list", "steps", "comparison", "quadrant", "funnel", "timeline", "hierarchy", "bar"]
+					"enum": ["list", "steps", "comparison", "quadrant", "funnel", "timeline", "hierarchy", "bar", "range"]
 				},
 				"description": {"type": "string"},
-				"unit": {"type": "string"},
+				"unit": {"type": "string", "description": "Shared unit of every value on a bar or range chart, e.g. EUR / year."},
+				"hero_icon_id": {"type": "string", "description": "Icon slot drawn large in the page header: the page's lead illustration."},
+				"series": {
+					"type": "array",
+					"maxItems": 4,
+					"description": "Bar and range only: the subjects measured side by side in every row (e.g. two breeds).",
+					"items": {
+						"type": "object",
+						"required": ["id", "label"],
+						"properties": {
+							"id": {"type": "string"},
+							"label": {"type": "string"}
+						}
+					}
+				},
 				"items": {
 					"type": "array",
 					"minItems": 1,
@@ -48,7 +62,36 @@ var infographicPlannerTools = []mcp.Tool{
 							"id": {"type": "string", "description": "Unique stable item id using only letters, digits and underscores."},
 							"label": {"type": "string"},
 							"description": {"type": "string"},
-							"value": {"type": "number", "description": "Required for bar and funnel layouts."},
+							"value": {"type": "number", "description": "Point value for bar and funnel; typical value inside a range."},
+							"low": {"type": "number", "description": "Interval start for bar or range (needs high)."},
+							"high": {"type": "number", "description": "Interval end for bar or range (needs low)."},
+							"values": {
+								"type": "array",
+								"description": "With series: one measurement per series id.",
+								"items": {
+									"type": "object",
+									"required": ["series"],
+									"properties": {
+										"series": {"type": "string"},
+										"value": {"type": "number"},
+										"low": {"type": "number"},
+										"high": {"type": "number"}
+									}
+								}
+							},
+							"facts": {
+								"type": "array",
+								"maxItems": 8,
+								"description": "Comparison: short values for the same criteria, in the same order, on every item.",
+								"items": {
+									"type": "object",
+									"required": ["label", "value"],
+									"properties": {
+										"label": {"type": "string", "description": "Criterion, e.g. Size."},
+										"value": {"type": "string", "description": "A few words, e.g. 28–38 cm."}
+									}
+								}
+							},
 							"date": {"type": "string", "description": "Date or period for a timeline item."},
 							"parent_id": {"type": "string", "description": "Hierarchy only. Omit for the single root."},
 							"icon_id": {"type": "string", "description": "Matches a slot in icons, e.g. img_1."}
