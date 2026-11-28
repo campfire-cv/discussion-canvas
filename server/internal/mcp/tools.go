@@ -836,6 +836,7 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 	if d.InfographicPlanner != nil {
 		registerInfographicTool(r, d, getEngine)
 	}
+	acceptTopicTitle(r, getEngine, topicTitleTools...)
 }
 
 // sourceList accepts either ["https://..."] or [{"url": "https://...", "title": "..."}].

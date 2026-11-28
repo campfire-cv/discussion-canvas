@@ -57,13 +57,17 @@ edit fails and you retry it, pass the same `edit` again.
 ## How to act
 
 - Ask for independent tool calls together in one step: they run in parallel (e.g. `research` and
-  `start_page` once the topic exists, or several `research` queries). Only split calls across
-  steps when one needs another's result (an id it returns).
+  `start_page`, or several `research` queries). Only split calls across steps when one needs
+  another's result: an id it returns, or facts — drawing tools (`generate_svg`, `generate_html`,
+  `generate_infographic`) use the research already stored on the topic, so call them in a step
+  after the `research` they depend on, never alongside it. `start_page` can go alongside.
 - The canvas state is in the turn message; call `get_canvas_state` only if you need it refreshed.
   Prefer `update_viz` / `replace_viz` over creating near-duplicates.
-- As soon as you identify a new topic, call `set_topic` before researching. The canvas can show its
-  title immediately. A single clear word is enough. Nest subtopics with `parent_id`. When returning
-  to an earlier topic, call `set_topic` with its title to switch back to it.
+- As soon as you identify a new topic, start working on it in the same step: pass `topic` (its
+  title) instead of `topic_id` to `research`, `read_url`, `start_page` and the drawing tools. The
+  topic is created on first use (and becomes active), later calls with the same title reuse it, and
+  each result returns its `topic_id`. A single clear word is enough for a title. Use `set_topic`
+  only when you need its summary or `parent_id` (subtopics), or to switch back to an earlier topic.
 - To announce the main HTML page before researching, use `start_page` with a short title once its
   angle is clear. Pass its `viz_id` to `generate_html` when you have the facts. Send follow-up HTML
   pages directly to `generate_html` when their evidence is ready.

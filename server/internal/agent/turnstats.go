@@ -151,6 +151,7 @@ func laneKey(i int, tc ToolCall) string {
 	var args struct {
 		VizID   string `json:"viz_id"`
 		TopicID string `json:"topic_id"`
+		Topic   string `json:"topic"` // a topic title, instead of topic_id
 		Title   string `json:"title"`
 	}
 	if json.Unmarshal(tc.Args, &args) != nil {
@@ -159,10 +160,14 @@ func laneKey(i int, tc ToolCall) string {
 	if args.VizID != "" {
 		return "viz:" + args.VizID
 	}
-	if args.Title != "" && args.TopicID != "" {
+	topic := args.TopicID
+	if topic == "" && args.Topic != "" {
+		topic = "title:" + strings.ToLower(strings.TrimSpace(args.Topic))
+	}
+	if args.Title != "" && topic != "" {
 		// New viz: generate_* reuse a pending viz with the same topic + title,
 		// which only works if the second call sees the first one's placeholder.
-		return "new:" + args.TopicID + "|" + strings.ToLower(strings.TrimSpace(args.Title))
+		return "new:" + topic + "|" + strings.ToLower(strings.TrimSpace(args.Title))
 	}
 	return fmt.Sprintf("call:%d", i)
 }

@@ -64,7 +64,7 @@ visualization has a stable id so the agent can later focus, update, replace or r
 
 | Tool | Purpose |
 | --- | --- |
-| `set_topic(title, summary, parent_id?)` | Create or switch the active topic (reuses one with the same title); returns `topic_id` |
+| `set_topic(title, summary, parent_id?)` | Create or switch the active topic (reuses one with the same title); returns `topic_id`. Usually not needed first: research/draw tools take `topic` (a title) instead of `topic_id`, finding or creating it (`mcp/topic_title.go`), which saves a model step |
 | `list_topics()` | Topics discussed so far, status, linked viz ids |
 | `research(query, topic_id, max_results?, recency?, news?, deep?)` | Tavily search (`recency` = day/week/month/year, `news` = news sources, `deep` = advanced depth); stores results on the topic (dedup by URL); returns condensed findings + source URLs |
 | `read_url(urls, topic_id, focus?)` | Tavily extract of known pages (user-mentioned or seed-context URLs); with `focus` only the relevant passages; stored on the topic like findings. Offered only when `mcp.Deps.Extractor` is set |

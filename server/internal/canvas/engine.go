@@ -433,6 +433,20 @@ func (e *Engine) SetTopic(ctx context.Context, title, summary, parentID string) 
 
 // TopicContext renders the research context file for one topic of this session
 // (see Topic.ContextFile).
+// TopicIDByTitle finds a topic by title (case- and space-insensitive, the
+// same match SetTopic uses to reuse a topic).
+func (e *Engine) TopicIDByTitle(title string) (string, bool) {
+	title = strings.TrimSpace(title)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, t := range e.topics {
+		if strings.EqualFold(strings.TrimSpace(t.Title), title) {
+			return t.ID, true
+		}
+	}
+	return "", false
+}
+
 // HasTopic reports whether topicID exists in this session.
 func (e *Engine) HasTopic(topicID string) bool {
 	e.mu.Lock()
