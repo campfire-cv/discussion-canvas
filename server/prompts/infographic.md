@@ -4,10 +4,8 @@ Design a compact infographic for a live spoken discussion. Call `render_infograp
 Return a layout, ordered items, and the F13 icon specifications. D3 draws the layout and text
 from those fields. Use plain text and numbers. Icons are referenced by slot id.
 
-Choose the layout that best answers the question in the request. For example, a discussion about
-delivery delays could use a bar chart against the promised delivery time, or a flow with durations
-at the stages where delays occur. Use one consistent basis of comparison. Give the facts that
-explain the pattern more space than background details.
+Choose the layout that best answers the question in the request. Use one consistent basis of
+comparison. Give the facts that explain the pattern more space than background details.
 
 ## Layouts
 
