@@ -155,10 +155,9 @@ func (t *Tavily) post(ctx context.Context, path string, body any) ([]byte, error
 			if ctx.Err() != nil {
 				return nil, fmt.Errorf("research: %w", ctx.Err())
 			}
-<<<<<<< Updated upstream
 			lastErr = fmt.Errorf("research: transport error: %w", err)
 			if budgetCtx.Err() != nil || attempt == tavilyMaxRetries {
-				return SearchResult{}, lastErr
+				return nil, lastErr
 			}
 			wait := retry.Backoff(attempt, t.baseBackoff(), 0)
 			logger.Warn("tavily transport error; retrying",
@@ -168,14 +167,11 @@ func (t *Tavily) post(ctx context.Context, path string, body any) ([]byte, error
 			)
 			if !retry.Sleep(budgetCtx, wait) {
 				if ctx.Err() != nil {
-					return SearchResult{}, fmt.Errorf("research: %w", ctx.Err())
+					return nil, fmt.Errorf("research: %w", ctx.Err())
 				}
-				return SearchResult{}, lastErr
+				return nil, lastErr
 			}
 			continue
-=======
-			return nil, fmt.Errorf("research: transport error: %w", err)
->>>>>>> Stashed changes
 		}
 
 		raw, retryable, retryAfter, statusErr := t.handleResponse(resp, path, logger, attempt)
@@ -193,29 +189,11 @@ func (t *Tavily) post(ctx context.Context, path string, body any) ([]byte, error
 			wait = retry.Backoff(attempt, t.baseBackoff(), 0)
 		}
 
-<<<<<<< Updated upstream
 		if !retry.Sleep(budgetCtx, wait) {
 			if ctx.Err() != nil {
-				return SearchResult{}, fmt.Errorf("research: %w", ctx.Err())
+				return nil, fmt.Errorf("research: %w", ctx.Err())
 			}
-			return SearchResult{}, lastErr
-=======
-		if deadline, ok := budgetCtx.Deadline(); ok {
-			if remaining := time.Until(deadline); remaining <= wait {
-				return nil, lastErr
-			}
-		}
-
-		timer := time.NewTimer(wait)
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, fmt.Errorf("research: %w", ctx.Err())
-		case <-budgetCtx.Done():
-			timer.Stop()
 			return nil, lastErr
->>>>>>> Stashed changes
 		}
 	}
 
@@ -253,11 +231,7 @@ func (t *Tavily) handleResponse(resp *http.Response, path string, logger *slog.L
 	limited := io.LimitReader(resp.Body, tavilyMaxRespBytes+1)
 	raw, err := io.ReadAll(limited)
 	if err != nil {
-<<<<<<< Updated upstream
-		return SearchResult{}, true, 0, fmt.Errorf("research: read response: %w", err)
-=======
-		return nil, false, 0, fmt.Errorf("research: read response: %w", err)
->>>>>>> Stashed changes
+		return nil, true, 0, fmt.Errorf("research: read response: %w", err)
 	}
 	if int64(len(raw)) > tavilyMaxRespBytes {
 		return nil, false, 0, fmt.Errorf("research: response exceeds %d bytes", tavilyMaxRespBytes)
@@ -282,15 +256,9 @@ func (t *Tavily) handleResponse(resp *http.Response, path string, logger *slog.L
 	case resp.StatusCode == http.StatusUnauthorized:
 		return nil, false, 0, ErrUnauthorized
 	case resp.StatusCode == http.StatusTooManyRequests:
-<<<<<<< Updated upstream
-		return SearchResult{}, true, retryAfter, ErrRateLimited
-	case retry.IsRetryableStatus(resp.StatusCode):
-		return SearchResult{}, true, retryAfter, &UpstreamError{StatusCode: resp.StatusCode, RequestID: reqID}
-=======
 		return nil, true, retryAfter, ErrRateLimited
-	case resp.StatusCode >= 500 && resp.StatusCode <= 599:
+	case retry.IsRetryableStatus(resp.StatusCode):
 		return nil, true, retryAfter, &UpstreamError{StatusCode: resp.StatusCode, RequestID: reqID}
->>>>>>> Stashed changes
 	default:
 		return nil, false, 0, &UpstreamError{StatusCode: resp.StatusCode, RequestID: reqID}
 	}

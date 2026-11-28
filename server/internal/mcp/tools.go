@@ -23,9 +23,10 @@ type AssetStore interface {
 
 // Deps provides the dependencies needed by the standard canvas MCP tools.
 type Deps struct {
-<<<<<<< Updated upstream
-	Engines        *canvas.Manager
-	Searcher       research.Searcher
+	Engines  *canvas.Manager
+	Searcher research.Searcher
+	// Extractor backs read_url (Tavily /extract); the tool is only offered when set.
+	Extractor      research.Extractor
 	SVGGenerator   svggen.Generator
 	HTMLPlanner    htmlgen.Planner
 	ImageGenerator svggen.Generator // raw F13 (or mock) generator for individual HTML page elements; falls back to SVGGenerator
@@ -36,20 +37,6 @@ type Deps struct {
 	// return at once with a pending viz and draw in the background (bounded by this context),
 	// so the agent turn ends and the loop keeps listening. When nil, they block until done
 	// (tests, one-shot tools).
-=======
-	Engines  *canvas.Manager
-	Searcher research.Searcher
-	// Extractor backs read_url (Tavily /extract); the tool is only offered when set.
-	Extractor     research.Extractor
-	SVGGenerator  svggen.Generator
-	Blobs         blob.BlobStore
-	Assets        AssetStore
-	MaxAssetBytes int64
-	// BackgroundContext is the server/host lifetime. When set, generate_svg returns at
-	// once with a pending viz and draws it in the background (bounded by this context),
-	// so the agent turn ends and the loop keeps listening. When nil, generate_svg blocks
-	// until the SVG is stored (tests, one-shot tools).
->>>>>>> Stashed changes
 	BackgroundContext context.Context
 }
 
