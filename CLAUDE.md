@@ -13,9 +13,12 @@ visualization has a stable id so the agent can later focus, update, replace or r
 
 - `server/prompts/` — LLM prompts as `.md` files (embedded; see Prompts below)
 - `server/` — Go module. Entrypoint `server/cmd/server`. Packages under `server/internal/`:
-  - `agent` — the loop, system prompt, LLM client (Gemini, function calling)
-  - `mcp` — MCP tool schemas + handlers (the only way the agent mutates state)
-  - `canvas` — per-session state: topics, viz registry, event log; source of truth
+  - `agent` — `Loop` per session: `Listen(ctx, speech.Stream)` / `Notify(line)` → debounced
+    (2.5 s quiet or ≥ 25 words), single-flight turns, ≤ 8 model steps, 60 s timeout, `agent.status`
+    events. Models: `Gemini` (genai, function calling), `Scripted` / `ModelFunc` for tests.
+  - `mcp` — tool registry (schemas + handlers; the only way the agent mutates state)
+  - `canvas` — `Engine` per session (via `Manager`): state + persist + gapless `seq` events +
+    `Subscribe(afterSeq)`; source of truth
   - `speech` — STT: `Transcriber` → `Stream` (`Write` audio, `Results()` partial/final `Segment`s, `Close`).
     `Gradium` (live) and `Script` (replays a transcript file). No speaker attribution.
     `go run ./cmd/stt -o talk.txt talk.wav` (from `server/`) turns audio into a transcript file.
@@ -47,16 +50,18 @@ visualization has a stable id so the agent can later focus, update, replace or r
 
 | Tool | Purpose |
 | --- | --- |
-| `set_topic(title, summary, parent_id?)` | Create or switch the active topic; returns `topic_id` |
+| `set_topic(title, summary, parent_id?)` | Create or switch the active topic (reuses one with the same title); returns `topic_id` |
 | `list_topics()` | Topics discussed so far, status, linked viz ids |
-| `research(query, topic_id, max_results?)` | Tavily search; stores results on the topic; returns condensed findings + source URLs |
-| `create_viz(topic_id, kind, title, data, options?)` | Validate spec, assign `viz_id`, broadcast `viz.created` |
-| `update_viz(viz_id, patch)` | Partial update (data/title/options) — same id |
-| `replace_viz(viz_id, kind, title, data, options?)` | Swap content/kind in place — same id, same slot |
-| `remove_viz(viz_id)` | Remove from canvas (kept in history) |
+| `research(query, topic_id, max_results?)` | Search; stores findings on the topic; returns condensed findings (snippet ≤ 300 chars) + URLs |
+| `generate_svg(topic_id, title, prompt, style?, unit?, series?, steps?)` | svggen → safety check → blob + asset → new `svg` viz (topic research passed in); returns `{viz_id, asset_id}` |
+| `replace_viz(viz_id, topic_id, title, prompt, style?, unit?, series?, steps?)` | Redraw in place — same id, same slot, version bump |
+| `update_viz(viz_id, title?, subtitle?)` | Retitle in place |
+| `create_viz(topic_id, title, asset_id, caption?)` | Show an existing session asset (e.g. an upload) as a viz |
+| `remove_viz(viz_id, reason?)` | Remove from canvas (kept in history) |
 | `focus_viz(viz_id)` | Ask FE to bring a viz into focus |
-| `get_canvas_state()` | Current topics, displayed viz ids/titles/kinds/placements, focus |
-| `generate_svg(topic_id, title, prompt, style?, series?, steps?)` | F13 SVG → sanitize → blob + asset → `svg` viz; returns `{asset_id, viz_id}` |
+| `get_canvas_state()` | Current topics, displayed viz ids/titles/versions, focus (never full viz data) |
+
+Implemented in `server/internal/mcp` (each tool also declares the `agent.status` shown while it runs).
 
 Agent behaviour rules live in the system prompt, `server/prompts/system.md`.
 
@@ -206,6 +211,9 @@ Docker notes: `server/Dockerfile` builds `./cmd/server` into a distroless image 
 ```bash
 go run ./server/cmd/server     # backend on :$PORT
 go test ./server/...
+# from server/: run a conversation through the agent loop and print canvas events
+go run ./cmd/transcript-sim -script cmd/transcript-sim/testdata/dogs.txt   # or -audio talk.wav
+go run ./cmd/stt -o talk.txt talk.wav                                       # audio → transcript file
 npm --prefix web install
 npm --prefix web run dev       # frontend (Vite)
 ```

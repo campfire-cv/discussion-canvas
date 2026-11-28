@@ -214,6 +214,10 @@ segmenter against a timeline recorded from the live API (`speech/testdata/gradiu
 ## WP6 — Canvas engine + agent tools
 
 **Owns:** `server/internal/canvas/engine.go`, `server/internal/canvas/validate.go`, `server/internal/mcp/`.
+**Status: basic cut done** — `canvas.Engine`/`Manager` and all tools in the CLAUDE.md table, svg-only.
+Not done: `UpdateLayout`/`layout.updated` (store has no layout methods yet), engine eviction,
+`svgsafe` (generated SVGs are checked with `svggen.CheckSafe` and rejected if unsafe), the optional
+external MCP server.
 **Uses:** `store.Store`, `blob.BlobStore`, `svggen.Generator`, `research.Searcher`.
 
 - `canvas.Engine`: one per active session (`Manager.Get(ctx, sessionID)` loads from store on first
@@ -244,6 +248,9 @@ and slot, remove keeps history, and snapshot equals the replayed events.
 ## WP7 — Agent loop (Gemini)
 
 **Owns:** `server/internal/agent/`. **Uses:** `mcp` registry, `prompts`, `canvas.Engine`.
+**Status: done** for transcript triggers (`Loop.Listen` wires a `speech.Stream` in;
+`cmd/transcript-sim` runs a file or audio through it). `user.focus` / `layout.update` /
+context-added triggers just need `Loop.Notify(...)` calls from the WS layer (WP8).
 
 - `agent.Model` interface: `Generate(ctx, system string, history []Message, tools []mcp.Tool) (Response, error)`
   where `Response` has text and/or tool calls. Implementations: `Gemini` (`google.golang.org/genai`,

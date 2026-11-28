@@ -1,5 +1,8 @@
 # Task: basic agent loop + MongoDB storage
 
+> **Status (2026-11-28): items 1–5 are done on `main`** (`internal/canvas/engine.go`, `internal/mcp`,
+> `internal/agent`, `cmd/transcript-sim`). Don't re-implement them; rebase onto `main` first.
+
 Branch: `wp-agent-loop-mongo` (already checked out). Commit to this branch only; don't merge or
 push to `main` or `f13-svggen-mocks`.
 
