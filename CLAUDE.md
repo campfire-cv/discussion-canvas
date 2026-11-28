@@ -11,7 +11,7 @@ visualization has a stable id so the agent can later focus, update, replace or r
 ## Repo layout (target)
 
 - `server/` — Go module. Entrypoint `server/cmd/server`. Packages under `server/internal/`:
-  - `agent` — the loop, system prompt, LLM client (Anthropic, tool use)
+  - `agent` — the loop, system prompt, LLM client (Gemini, function calling)
   - `mcp` — MCP tool schemas + handlers (the only way the agent mutates state)
   - `canvas` — per-session state: topics, viz registry, event log; source of truth
   - `speech` — Gradium streaming STT (and optional TTS)
@@ -127,7 +127,7 @@ Envelope `{ type, session_id, seq, at, payload }`; `seq` is monotonic per sessio
   React owns layout. Renderers must handle `update` without remounting (keyed by `viz_id`, animate on `version` change).
 - Shared protocol types: keep Go structs and `web/src/ws/protocol.ts` in sync; change both in the same commit.
 - Secrets only via env (`.env`, see `.env.example`). Never log API keys or raw audio.
-- Model id comes from `AGENT_MODEL` (default `claude-opus-5-5`).
+- Model id comes from `AGENT_MODEL` (default `gemini-3-pro`).
 
 ## Commands (fill in once scaffolded)
 

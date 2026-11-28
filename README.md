@@ -42,7 +42,7 @@ D3 visualizations in sync with the conversation.
 | --- | --- |
 | Frontend | React + TypeScript (Vite), D3 for all visualizations |
 | Backend | Go — HTTP + WebSocket server, agent loop, in-process MCP tool server |
-| LLM | Anthropic Claude (tool use) |
+| LLM | Google Gemini (function calling) |
 | Research | [Tavily](https://tavily.com) search API |
 | Speech | [Gradium](https://gradium.ai) streaming STT (and optional TTS) |
 | Database | MongoDB (local container) |
@@ -73,7 +73,7 @@ web/               React + Vite app
 ## Getting started
 
 ```bash
-cp .env.example .env   # fill in ANTHROPIC_API_KEY, TAVILY_API_KEY, GRADIUM_API_KEY
+cp .env.example .env   # fill in GEMINI_API_KEY, TAVILY_API_KEY, GRADIUM_API_KEY
 ```
 
 ### Run with Docker Compose
