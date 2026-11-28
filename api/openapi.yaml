@@ -6,7 +6,8 @@ info:
     API between the React frontend and the Go server.
 
     **Two channels**
-    - **REST** (`/api/...`) — create/list sessions, fetch canvas state, add context, report user focus.
+    - **REST** (`/api/...`) — create/list sessions, fetch canvas state, add context, report user focus
+      and visualization placement.
     - **WebSocket** (`/ws/sessions/{sessionId}`) — live channel. The client streams mic audio as
       **binary** frames (PCM16 LE, mono, 16 kHz) and sends JSON `ClientMessage`s; the server pushes
       JSON `ServerEvent`s (transcript, topics, visualizations, focus, agent status).
@@ -28,7 +29,10 @@ info:
     the life of a visualization; `version` increments on every update/replace.
 
     **Canvas state is owned by the server.** The frontend renders what events/snapshots say and never
-    invents ids.
+    invents ids. The one exception is **layout**: where each visualization sits on the canvas is decided
+    by the frontend (auto-placement or user drag/resize) and reported to the server with `layout.update`
+    (or `PATCH /api/sessions/{id}/layout`). The server stores it **per session** (shared by every client
+    of that session), bumps `layout.version`, and broadcasts `layout.updated` to all clients.
 servers:
   - url: http://localhost:8080
     description: Local server (direct)
@@ -306,6 +310,47 @@ paths:
         "204": { description: Recorded }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/sessions/{sessionId}/layout:
+    parameters:
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      tags: [canvas]
+      operationId: getLayout
+      summary: Current per-session canvas layout
+      responses:
+        "200":
+          description: Layout
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CanvasLayout" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [canvas]
+      operationId: updateLayout
+      summary: Report where visualizations were placed
+      description: |
+        Equivalent to the `layout.update` WebSocket message. Upserts the given placements (keyed by
+        `viz_id`); viz not listed keep their placement. Last write wins per viz. Responds with the new
+        layout; all WebSocket clients receive `layout.updated`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LayoutUpdate" }
+      responses:
+        "200":
+          description: Updated layout
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CanvasLayout" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422":
+          description: A placement references an unknown or removed viz id
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   /api/sessions/{sessionId}/transcript:
     parameters:
       - $ref: "#/components/parameters/SessionId"
@@ -501,7 +546,7 @@ paths:
         **Client → server**
         - Binary frames: raw mic audio, PCM16 little-endian, mono, 16 kHz, ~20–100 ms per frame.
         - Text frames: `ClientMessage` JSON (`audio.start`, `audio.stop`, `user.focus`,
-          `snapshot.request`, `ping`).
+          `layout.update`, `snapshot.request`, `ping`).
 
         **Server → client**
         - Text frames: `ServerEvent` JSON. `seq` is monotonic per session; on a gap, send
@@ -663,10 +708,7 @@ components:
           type: array
           description: Currently displayed (not removed) visualizations.
           items: { $ref: "#/components/schemas/Visualization" }
-        layout:
-          type: array
-          description: Display order of viz ids on the canvas.
-          items: { $ref: "#/components/schemas/VizIdValue" }
+        layout: { $ref: "#/components/schemas/CanvasLayout" }
         agent_focus:
           oneOf:
             - $ref: "#/components/schemas/VizIdValue"
@@ -676,6 +718,70 @@ components:
             - $ref: "#/components/schemas/VizIdValue"
             - type: "null"
         agent_status: { $ref: "#/components/schemas/AgentStatus" }
+
+    VizPlacement:
+      type: object
+      description: |
+        Where one visualization sits on the canvas, in logical canvas pixels (origin top-left, y down,
+        independent of the client's zoom/scroll). `w`/`h` are the rendered size of the viz frame.
+      required: [viz_id, x, y, w, h]
+      properties:
+        viz_id: { $ref: "#/components/schemas/VizIdValue" }
+        x: { type: number }
+        y: { type: number }
+        w: { type: number, exclusiveMinimum: 0 }
+        h: { type: number, exclusiveMinimum: 0 }
+        z: { type: integer, default: 0, description: Stacking order; higher is on top }
+        collapsed: { type: boolean, default: false, description: Minimized to its title bar }
+
+    CanvasLayout:
+      type: object
+      description: |
+        Per-session layout, shared by all clients of the session. Contains one placement per displayed
+        viz that a client has placed; a viz without a placement is not placed yet (the FE auto-places it
+        and reports back). Placements of removed viz are dropped by the server.
+      required: [version, placements]
+      properties:
+        version:
+          type: integer
+          minimum: 0
+          description: Increments on every accepted layout change.
+        placements:
+          type: array
+          items: { $ref: "#/components/schemas/VizPlacement" }
+        updated_at: { $ref: "#/components/schemas/Timestamp" }
+
+    LayoutChangeReason:
+      type: string
+      enum: [auto, user]
+      description: |
+        `auto`: the FE placed or re-flowed viz itself (new viz, resize to fit content, window resize).
+        `user`: the user moved, resized or collapsed a viz. The agent treats `user` changes as a signal
+        of interest; `auto` changes are not.
+
+    LayoutUpdate:
+      type: object
+      required: [placements, reason]
+      properties:
+        placements:
+          type: array
+          minItems: 1
+          maxItems: 200
+          description: Upserted by `viz_id`; viz not listed keep their current placement.
+          items: { $ref: "#/components/schemas/VizPlacement" }
+        reason: { $ref: "#/components/schemas/LayoutChangeReason" }
+        client_id:
+          type: string
+          maxLength: 64
+          description: |
+            Random id the FE generates per tab. Echoed in `layout.updated` so the sender can skip its
+            own echo.
+        base_version:
+          type: integer
+          minimum: 0
+          description: |
+            `layout.version` the client last saw. Informational only (last write wins per viz); lets the
+            server log concurrent edits.
 
     Topic:
       type: object
@@ -1108,6 +1214,7 @@ components:
         - $ref: "#/components/schemas/AudioStartMessage"
         - $ref: "#/components/schemas/AudioStopMessage"
         - $ref: "#/components/schemas/UserFocusMessage"
+        - $ref: "#/components/schemas/LayoutUpdateMessage"
         - $ref: "#/components/schemas/SnapshotRequestMessage"
         - $ref: "#/components/schemas/PingMessage"
       discriminator:
@@ -1116,6 +1223,7 @@ components:
           audio.start: "#/components/schemas/AudioStartMessage"
           audio.stop: "#/components/schemas/AudioStopMessage"
           user.focus: "#/components/schemas/UserFocusMessage"
+          layout.update: "#/components/schemas/LayoutUpdateMessage"
           snapshot.request: "#/components/schemas/SnapshotRequestMessage"
           ping: "#/components/schemas/PingMessage"
 
@@ -1143,6 +1251,17 @@ components:
           oneOf:
             - $ref: "#/components/schemas/VizIdValue"
             - type: "null"
+    LayoutUpdateMessage:
+      description: |
+        FE reports where viz were placed: after auto-placing a new viz (`viz.created`), after a
+        `viz.replaced` changes its size, and when the user drags/resizes/collapses one. Debounce on the
+        client (send on drag end, not per mouse move; ≤ 1 message per ~250 ms).
+      allOf:
+        - $ref: "#/components/schemas/LayoutUpdate"
+        - type: object
+          required: [type]
+          properties:
+            type: { type: string, const: layout.update }
     SnapshotRequestMessage:
       type: object
       required: [type]
@@ -1175,6 +1294,7 @@ components:
         - $ref: "#/components/schemas/VizReplacedEvent"
         - $ref: "#/components/schemas/VizRemovedEvent"
         - $ref: "#/components/schemas/VizFocusEvent"
+        - $ref: "#/components/schemas/LayoutUpdatedEvent"
         - $ref: "#/components/schemas/AssetCreatedEvent"
         - $ref: "#/components/schemas/AssetDeletedEvent"
         - $ref: "#/components/schemas/AgentStatusEvent"
@@ -1193,6 +1313,7 @@ components:
           viz.replaced: "#/components/schemas/VizReplacedEvent"
           viz.removed: "#/components/schemas/VizRemovedEvent"
           viz.focus: "#/components/schemas/VizFocusEvent"
+          layout.updated: "#/components/schemas/LayoutUpdatedEvent"
           asset.created: "#/components/schemas/AssetCreatedEvent"
           asset.deleted: "#/components/schemas/AssetDeletedEvent"
           agent.status: "#/components/schemas/AgentStatusEvent"
@@ -1263,13 +1384,17 @@ components:
             type: { type: string, const: viz.created }
             payload:
               type: object
-              required: [viz, position]
+              required: [viz]
+              description: |
+                The new viz has no placement yet. The FE places it (near `near_viz_id` if given, else in
+                free space) and reports it with `layout.update` (`reason: auto`).
               properties:
                 viz: { $ref: "#/components/schemas/Visualization" }
-                position:
-                  type: integer
-                  minimum: 0
-                  description: Index in canvas `layout` where it was inserted.
+                near_viz_id:
+                  oneOf:
+                    - $ref: "#/components/schemas/VizIdValue"
+                    - type: "null"
+                  description: Optional hint — place next to this viz (e.g. same topic).
 
     VizUpdatedEvent:
       allOf:
@@ -1333,6 +1458,33 @@ components:
                   type: array
                   description: Optional ids of items within the viz to emphasize (row/card/node ids).
                   items: { type: string }
+
+    LayoutUpdatedEvent:
+      allOf:
+        - $ref: "#/components/schemas/EventEnvelope"
+        - type: object
+          required: [type, payload]
+          properties:
+            type: { type: string, const: layout.updated }
+            payload:
+              type: object
+              required: [version, placements, removed_viz_ids, reason]
+              description: |
+                Per-session layout changed. Apply `placements` (upsert by `viz_id`) and drop
+                `removed_viz_ids`. If `client_id` is your own, the change is already applied locally —
+                just record `version`.
+              properties:
+                version: { type: integer, minimum: 1 }
+                placements:
+                  type: array
+                  description: Only the placements that changed.
+                  items: { $ref: "#/components/schemas/VizPlacement" }
+                removed_viz_ids:
+                  type: array
+                  description: Placements dropped because their viz was removed.
+                  items: { $ref: "#/components/schemas/VizIdValue" }
+                reason: { $ref: "#/components/schemas/LayoutChangeReason" }
+                client_id: { type: [string, "null"] }
 
     AssetCreatedEvent:
       allOf:

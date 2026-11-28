@@ -52,7 +52,7 @@ visualization has a stable id so the agent can later focus, update, replace or r
 | `replace_viz(viz_id, kind, title, data, options?)` | Swap content/kind in place — same id, same slot |
 | `remove_viz(viz_id)` | Remove from canvas (kept in history) |
 | `focus_viz(viz_id)` | Ask FE to bring a viz into focus |
-| `get_canvas_state()` | Current topics, displayed viz ids/titles/kinds, focus |
+| `get_canvas_state()` | Current topics, displayed viz ids/titles/kinds/placements, focus |
 | `generate_svg(topic_id, title, prompt, style?, series?, steps?)` | F13 SVG → sanitize → blob + asset → `svg` viz; returns `{asset_id, viz_id}` |
 
 Agent behaviour rules live in the system prompt, `server/prompts/system.md`.
@@ -92,6 +92,20 @@ type Viz struct {
 }
 ```
 
+```go
+// Per session (one doc per session), shared by all clients. Written by the FE, not the agent.
+type CanvasLayout struct {
+    Version    int            // bumps on every accepted change
+    Placements []VizPlacement // one per placed, non-removed viz
+}
+type VizPlacement struct {
+    VizID      string
+    X, Y, W, H float64 // logical canvas px, origin top-left; independent of client zoom/scroll
+    Z          int
+    Collapsed  bool
+}
+```
+
 Viz kinds (start small, extend by adding a server-side validator + `web/src/viz/<kind>.tsx`):
 `bar`, `comparison_table`, `cards` (e.g. dog breeds with image + attributes), `timeline`,
 `tree`, `network`, `map`, `scatter`, `svg` (displays a session asset by `asset_id`).
@@ -99,7 +113,8 @@ Viz kinds (start small, extend by adding a server-side validator + `web/src/viz/
 ## Persistence & assets
 
 - **MongoDB** (local via docker compose, `MONGO_URI` / `MONGO_DB`) is the durable store. Collections:
-  `sessions`, `topics`, `visualizations` (current version + `version`), `transcript_segments`,
+  `sessions`, `topics`, `visualizations` (current version + `version`), `layouts` (one per session),
+  `transcript_segments`,
   `events` (per-session log keyed by `seq`, for WS replay), `assets` (metadata only).
   Every document carries `session_id`; index on `(session_id, …)`. In-memory canvas state is a
   cache rebuilt from Mongo when a session is reopened.
@@ -119,9 +134,23 @@ Envelope `{ type, session_id, seq, at, payload }`; `seq` is monotonic per sessio
 `snapshot.request`, or reconnect with `?after_seq=N` for replay from the `events` collection.
 
 - Server → client: `canvas.snapshot`, `transcript` (partial/final), `topic.set`, `topic.updated`,
-  `viz.created|updated|replaced|removed|focus`, `asset.created|deleted`, `agent.status`, `agent.say`, `error`, `pong`.
+  `viz.created|updated|replaced|removed|focus`, `layout.updated`, `asset.created|deleted`, `agent.status`,
+  `agent.say`, `error`, `pong`.
 - Client → server: binary PCM16 audio frames, `audio.start`, `audio.stop`, `user.focus {viz_id}`,
-  `snapshot.request`, `ping`.
+  `layout.update {placements, reason, client_id}`, `snapshot.request`, `ping`.
+
+### Layout (FE → server)
+
+The FE decides where viz go; the server stores and shares it per session.
+1. `viz.created` carries no position (optional `near_viz_id` hint). The FE auto-places the viz and sends
+   `layout.update` with `reason: "auto"`.
+2. User drags/resizes/collapses → `layout.update` with `reason: "user"` (on drag end, debounced ~250 ms).
+3. Server upserts placements by `viz_id` (last write wins), rejects unknown/removed ids (`error`
+   `unknown_viz`), bumps `layout.version`, persists, and broadcasts `layout.updated` to all clients
+   (sender recognises its own `client_id` and skips the echo). Removing a viz drops its placement and
+   emits `layout.updated` with `removed_viz_ids`.
+4. `reason: "user"` changes may trigger an agent turn (like `user.focus`); `auto` changes never do.
+   The turn prompt shows each viz's placement so the agent can refer to "the chart on the left".
 
 ## Conventions
 
@@ -129,7 +158,8 @@ Envelope `{ type, session_id, seq, at, payload }`; `seq` is monotonic per sessio
   agent turns and STT streams on session close. Errors wrapped with `fmt.Errorf("...: %w", err)`.
   `gofmt` + `go vet` clean. Table-driven tests next to code.
 - **Canvas state is the source of truth.** The frontend only renders what events say; it never invents ids.
-  Only MCP tool handlers mutate canvas state.
+  Only MCP tool handlers mutate canvas content. The one FE-written part is the layout (placements), via
+  `layout.update` — the agent never sets positions.
 - **React**: function components + hooks, TypeScript strict. D3 owns the inside of an SVG via a ref;
   React owns layout. Renderers must handle `update` without remounting (keyed by `viz_id`, animate on `version` change).
 - Shared protocol types: keep Go structs and `web/src/ws/protocol.ts` in sync; change both in the same commit.

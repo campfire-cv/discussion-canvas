@@ -71,7 +71,9 @@ WP0 foundations ─┼──────────────► WP3 Tavily c
   `TranscriptSegment`, `CanvasSnapshot`. JSON tags must match `openapi.yaml`. `Viz.Data` and
   `Viz.Options` are `json.RawMessage`. Reuse `research.Finding`.
 - `canvas/events.go`: `Event{Type, SessionID, Seq, At, Payload}` plus a constant per `ServerEvent`
-  type and a payload struct per event (`VizCreated{Viz, Position}`, `VizFocus{VizID, Highlight}`, …).
+  type and a payload struct per event (`VizCreated{Viz, NearVizID}`, `VizFocus{VizID, Highlight}`,
+  `LayoutUpdated{Version, Placements, RemovedVizIDs, Reason, ClientID}`, …). `CanvasSnapshot.Layout` is a
+  `CanvasLayout{Version, Placements}` (see CLAUDE.md "Layout").
   Same for `ClientMessage` types.
 - `cmd/server/main.go`: loads config, `slog` JSON logger, `GET /api/health` → `{"status":"ok"}`,
   graceful shutdown on SIGINT/SIGTERM. Wiring of later WPs is left as clearly marked TODOs.
@@ -97,6 +99,8 @@ type Store interface {
     ListTopics(ctx, sessionID string) ([]canvas.Topic, error)
     UpsertViz(ctx, *canvas.Viz) error                                // optimistic: fails if stored version > v.Version
     ListViz(ctx, sessionID string, includeRemoved bool) ([]canvas.Viz, error)
+    GetLayout(ctx, sessionID string) (*canvas.CanvasLayout, error)   // empty layout if none
+    PutLayout(ctx, sessionID string, *canvas.CanvasLayout) error
     AppendSegment(ctx, *canvas.TranscriptSegment) error
     ListSegments(ctx, sessionID string, sinceSeq int64) ([]canvas.TranscriptSegment, error)
     PutAsset(ctx, *canvas.Asset) error; GetAsset(...); ListAssets(...); DeleteAsset(...)
@@ -220,6 +224,8 @@ tested against an `httptest` WebSocket fake built from the documented message sh
     `svgsafe` → `blob.Put` → `Store.PutAsset` (origin `agent`) → `create_viz` kind `svg`. Returns
     `{asset_id, viz_id}`.
   - `research` stores findings on the topic and returns condensed findings (title, url, snippet ≤ 300 chars).
+- `Engine.UpdateLayout(ctx, LayoutUpdate)`: validates viz ids, upserts placements, bumps version,
+  persists via `PutLayout`, emits `layout.updated`. `remove_viz` drops the placement in the same op.
 - Tool results are compact JSON; never echo full viz data back to the model.
 - Optional: also expose the registry as a real MCP server (`github.com/modelcontextprotocol/go-sdk`,
   streamable HTTP at `/mcp`) so external agents and Claude Code can drive a canvas. Same handlers.
@@ -238,7 +244,8 @@ and slot, remove keeps history, and snapshot equals the replayed events.
   where `Response` has text and/or tool calls. Implementations: `Gemini` (`google.golang.org/genai`,
   function calling, `AGENT_MODEL`, `GEMINI_API_KEY`) and `Scripted` (replays canned tool calls, for tests).
 - `agent.Loop` per session:
-  - triggered by final transcript segments, user context additions and `user.focus`; debounced
+  - triggered by final transcript segments, user context additions, `user.focus` and
+    `layout.update` with `reason: "user"`; debounced
     (2.5 s quiet **or** ≥ 25 new words, configurable)
   - single-flight: one turn at a time; inputs that arrive mid-turn get batched into the next turn
   - turn = `prompts.System()` + `prompts.RenderTurn(...)` (last ~40 transcript lines, compact
@@ -268,7 +275,7 @@ new one; debounce and single-flight are covered by tests using a fake clock.
 - WS `/ws/sessions/{id}` (`github.com/coder/websocket`): on connect send `canvas.snapshot` (or replay
   `after_seq`), fan out engine events, handle `ClientMessage`s, ping/pong. Binary frames → `speech.Stream`
   (started on `audio.start`, closed on `audio.stop`/disconnect); finals → `Store.AppendSegment` +
-  `transcript` event + agent trigger. Multiple clients per session are allowed; one audio source at a time (409/`error`).
+  `transcript` event + agent trigger. `layout.update` → `Engine.UpdateLayout`. Multiple clients per session are allowed; one audio source at a time (409/`error`).
 - Optional: `kin-openapi` request validation in tests against `api/openapi.yaml`.
 
 **Accept:** `httptest` tests for each endpoint (status codes and bodies validated against the spec);
@@ -290,7 +297,10 @@ viz.created in seq order; reconnect with `after_seq` replays only the missed eve
   `seq`; on a gap sends `snapshot.request`; auto-reconnects with `after_seq`.
 - Mic: `AudioWorklet` → downsample to 16 kHz PCM16LE → binary frames every ~40 ms; mute/unmute;
   live partial transcript strip.
-- Canvas: responsive grid in `layout` order; `viz.focus` scrolls to the viz, enlarges and highlights it;
+- Canvas: free-form board placed from `layout.placements`; a new viz without a placement is auto-placed
+  (next to `near_viz_id` or in free space) and reported with `layout.update` (`reason: auto`); drag/resize/
+  collapse sends `layout.update` (`reason: user`) on drag end; apply `layout.updated` from other clients
+  (skip your own `client_id`). `viz.focus` scrolls to the viz, enlarges and highlights it;
   clicking a viz sends `user.focus`. Topic rail lists topics (active/discussed) and clicking one filters or
   scrolls. Agent status pill. Assets drawer with upload (drag and drop SVG) and an "add to canvas" action.
 - **Mock mode** (`VITE_MOCK=1`): an in-browser fake server (MSW) that replays a recorded event

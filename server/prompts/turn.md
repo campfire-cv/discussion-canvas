@@ -8,7 +8,7 @@ Active topic: {{if .ActiveTopic}}{{.ActiveTopic}}{{else}}(none){{end}}
 {{range .Topics}}- {{.ID}} "{{.Title}}" ({{.Status}}){{if .VizIDs}} viz: {{join .VizIDs ", "}}{{end}}
 {{end}}{{else}}Topics: (none)
 {{end}}{{if .Visualizations}}Displayed visualizations:
-{{range .Visualizations}}- {{.ID}} [{{.Kind}}] "{{.Title}}" topic={{.TopicID}} v{{.Version}}
+{{range .Visualizations}}- {{.ID}} [{{.Kind}}] "{{.Title}}" topic={{.TopicID}} v{{.Version}}{{with .Placement}} at {{.}}{{end}}
 {{end}}{{else}}Displayed visualizations: (none)
 {{end}}User is looking at: {{if .UserFocus}}{{.UserFocus}}{{else}}(nothing in particular){{end}}
 

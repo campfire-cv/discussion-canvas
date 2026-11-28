@@ -34,6 +34,7 @@ type TopicLine struct {
 type VizLine struct {
 	ID, Kind, Title, TopicID string
 	Version                  int
+	Placement                string // e.g. "x=40 y=60 640x400, collapsed"; empty if not placed yet
 }
 
 var turnTmpl = template.Must(template.New("turn.md").
