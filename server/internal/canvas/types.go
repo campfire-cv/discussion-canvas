@@ -1,0 +1,189 @@
+// Package canvas defines the canonical session, topic, visualization, asset,
+// transcript, and WebSocket event types matching api/openapi.yaml.
+package canvas
+
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/yoavschneider/discussion-canvas/server/internal/research"
+)
+
+// Session statuses matching SessionStatus in api/openapi.yaml.
+const (
+	SessionIdle      = "idle"
+	SessionListening = "listening"
+	SessionEnded     = "ended"
+)
+
+// Topic statuses matching Topic.status in api/openapi.yaml.
+const (
+	TopicActive    = "active"
+	TopicDiscussed = "discussed"
+)
+
+// Agent statuses matching AgentStatus in api/openapi.yaml.
+const (
+	AgentIdle        = "idle"
+	AgentListening   = "listening"
+	AgentThinking    = "thinking"
+	AgentResearching = "researching"
+	AgentVisualizing = "visualizing"
+)
+
+// Asset origins matching AssetOrigin in api/openapi.yaml.
+const (
+	AssetOriginUpload = "upload"
+	AssetOriginAgent  = "agent"
+)
+
+// Visualization kinds matching VizKind in api/openapi.yaml.
+const (
+	KindBar             = "bar"
+	KindComparisonTable = "comparison_table"
+	KindCards           = "cards"
+	KindTimeline        = "timeline"
+	KindTree            = "tree"
+	KindNetwork         = "network"
+	KindMap             = "map"
+	KindScatter         = "scatter"
+	KindSVG             = "svg"
+)
+
+// SessionContext is optional seed or mid-discussion context.
+type SessionContext struct {
+	Text string   `json:"text,omitempty" bson:"text,omitempty"`
+	URLs []string `json:"urls,omitempty" bson:"urls,omitempty"`
+}
+
+// ContextEntry is a timestamped SessionContext recorded on a Session.
+type ContextEntry struct {
+	Text    string    `json:"text,omitempty" bson:"text,omitempty"`
+	URLs    []string  `json:"urls,omitempty" bson:"urls,omitempty"`
+	AddedAt time.Time `json:"added_at" bson:"added_at"`
+}
+
+// SessionSummary matches SessionSummary in api/openapi.yaml.
+type SessionSummary struct {
+	ID         string    `json:"id" bson:"id"`
+	Title      string    `json:"title" bson:"title"`
+	Status     string    `json:"status" bson:"status"`
+	CreatedAt  time.Time `json:"created_at" bson:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at" bson:"updated_at"`
+	TopicCount int       `json:"topic_count" bson:"topic_count"`
+	VizCount   int       `json:"viz_count" bson:"viz_count"`
+}
+
+// Session matches Session in api/openapi.yaml.
+type Session struct {
+	ID         string         `json:"id" bson:"id"`
+	Title      string         `json:"title" bson:"title"`
+	Status     string         `json:"status" bson:"status"`
+	CreatedAt  time.Time      `json:"created_at" bson:"created_at"`
+	UpdatedAt  time.Time      `json:"updated_at" bson:"updated_at"`
+	TopicCount int            `json:"topic_count" bson:"topic_count"`
+	VizCount   int            `json:"viz_count" bson:"viz_count"`
+	Context    []ContextEntry `json:"context" bson:"context"`
+	WSURL      string         `json:"ws_url" bson:"ws_url"`
+	Seq        int64          `json:"-" bson:"seq"`
+}
+
+// Summary returns the SessionSummary projection.
+func (s Session) Summary() SessionSummary {
+	return SessionSummary{
+		ID:         s.ID,
+		Title:      s.Title,
+		Status:     s.Status,
+		CreatedAt:  s.CreatedAt,
+		UpdatedAt:  s.UpdatedAt,
+		TopicCount: s.TopicCount,
+		VizCount:   s.VizCount,
+	}
+}
+
+// Topic matches Topic in api/openapi.yaml (with Research kept for persistence & TopicDetail).
+type Topic struct {
+	ID              string             `json:"id" bson:"id"`
+	SessionID       string             `json:"-" bson:"session_id"`
+	Title           string             `json:"title" bson:"title"`
+	Summary         string             `json:"summary" bson:"summary"`
+	ParentID        *string            `json:"parent_id,omitempty" bson:"parent_id,omitempty"`
+	Status          string             `json:"status" bson:"status"`
+	VizIDs          []string           `json:"viz_ids" bson:"viz_ids"`
+	SourceCount     int                `json:"source_count,omitempty" bson:"source_count"`
+	CreatedAt       time.Time          `json:"created_at" bson:"created_at"`
+	LastDiscussedAt *time.Time         `json:"last_discussed_at,omitempty" bson:"last_discussed_at,omitempty"`
+	Research        []research.Finding `json:"-" bson:"research"`
+}
+
+// TopicDetail matches TopicDetail in api/openapi.yaml.
+type TopicDetail struct {
+	Topic
+	Research []research.Finding `json:"research"`
+}
+
+// Source matches Source in api/openapi.yaml.
+type Source struct {
+	URL   string `json:"url" bson:"url"`
+	Title string `json:"title,omitempty" bson:"title,omitempty"`
+}
+
+// Viz matches Visualization in api/openapi.yaml.
+type Viz struct {
+	ID        string          `json:"id" bson:"id"`
+	SessionID string          `json:"-" bson:"session_id"`
+	TopicID   string          `json:"topic_id" bson:"topic_id"`
+	Kind      string          `json:"kind" bson:"kind"`
+	Title     string          `json:"title" bson:"title"`
+	Subtitle  string          `json:"subtitle,omitempty" bson:"subtitle,omitempty"`
+	Version   int             `json:"version" bson:"version"`
+	Sources   []Source        `json:"sources" bson:"sources"`
+	Options   json.RawMessage `json:"options,omitempty" bson:"-"`
+	Data      json.RawMessage `json:"data" bson:"-"`
+	Removed   bool            `json:"removed,omitempty" bson:"removed"`
+	Position  int             `json:"-" bson:"position"`
+	CreatedAt time.Time       `json:"created_at" bson:"created_at"`
+	UpdatedAt time.Time       `json:"updated_at" bson:"updated_at"`
+}
+
+// Asset matches Asset in api/openapi.yaml.
+type Asset struct {
+	ID          string    `json:"id" bson:"id"`
+	SessionID   string    `json:"session_id" bson:"session_id"`
+	Name        string    `json:"name" bson:"name"`
+	ContentType string    `json:"content_type" bson:"content_type"`
+	SizeBytes   int64     `json:"size_bytes" bson:"size_bytes"`
+	Width       *float64  `json:"width,omitempty" bson:"width,omitempty"`
+	Height      *float64  `json:"height,omitempty" bson:"height,omitempty"`
+	SHA256      string    `json:"sha256,omitempty" bson:"sha256,omitempty"`
+	Origin      string    `json:"origin" bson:"origin"`
+	TopicID     *string   `json:"topic_id,omitempty" bson:"topic_id,omitempty"`
+	ContentURL  string    `json:"content_url" bson:"content_url"`
+	CreatedAt   time.Time `json:"created_at" bson:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at,omitempty" bson:"updated_at,omitempty"`
+}
+
+// TranscriptSegment matches TranscriptSegment in api/openapi.yaml.
+type TranscriptSegment struct {
+	ID        string  `json:"id" bson:"id"`
+	SessionID string  `json:"-" bson:"session_id"`
+	Seq       int64   `json:"seq,omitempty" bson:"seq"`
+	Speaker   *string `json:"speaker,omitempty" bson:"speaker,omitempty"`
+	Text      string  `json:"text" bson:"text"`
+	StartMs   int64   `json:"start_ms" bson:"start_ms"`
+	EndMs     int64   `json:"end_ms" bson:"end_ms"`
+	Final     bool    `json:"final" bson:"final"`
+}
+
+// CanvasSnapshot matches CanvasSnapshot in api/openapi.yaml.
+type CanvasSnapshot struct {
+	SessionID      string   `json:"session_id"`
+	Seq            int64    `json:"seq"`
+	ActiveTopicID  *string  `json:"active_topic_id"`
+	Topics         []Topic  `json:"topics"`
+	Visualizations []Viz    `json:"visualizations"`
+	Layout         []string `json:"layout"`
+	AgentFocus     *string  `json:"agent_focus"`
+	UserFocus      *string  `json:"user_focus"`
+	AgentStatus    string   `json:"agent_status"`
+}

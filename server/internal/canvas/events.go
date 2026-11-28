@@ -1,0 +1,112 @@
+package canvas
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// ServerEvent type constants matching ServerEvent in api/openapi.yaml.
+const (
+	EventCanvasSnapshot = "canvas.snapshot"
+	EventTranscript     = "transcript"
+	EventTopicSet       = "topic.set"
+	EventTopicUpdated   = "topic.updated"
+	EventVizCreated     = "viz.created"
+	EventVizUpdated     = "viz.updated"
+	EventVizReplaced    = "viz.replaced"
+	EventVizRemoved     = "viz.removed"
+	EventVizFocus       = "viz.focus"
+	EventAssetCreated   = "asset.created"
+	EventAssetDeleted   = "asset.deleted"
+	EventAgentStatus    = "agent.status"
+	EventAgentSay       = "agent.say"
+	EventError          = "error"
+	EventPong           = "pong"
+)
+
+// ClientMessage type constants matching ClientMessage in api/openapi.yaml.
+const (
+	MsgAudioStart      = "audio.start"
+	MsgAudioStop       = "audio.stop"
+	MsgUserFocus       = "user.focus"
+	MsgSnapshotRequest = "snapshot.request"
+	MsgPing            = "ping"
+)
+
+// Event is the WebSocket ServerEvent envelope matching EventEnvelope in api/openapi.yaml.
+type Event struct {
+	Type      string          `json:"type" bson:"type"`
+	SessionID string          `json:"session_id" bson:"session_id"`
+	Seq       int64           `json:"seq" bson:"seq"`
+	At        time.Time       `json:"at" bson:"at"`
+	Payload   json.RawMessage `json:"payload,omitempty" bson:"-"`
+}
+
+// ClientMessage is a parsed WebSocket message from client to server.
+type ClientMessage struct {
+	Type       string  `json:"type"`
+	SampleRate int     `json:"sample_rate,omitempty"`
+	Encoding   string  `json:"encoding,omitempty"`
+	Channels   int     `json:"channels,omitempty"`
+	Language   string  `json:"language,omitempty"`
+	VizID      *string `json:"viz_id,omitempty"`
+}
+
+// ServerEvent payload types matching api/openapi.yaml.
+
+type TopicSetPayload struct {
+	Topic           Topic   `json:"topic"`
+	PreviousTopicID *string `json:"previous_topic_id"`
+}
+
+type TopicUpdatedPayload struct {
+	Topic Topic `json:"topic"`
+}
+
+type VizCreatedPayload struct {
+	Viz      Viz `json:"viz"`
+	Position int `json:"position"`
+}
+
+type VizUpdatedPayload struct {
+	Viz Viz `json:"viz"`
+}
+
+type VizReplacedPayload struct {
+	Viz          Viz    `json:"viz"`
+	PreviousKind string `json:"previous_kind"`
+}
+
+type VizRemovedPayload struct {
+	VizID  string `json:"viz_id"`
+	Reason string `json:"reason,omitempty"`
+}
+
+type VizFocusPayload struct {
+	VizID     string   `json:"viz_id"`
+	Highlight []string `json:"highlight,omitempty"`
+}
+
+type AssetCreatedPayload struct {
+	Asset Asset `json:"asset"`
+}
+
+type AssetDeletedPayload struct {
+	AssetID string `json:"asset_id"`
+}
+
+type AgentStatusPayload struct {
+	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
+}
+
+type AgentSayPayload struct {
+	Text     string `json:"text"`
+	AudioURL string `json:"audio_url,omitempty"`
+}
+
+type ErrorPayload struct {
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	Retryable bool   `json:"retryable,omitempty"`
+}
