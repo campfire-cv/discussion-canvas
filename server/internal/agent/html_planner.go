@@ -51,7 +51,7 @@ var htmlPlannerTools = []mcp.Tool{
 							"id": {"type": "string", "description": "Unique slot id matching data-image-id in html (e.g. img_1)."},
 							"prompt": {"type": "string", "description": "Concise, self-contained F13 drawing prompt for this single element."},
 							"alt": {"type": "string", "description": "Accessible description of the element."},
-							"format": {"type": "string", "enum": ["vector", "color", "pixel_art", "photo"]}
+							"format": {"type": "string", "enum": ["vector", "color", "pixel_art"]}
 						}
 					}
 				}

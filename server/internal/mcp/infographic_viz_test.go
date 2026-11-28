@@ -1,12 +1,8 @@
 package mcp_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"image"
-	"image/png"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -53,10 +49,6 @@ func TestInfographicPublishesD3DataThenSVGsAndReusesIcons(t *testing.T) {
 	defer unsubscribe()
 
 	started := make(chan string, 2)
-	var raster bytes.Buffer
-	if err := png.Encode(&raster, image.NewRGBA(image.Rect(0, 0, 2, 3))); err != nil {
-		t.Fatal(err)
-	}
 	release := make(chan struct{})
 	var calls atomic.Int32
 	var releaseOnce sync.Once
@@ -67,14 +59,7 @@ func TestInfographicPublishesD3DataThenSVGsAndReusesIcons(t *testing.T) {
 		started <- req.Title
 		select {
 		case <-release:
-			if !req.Photo {
-				return svggen.Result{}, io.ErrUnexpectedEOF
-			}
-			res := validTestSVG(req.Title)
-			if req.Title == "Roasting" {
-				res.RasterPNG = raster.Bytes()
-			}
-			return res, nil
+			return validTestSVG(req.Title), nil
 		case <-ctx.Done():
 			return svggen.Result{}, ctx.Err()
 		}
@@ -175,12 +160,8 @@ func TestInfographicPublishesD3DataThenSVGsAndReusesIcons(t *testing.T) {
 		if resp.Code != http.StatusOK || resp.Header().Get("Content-Type") != asset.ContentType {
 			t.Fatalf("image response = %d %s", resp.Code, resp.Header().Get("Content-Type"))
 		}
-		if i == 0 {
-			if asset.ContentType != "image/png" || !strings.HasSuffix(asset.BlobKey, ".png") || !bytes.Equal(resp.Body.Bytes(), raster.Bytes()) || icon.Width != 2 || icon.Height != 3 {
-				t.Fatalf("unexpected raster asset: %+v, icon: %+v", asset, icon)
-			}
-		} else if asset.ContentType != "image/svg+xml" || !strings.Contains(resp.Body.String(), "<svg") {
-			t.Fatalf("expected SVG fallback, got %+v", asset)
+		if asset.ContentType != "image/svg+xml" || !strings.Contains(resp.Body.String(), "<svg") {
+			t.Fatalf("expected an SVG asset, got %+v", asset)
 		}
 	}
 

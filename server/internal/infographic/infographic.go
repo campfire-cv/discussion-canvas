@@ -344,7 +344,7 @@ func normalizeFormat(format string) string {
 	case "color", "pixel_art", "photo", "vector":
 		return format
 	default:
-		return "photo"
+		return "color"
 	}
 }
 

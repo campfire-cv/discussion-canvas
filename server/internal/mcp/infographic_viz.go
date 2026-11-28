@@ -1,13 +1,10 @@
 package mcp
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image/png"
 	"log/slog"
 	"slices"
 	"sync"
@@ -20,7 +17,6 @@ import (
 	"github.com/yoavschneider/discussion-canvas/server/internal/infographic"
 	"github.com/yoavschneider/discussion-canvas/server/internal/research"
 	"github.com/yoavschneider/discussion-canvas/server/internal/svggen"
-	"github.com/yoavschneider/discussion-canvas/server/internal/svgsafe"
 )
 
 // infographicGenerationTimeout bounds one infographic job (layout planning + parallel F13 icons).
@@ -173,7 +169,6 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 			Title:     spec.Alt,
 			Prompt:    htmlgen.F13Prompt(spec.Prompt, spec.Format),
 			Style:     svggen.StyleCard,
-			Photo:     spec.Format == "photo" || spec.Format == "pixel_art",
 		}
 		var (
 			asset *canvas.Asset
@@ -259,52 +254,13 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 }
 
 func (d Deps) storeInfographicIcon(ctx context.Context, req infographic.Request, spec htmlgen.ImageState, prompt string, result svggen.Result) (*canvas.Asset, int, int, error) {
-	limit := d.MaxAssetBytes
-	if limit <= 0 {
-		limit = svgsafe.DefaultMaxBytes
-	}
-	if len(result.RasterPNG) > 0 && int64(len(result.RasterPNG)) <= limit {
-		cfg, err := png.DecodeConfig(bytes.NewReader(result.RasterPNG))
-		if err == nil && cfg.Width <= 2048 && cfg.Height <= 2048 {
-			if _, err := png.Decode(bytes.NewReader(result.RasterPNG)); err == nil {
-				return d.storeInfographicPNG(ctx, req, spec.AssetID, prompt, result, cfg.Width, cfg.Height)
-			}
-		}
-	}
 	return d.storePreallocatedSVG(ctx, req.SessionID, req.TopicID, spec.AssetID, spec.ContentURL, prompt, result)
-}
-
-func (d Deps) storeInfographicPNG(ctx context.Context, req infographic.Request, assetID, prompt string, result svggen.Result, width, height int) (*canvas.Asset, int, int, error) {
-	key := blob.PNGAssetKey(req.SessionID, assetID)
-	url, err := d.Blobs.URL(ctx, key)
-	if err != nil {
-		return nil, 0, 0, fmt.Errorf("mcp: PNG asset URL: %w", err)
-	}
-	if result.Prompt != "" {
-		prompt = result.Prompt
-	}
-	w, h := float64(width), float64(height)
-	now := time.Now().UTC()
-	asset := &canvas.Asset{
-		ID: assetID, SessionID: req.SessionID, TopicID: &req.TopicID, Origin: canvas.AssetOriginAgent,
-		Name: assetID + ".png", ContentType: "image/png", SizeBytes: int64(len(result.RasterPNG)),
-		SHA256: fmt.Sprintf("%x", sha256.Sum256(result.RasterPNG)), Width: &w, Height: &h,
-		BlobKey: key, ContentURL: url, GenerationPrompt: prompt, CreatedAt: now, UpdatedAt: now,
-	}
-	if err := d.Blobs.Put(ctx, key, bytes.NewReader(result.RasterPNG), asset.ContentType); err != nil {
-		return nil, 0, 0, fmt.Errorf("mcp: store PNG blob: %w", err)
-	}
-	if err := d.Assets.PutAsset(ctx, asset); err != nil {
-		_ = d.Blobs.Delete(context.WithoutCancel(ctx), key)
-		return nil, 0, 0, fmt.Errorf("mcp: persist PNG asset: %w", err)
-	}
-	return asset, width, height, nil
 }
 
 func registerInfographicTool(r *Registry, d Deps, getEngine func(context.Context, string) (*canvas.Engine, error)) {
 	r.Register(Tool{
 		Name:        "generate_infographic",
-		Description: "Generate a structured D3 infographic (steps, lists, comparisons, quadrants, funnels, timelines, hierarchies, or bar charts) with separate F13 illustrations. Publishes the layout, then the lead drawing, then each remaining drawing as it completes. F13 photo illustrations use real PNG pixels when available. Pass viz_id + edit to revise an existing infographic in place while reusing unchanged illustrations.",
+		Description: "Generate a structured D3 infographic (steps, lists, comparisons, quadrants, funnels, timelines, hierarchies, or bar charts) with separate F13 illustrations. Publishes the layout, then the lead drawing, then each remaining drawing as it completes. Pass viz_id + edit to revise an existing infographic in place while reusing unchanged illustrations.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"required": ["topic_id", "title", "prompt"],

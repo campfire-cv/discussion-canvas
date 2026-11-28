@@ -55,12 +55,7 @@ request rate. The renderer embeds the icons and places the facts as SVG text.
 `generate_svg` runs in the background: it creates (or marks) the visualization with
 `status: "generating"`, returns `{viz_id, version, status: "generating"}` immediately, and emits
 `viz.replaced` with `status: "ready"` when the SVG is stored (or `viz.updated` with `status: "failed"`
-and `status_detail` on error). For rows planned as photos, the background job first publishes the
-vector preview via `viz.replaced` and then requests the optional PNGs. If pictures arrive, the
-backend emits a second `viz.replaced` with the same `viz.id`, a higher `viz.version`, and a new
-`viz.data.content_url`. The client can preload the new URL and then replace the image in the
-existing slot. Snapshot and event replay use the usual visualization versions. If the user edits or
-removes the preview first, the picture job leaves the newer canvas state in place.
+and `status_detail` on error).
 
 The transcript simulator enables the composer with `GEMINI_API_KEY` and `F13_API_KEY`, using
 `gemini-3.6-flash` for composition. Explicit charts and diagrams with structured data continue to
@@ -79,8 +74,8 @@ a validation error if the required text alone exceeds the limit. Keep session an
 ```
 
 Espresso also accepts top-level `labels` (default `false`) and `language` (default `en`) for
-drawings, and `photo` (default `false`) for drawings and diagrams. The adapter sends `photo: true`
-for raster illustrations. It sends plain text and requests one non-streaming completion. Espresso rejects
+drawings, and `photo` (default `false`) for drawings and diagrams. The adapter never sends `photo`:
+every illustration is an SVG (photo requests took 13–25 s and returned 1.4–2.4 MB PNGs). It sends plain text and requests one non-streaming completion. Espresso rejects
 tools, streaming, multiple completions, non-text message parts, and non-text response formats.
 Sampling settings such as `temperature` and `max_tokens` are ignored by the provider.
 
@@ -89,13 +84,11 @@ Sampling settings such as `temperature` and `max_tokens` are ignored by the prov
 `generate_infographic` publishes the layout and item data for D3 first. It requests and publishes
 the lead illustration before launching remaining requests in parallel. Each illustration gets its
 own Espresso request and updates its slot as soon as it is ready. The browser receives those
-updates over the session WebSocket. Raster slots use the PNG when F13 returns a valid one and
-fall back to the sanitized SVG. Edits reuse matching assets.
+updates over the session WebSocket. Every slot is a sanitized SVG. Edits reuse matching assets.
 
 ## HTTP response and asset handling
 
-Read the SVG string from `choices[0].message.content` on HTTP `200`. For `photo: true`, read the
-optional PNG from `generated_image.image.b64_json`. Treat a missing choice, empty content,
+Read the SVG string from `choices[0].message.content` on HTTP `200`. Treat a missing choice, empty content,
 refusal, or invalid SVG as an unusable SVG
 completion. Accept raw SVG or a single Markdown `svg` fence containing only that document.
 Reject extra prose and multiple documents.

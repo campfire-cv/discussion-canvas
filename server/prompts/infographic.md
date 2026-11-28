@@ -54,7 +54,7 @@ Write each prompt as a self-contained art direction: one subject, its pose or ac
 composition, and a shared style sentence repeated verbatim across the page (palette, medium,
 lighting) so the set looks like one illustrator made it. Plain light background, no text,
 no lettering, no borders. `format`: `color` for warm editorial illustration (default choice),
-`vector` for clean schematic linework, `photo` for realistic subjects, `pixel_art` only when asked.
+`vector` for clean schematic linework, `pixel_art` only when asked.
 Give each a short `alt`.
 
 When revising `current_infographic`, apply the requested edit and keep untouched items, item ids,

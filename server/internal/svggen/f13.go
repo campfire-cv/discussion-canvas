@@ -95,7 +95,6 @@ func New(cfg config.Config) Generator {
 type f13Request struct {
 	Model    string       `json:"model"`
 	Messages []f13Message `json:"messages"`
-	Photo    bool         `json:"photo,omitempty"`
 }
 
 type f13Message struct {
@@ -104,8 +103,7 @@ type f13Message struct {
 }
 
 type f13Response struct {
-	Choices        []f13Choice     `json:"choices"`
-	GeneratedImage json.RawMessage `json:"generated_image"`
+	Choices []f13Choice `json:"choices"`
 }
 
 type f13Choice struct {
@@ -145,7 +143,6 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 
 	bodyBytes, err := json.Marshal(f13Request{
 		Model: DefaultF13Model,
-		Photo: req.Photo,
 		Messages: []f13Message{
 			{Role: "user", Content: userPrompt},
 		},
@@ -164,9 +161,6 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 	endpoint := strings.TrimRight(f.baseURL(), "/") + "/chat/completions"
 	maxAsset := f.maxAssetBytes()
 	maxHTTPBody := maxAsset*2 + 64*1024
-	if req.Photo {
-		maxHTTPBody = maxAsset*5 + 64*1024
-	}
 
 	maxRetries := f.maxRetries()
 	var (
@@ -282,22 +276,7 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 		"duration_ms", elapsed.Milliseconds(),
 	)
 
-	result := buildResult(req, userPrompt, sanitized, info)
-	if req.Photo && len(parsed.GeneratedImage) > 0 {
-		var photo struct {
-			Image struct {
-				Format string `json:"format"`
-				Bytes  []byte `json:"b64_json"`
-			} `json:"image"`
-		}
-		if json.Unmarshal(parsed.GeneratedImage, &photo) == nil && photo.Image.Format == "png" {
-			result.RasterPNG, err = shrinkComparisonPNG(photo.Image.Bytes)
-			if err != nil {
-				f.logger().Warn("f13 returned an unusable photo", "error", err)
-			}
-		}
-	}
-	return result, nil
+	return buildResult(req, userPrompt, sanitized, info), nil
 }
 
 func (f *F13) doAttempt(ctx context.Context, endpoint string, bodyBytes []byte, maxHTTPBody int64) (status int, retryAfter string, rawBody []byte, elapsed time.Duration, err error) {

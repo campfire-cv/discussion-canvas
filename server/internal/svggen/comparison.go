@@ -155,7 +155,7 @@ func RenderComparison(req Request, comparison Comparison, icons []Result) (Resul
 		if row.Highlight {
 			fmt.Fprintf(&contents, `<rect x="%d" y="%d" width="4" height="%d" fill="%s"/>`, margin, y, rowHeight, highlightAccent)
 		}
-		icon, err := comparisonImage(icons[i], i, margin+cellPadding, y+(rowHeight-iconSize)/2, iconSize)
+		icon, err := placeComparisonIcon(icons[i].SVG, i, margin+cellPadding, y+(rowHeight-iconSize)/2, iconSize)
 		if err != nil {
 			return Result{}, fmt.Errorf("embed comparison icon for %q: %w", row.Subject, err)
 		}

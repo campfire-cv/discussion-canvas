@@ -206,7 +206,6 @@ func (d Deps) runHTMLJob(ctx context.Context, job htmlJob, pending canvas.Viz) (
 				Title:     spec.Alt,
 				Prompt:    htmlgen.F13Prompt(spec.Prompt, spec.Format),
 				Style:     svggen.StyleCard,
-				Photo:     spec.Format == "photo",
 			}
 			res, genErr := imgGen.Generate(genCtx, f13Req)
 			var (

@@ -1,13 +1,9 @@
 package mcp_test
 
 import (
-	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"image"
-	"image/png"
 	"net/http"
 	"strings"
 	"testing"
@@ -242,42 +238,5 @@ func TestGenerateSVGRevisionKeepsPictureWhileGenerating(t *testing.T) {
 	typ, v = f.nextVizEvent(t)
 	if typ != canvas.EventVizReplaced || v.Status != canvas.VizReady || v.Version != revising.Version+1 {
 		t.Fatalf("want the revision published, got %s %+v", typ, v)
-	}
-}
-
-func TestGenerateSVGPublishesPictureAsSameVizRevision(t *testing.T) {
-	var pngBytes bytes.Buffer
-	if err := png.Encode(&pngBytes, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
-		t.Fatal(err)
-	}
-	photo := base64.StdEncoding.EncodeToString(pngBytes.Bytes())
-	release := make(chan struct{})
-	f := newSVGFixture(t, svgGeneratorFunc(func(context.Context, svggen.Request) (svggen.Result, error) {
-		return svggen.Result{
-			Name: "brake.svg",
-			SVG:  []byte(testSVG),
-			Upgrade: func(ctx context.Context) (svggen.Result, error) {
-				select {
-				case <-release:
-					return svggen.Result{Name: "brake.svg", SVG: fmt.Appendf(nil, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><image href="data:image/png;base64,%s" width="20" height="20"/></svg>`, photo)}, nil
-				case <-ctx.Done():
-					return svggen.Result{}, ctx.Err()
-				}
-			},
-		}, nil
-	}))
-	got := f.generate(t, "")
-	_, preview := f.nextVizEvent(t)
-	if preview.Status != canvas.VizReady {
-		t.Fatalf("want the preview published first, got %+v", preview)
-	}
-	close(release)
-	typ, v := f.nextVizEvent(t)
-	if typ != canvas.EventVizReplaced || v.ID != got.ID || v.Version != preview.Version+1 || string(v.Data) == string(preview.Data) {
-		t.Fatalf("picture revision must be a new version with a new asset: %s %+v", typ, v)
-	}
-	prev, err := f.st.GetVizVersion(f.ctx, f.eng.Session().ID, got.ID, preview.Version)
-	if err != nil || prev.Version != preview.Version {
-		t.Fatalf("preview revision no longer available: %+v, %v", prev, err)
 	}
 }

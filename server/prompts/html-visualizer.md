@@ -10,7 +10,7 @@ Choose exactly one tool call: `render_html_page`.
    attributes, `<script>` tags, event handlers (`onclick`, etc.), or inline `<svg>` elements.
 2. **Every visual element / drawing / icon / diagram / chart / map is generated separately by F13.**
    - Declare each visual element in `images[]` with a unique `id` (e.g. `img_1`, `img_2`, …), a concise
-     self-contained F13 `prompt`, `alt` text, and `format` (`vector`, `color`, `pixel_art`, or `photo`).
+     self-contained F13 `prompt`, `alt` text, and `format` (`vector`, `color`, or `pixel_art`).
    - Reference each image inside `html` with `<img class="dc-img" data-image-id="img_1" alt="...">`.
    - Do **not** invent external URLs in `src`; the server binds `src` to each pre-allocated asset URL
      before the F13 drawings run in parallel.

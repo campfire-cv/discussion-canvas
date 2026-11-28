@@ -109,7 +109,7 @@ var infographicPlannerTools = []mcp.Tool{
 							"id": {"type": "string", "description": "Unique slot id matching an item icon_id (e.g. img_1)."},
 							"prompt": {"type": "string", "description": "Concise, self-contained F13 drawing prompt for one subject with no text baked in."},
 							"alt": {"type": "string", "description": "Accessible description of the icon."},
-							"format": {"type": "string", "enum": ["vector", "color", "pixel_art", "photo"]}
+							"format": {"type": "string", "enum": ["vector", "color", "pixel_art"]}
 						}
 					}
 				}

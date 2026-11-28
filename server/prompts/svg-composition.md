@@ -28,9 +28,7 @@ only when the user asks for a visible heading.
 
 Each row needs a short `icon_prompt` naming only that row's subject, with the viewpoint or
 identifying details needed to recognize it. Use a consistent `icon_format`: `vector` for clean
-icons, `color` when color helps, `pixel_art` when the user wants pixel art, and `photo` when a
-raster picture helps show a real object's material, surface, or appearance. Photo rows start as
-vector previews and can receive a picture later. Keep names and facts in their text fields so the
+icons, `color` when color helps, and `pixel_art` when the user wants pixel art. Every icon is an SVG drawing. Keep names and facts in their text fields so the
 renderer can place them independently of the illustration.
 
 ## Editing an existing comparison

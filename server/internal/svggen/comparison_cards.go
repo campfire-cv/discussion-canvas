@@ -1,12 +1,9 @@
 package svggen
 
 import (
-	"encoding/base64"
 	"fmt"
 	"math"
 	"strings"
-
-	"github.com/yoavschneider/discussion-canvas/server/internal/svgsafe"
 )
 
 type cardPosition struct{ x, y int }
@@ -53,7 +50,7 @@ func renderComparisonCards(req Request, plan Comparison, icons []Result) (Result
 		}
 		fmt.Fprintf(&body, `<rect x="%d" y="%d" width="%d" height="%d" rx="16" fill="#ffffff" %s/>`, x, y, cardWidth, cardHeight, stroke)
 		fmt.Fprintf(&body, `<rect x="%d" y="%d" width="%d" height="96" rx="10" fill="#eaf3eb"/>`, x+12, y+12, cardWidth-24)
-		icon, err := comparisonImage(icons[i], i, x+(cardWidth-82)/2, y+19, 82)
+		icon, err := placeComparisonIcon(icons[i].SVG, i, x+(cardWidth-82)/2, y+19, 82)
 		if err != nil {
 			return Result{}, fmt.Errorf("embed comparison icon for %q: %w", row.Subject, err)
 		}
@@ -99,12 +96,4 @@ func comparisonCardPositions(layout string, n, width, height, gap int) ([]cardPo
 		rows := (n + columns - 1) / columns
 		return positions, columns*(width+gap) - gap, rows*(height+gap) - gap
 	}
-}
-
-func comparisonImage(icon Result, index, x, y, size int) ([]byte, error) {
-	if len(icon.RasterPNG) > 0 {
-		return fmt.Appendf(nil, `<image x="%d" y="%d" width="%d" height="%d" preserveAspectRatio="xMidYMid meet" href="%s%s"/>`,
-			x, y, size, size, svgsafe.PNGDataPrefix, base64.StdEncoding.EncodeToString(icon.RasterPNG)), nil
-	}
-	return placeComparisonIcon(icon.SVG, index, x, y, size)
 }

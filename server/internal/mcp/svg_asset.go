@@ -157,7 +157,7 @@ func (d Deps) runSVGJob(job svgJob, pending canvas.Viz) {
 	defer cancel()
 	log := slog.With("session_id", pending.SessionID, "viz_id", pending.ID)
 
-	saved, res, err := d.generate(ctx, job, pending.PendingAssetID)
+	saved, _, err := d.generate(ctx, job, pending.PendingAssetID)
 	if err != nil {
 		log.Warn("background SVG generation failed", "error", err)
 		if _, ferr := job.eng.FailViz(context.WithoutCancel(ctx), pending.ID, pending.Version, failureDetail(err)); ferr != nil &&
@@ -166,7 +166,7 @@ func (d Deps) runSVGJob(job svgJob, pending canvas.Viz) {
 		}
 		return
 	}
-	v, err := job.eng.ReplaceVizIfVersion(ctx, pending.ID, pending.Version, canvas.KindSVG, job.req.Title, "", saved.data, nil, saved.sources)
+	_, err = job.eng.ReplaceVizIfVersion(ctx, pending.ID, pending.Version, canvas.KindSVG, job.req.Title, "", saved.data, nil, saved.sources)
 	if err != nil {
 		if !errors.Is(err, canvas.ErrVizVersionChanged) && !errors.Is(err, canvas.ErrVizNotFound) {
 			log.Warn("could not publish generated SVG", "error", err)
@@ -176,9 +176,6 @@ func (d Deps) runSVGJob(job svgJob, pending canvas.Viz) {
 	}
 	if aerr := job.eng.EmitAssetCreated(ctx, saved.asset); aerr != nil {
 		log.Warn("could not emit asset.created for SVG", "asset_id", saved.id, "error", aerr)
-	}
-	if res.Upgrade != nil {
-		d.publishSVGUpgrade(ctx, job.eng, v, res.Upgrade)
 	}
 }
 
@@ -224,29 +221,5 @@ func (d Deps) discardSVG(ctx context.Context, sessionID string, saved storedSVG)
 		if err := remover.DeleteAsset(ctx, sessionID, saved.id); err == nil {
 			_ = d.Blobs.Delete(ctx, saved.key)
 		}
-	}
-}
-
-func (d Deps) publishSVGUpgrade(ctx context.Context, eng *canvas.Engine, preview canvas.Viz, upgrade func(context.Context) (svggen.Result, error)) {
-	result, err := upgrade(ctx)
-	if err != nil {
-		slog.Warn("SVG picture revision unavailable", "viz_id", preview.ID, "error", err)
-		return
-	}
-	current, err := eng.GetVizVersion(ctx, preview.ID, 0)
-	if err != nil || current.Removed || current.Version != preview.Version {
-		return
-	}
-	saved, err := d.storeSVG(ctx, preview.SessionID, preview.TopicID, "", "", result)
-	if err != nil {
-		slog.Warn("could not save SVG picture revision", "viz_id", preview.ID, "error", err)
-		return
-	}
-	_, err = eng.ReplaceVizIfVersion(ctx, preview.ID, preview.Version, preview.Kind, preview.Title, preview.Subtitle, saved.data, preview.Options, saved.sources)
-	if errors.Is(err, canvas.ErrVizVersionChanged) || errors.Is(err, canvas.ErrVizNotFound) {
-		// A manual edit or removal won the race. The unpublished picture asset can be discarded.
-		d.discardSVG(ctx, preview.SessionID, saved)
-	} else if err != nil {
-		slog.Warn("could not publish SVG picture revision", "viz_id", preview.ID, "error", err)
 	}
 }

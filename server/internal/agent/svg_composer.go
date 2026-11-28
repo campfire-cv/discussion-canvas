@@ -32,10 +32,6 @@ func NewSVGComposer(model Model, draw svggen.Generator) *SVGComposer {
 	return &SVGComposer{model: model, draw: draw, icons: map[string]svggen.Result{}}
 }
 
-func iconKey(prompt string, photo bool) string {
-	return fmt.Sprintf("%t\x00%s", photo, prompt)
-}
-
 func (c *SVGComposer) cachedIcon(key string) (svggen.Result, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -77,7 +73,7 @@ var svgCompositionTools = []mcp.Tool{
 						"subject": {"type": "string"},
 						"values": {"type": "array", "items": {"type": "string"}, "description": "One value per column in order."},
 						"icon_prompt": {"type": "string", "description": "A short drawing prompt for this subject alone."},
-						"icon_format": {"type": "string", "enum": ["vector", "color", "pixel_art", "photo"]},
+						"icon_format": {"type": "string", "enum": ["vector", "color", "pixel_art"]},
 						"highlight": {"type": "boolean", "description": "When applying an edit: true for rows the edit added or changed."}
 					}
 				}}
@@ -149,46 +145,22 @@ func (c *SVGComposer) Generate(ctx context.Context, req svggen.Request) (svggen.
 		if err := comparison.Validate(); err != nil {
 			return svggen.Result{}, err
 		}
-		icons, err := c.drawIcons(ctx, comparison.Rows, false)
+		icons, err := c.drawIcons(ctx, comparison.Rows)
 		if err != nil {
 			return svggen.Result{}, err
 		}
-		result, err := svggen.RenderComparison(req, comparison, icons)
-		if err == nil && slices.ContainsFunc(comparison.Rows, func(row svggen.ComparisonRow) bool { return row.IconFormat == "photo" }) {
-			result.Upgrade = func(ctx context.Context) (svggen.Result, error) {
-				pictures, err := c.drawIcons(ctx, comparison.Rows, true)
-				if err != nil {
-					return svggen.Result{}, err
-				}
-				updated := slices.Clone(icons)
-				available := false
-				for i, picture := range pictures {
-					if len(picture.RasterPNG) > 0 {
-						updated[i].RasterPNG = picture.RasterPNG
-						available = true
-					}
-				}
-				if !available {
-					return svggen.Result{}, fmt.Errorf("Espresso did not return any requested pictures")
-				}
-				return svggen.RenderComparison(req, comparison, updated)
-			}
-		}
-		return result, err
+		return svggen.RenderComparison(req, comparison, icons)
 	default:
 		return svggen.Result{}, fmt.Errorf("plan SVG: unknown tool %q", call.Name)
 	}
 }
 
-func (c *SVGComposer) drawIcons(ctx context.Context, rows []svggen.ComparisonRow, photos bool) ([]svggen.Result, error) {
+func (c *SVGComposer) drawIcons(ctx context.Context, rows []svggen.ComparisonRow) ([]svggen.Result, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	icons := make([]svggen.Result, len(rows))
 	var drawings sync.WaitGroup
 	for i, row := range rows {
-		if photos && row.IconFormat != "photo" {
-			continue
-		}
 		drawings.Go(func() {
 			if ctx.Err() != nil {
 				return
@@ -200,12 +172,12 @@ func (c *SVGComposer) drawIcons(ctx context.Context, rows []svggen.ComparisonRow
 			case "pixel_art":
 				prompt += " Full-color pixel art icon."
 			}
-			key := iconKey(prompt, photos)
+			key := prompt
 			if icon, ok := c.cachedIcon(key); ok {
 				icons[i] = icon
 				return
 			}
-			icon, err := c.draw.Generate(ctx, svggen.Request{Title: strings.TrimSpace(row.Subject), Prompt: prompt, Style: svggen.StyleCard, Photo: photos})
+			icon, err := c.draw.Generate(ctx, svggen.Request{Title: strings.TrimSpace(row.Subject), Prompt: prompt, Style: svggen.StyleCard})
 			if err != nil {
 				cancel(fmt.Errorf("draw comparison icon for %q: %w", row.Subject, err))
 				return
