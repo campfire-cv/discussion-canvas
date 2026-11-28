@@ -173,23 +173,56 @@ func (p *InfographicPlanner) Plan(ctx context.Context, req infographic.Request) 
 	if err != nil {
 		return infographic.Plan{}, fmt.Errorf("encode infographic planning input: %w", err)
 	}
-	resp, err := p.model.Generate(ctx, prompts.Infographic(), []Message{{Role: RoleUser, Text: string(raw)}}, infographicPlannerTools)
+	history := []Message{{Role: RoleUser, Text: string(raw)}}
+	plan, call, resp, err := p.attempt(ctx, history)
+	if err != nil && call == nil {
+		return infographic.Plan{}, err
+	}
+	// One revision round: an invalid plan, or a valid one that would read as text
+	// (comparison without facts, no hero), goes back to the model with the reasons.
+	feedback := ""
 	if err != nil {
-		return infographic.Plan{}, fmt.Errorf("plan infographic: %w", err)
+		feedback = err.Error()
+	} else if issues := plan.Critique(); len(issues) > 0 {
+		feedback = "Revise the plan and call render_infographic again:\n- " + strings.Join(issues, "\n- ")
+	}
+	if feedback == "" {
+		return plan, nil
+	}
+	history = append(history,
+		Message{Role: RoleModel, Text: resp.Text, ToolCalls: resp.ToolCalls, Raw: resp.Raw},
+		Message{Role: RoleTool, ToolResults: []ToolResult{{CallID: call.ID, Name: call.Name, Error: feedback}}},
+	)
+	revised, _, _, rerr := p.attempt(ctx, history)
+	if rerr == nil {
+		return revised, nil
+	}
+	if err != nil {
+		return infographic.Plan{}, rerr
+	}
+	return plan, nil // keep the valid first plan when the revision fails
+}
+
+// attempt runs one planning call. call is non-nil when the model answered with a
+// render_infographic call, even if its plan did not decode or validate.
+func (p *InfographicPlanner) attempt(ctx context.Context, history []Message) (infographic.Plan, *ToolCall, Response, error) {
+	resp, err := p.model.Generate(ctx, prompts.Infographic(), history, infographicPlannerTools)
+	if err != nil {
+		return infographic.Plan{}, nil, resp, fmt.Errorf("plan infographic: %w", err)
 	}
 	if len(resp.ToolCalls) != 1 {
-		return infographic.Plan{}, fmt.Errorf("plan infographic: expected one tool call, got %d", len(resp.ToolCalls))
+		return infographic.Plan{}, nil, resp, fmt.Errorf("plan infographic: expected one tool call, got %d", len(resp.ToolCalls))
 	}
 	call := resp.ToolCalls[0]
 	if call.Name != "render_infographic" {
-		return infographic.Plan{}, fmt.Errorf("plan infographic: unexpected tool %q", call.Name)
+		return infographic.Plan{}, nil, resp, fmt.Errorf("plan infographic: unexpected tool %q", call.Name)
 	}
 	var plan infographic.Plan
 	if err := json.Unmarshal(call.Args, &plan); err != nil {
-		return infographic.Plan{}, fmt.Errorf("decode infographic plan: %w", err)
+		return infographic.Plan{}, &call, resp, fmt.Errorf("decode infographic plan: %w", err)
 	}
 	if err := plan.Validate(); err != nil {
-		return infographic.Plan{}, err
+		return infographic.Plan{}, &call, resp, err
 	}
-	return plan, nil
+	return plan, &call, resp, nil
 }

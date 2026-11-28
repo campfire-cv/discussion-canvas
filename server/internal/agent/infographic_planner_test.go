@@ -104,3 +104,45 @@ func TestInfographicPlanner(t *testing.T) {
 		}
 	})
 }
+
+func TestInfographicPlannerRevisesTextOnlyComparison(t *testing.T) {
+	sparse := `{"layout": "comparison", "items": [
+		{"id": "barolo", "label": "Barolo", "description": "The King of Wines: firmer, highly structured"},
+		{"id": "barbaresco", "label": "Barbaresco", "description": "The Queen of Wines: aromatic, softer"}
+	], "icons": []}`
+	rich := `{"layout": "comparison", "hero_icon_id": "hero", "items": [
+		{"id": "barolo", "label": "Barolo", "icon_id": "img_1", "facts": [
+			{"label": "Style", "value": "Firm, structured"}, {"label": "Aging", "value": "38 months"}, {"label": "Area", "value": "SW of Alba"}]},
+		{"id": "barbaresco", "label": "Barbaresco", "icon_id": "img_2", "facts": [
+			{"label": "Style", "value": "Aromatic, softer"}, {"label": "Aging", "value": "26 months"}, {"label": "Area", "value": "Near the Tanaro"}]}
+	], "icons": [
+		{"id": "hero", "prompt": "Piedmont vineyard hills", "alt": "Vineyards"},
+		{"id": "img_1", "prompt": "a Barolo bottle", "alt": "Barolo"},
+		{"id": "img_2", "prompt": "a Barbaresco bottle", "alt": "Barbaresco"}
+	]}`
+	var feedback string
+	calls := 0
+	model := NewScripted()
+	model.SetFallback(func(_ context.Context, _ string, history []Message) (Response, error) {
+		calls++
+		args := sparse
+		if calls > 1 {
+			last := history[len(history)-1]
+			if len(last.ToolResults) == 1 {
+				feedback = last.ToolResults[0].Error
+			}
+			args = rich
+		}
+		return Response{ToolCalls: []ToolCall{{ID: "c", Name: "render_infographic", Args: json.RawMessage(args)}}}, nil
+	})
+	plan, err := NewInfographicPlanner(model).Plan(context.Background(), infographic.Request{Title: "Barolo vs Barbaresco"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 || !strings.Contains(feedback, "facts") || !strings.Contains(feedback, "hero_icon_id") {
+		t.Fatalf("calls=%d feedback=%q", calls, feedback)
+	}
+	if plan.HeroIconID != "hero" || len(plan.Items[0].Facts) != 3 || len(plan.Icons) != 3 {
+		t.Fatalf("revised plan not used: %+v", plan)
+	}
+}

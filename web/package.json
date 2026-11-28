@@ -9,7 +9,8 @@
     "lint": "eslint .",
     "preview": "npm run build && vite preview",
     "deploy": "npm run build && wrangler deploy",
-    "cf-typegen": "wrangler types"
+    "cf-typegen": "wrangler types",
+    "build:bench": "vite build -c vite.bench.config.ts"
   },
   "dependencies": {
     "@fontsource-variable/elms-sans": "^5.3.0",

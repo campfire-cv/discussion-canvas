@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +25,12 @@ import (
 //
 //go:embed testpage.html
 var testPage []byte
+
+// benchStatic holds the infographic renderer bundled from web/ (npm run build:bench),
+// so the bench draws infographics with the same D3/React code as the canvas.
+//
+//go:embed static
+var benchStatic embed.FS
 
 // simServer is a dev-only HTTP front for the agent loop: create a session, type
 // conversation lines (each becomes a final transcript segment), watch events over SSE.
@@ -92,6 +98,7 @@ func (s *simServer) routes() http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(testPage)
 	})
+	mux.Handle("GET /static/", http.FileServerFS(benchStatic))
 	mux.HandleFunc("POST /api/sessions", s.createSession)
 	mux.HandleFunc("GET /api/sessions/{sessionId}", s.getSession)
 	mux.HandleFunc("POST /api/sessions/{sessionId}/lines", s.addLine)

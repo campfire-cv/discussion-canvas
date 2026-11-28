@@ -55,28 +55,8 @@ button:disabled { opacity: .45; cursor: default; }
 @keyframes pulse { from { opacity: .25; } to { opacity: 1; } }
 .viz img.svg-img:not([hidden]) { display: block; width: 100%; background: #fff; min-height: 120px; }
 .viz .html-page { background: #fff; color: #1d1d1b; padding: 12px; font-size: 12px; line-height: 1.4; max-height: 360px; overflow: auto; }
-.infographic-page { background: #eef2f6; color: #182837; padding: 12px; overflow-wrap: anywhere; }
+.infographic-page { font-family: "Elms Sans Variable", system-ui, sans-serif; }
 .viz .infographic-page { max-height: 360px; overflow: auto; }
-.infographic-page p { margin: 0 0 10px; color: #42566a; }
-.infographic-items, .infographic-items ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
-.infographic-items.comparison, .infographic-items.quadrant { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.infographic-items.steps { list-style: decimal; padding-left: 24px; }
-.infographic-items.steps li::marker { color: #28669a; font-weight: 700; }
-.infographic-items.timeline, .infographic-items.hierarchy ul { border-left: 2px solid #8bacc5; padding-left: 10px; }
-.infographic-items.hierarchy ul { margin: 8px 0 0 6px; padding-left: 6px; }
-.infographic-card { height: 100%; padding: 8px; border: 1px solid #d7e0e8; border-radius: 8px; background: #fff; }
-.infographic-items.hierarchy .infographic-card { height: auto; }
-.infographic-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.infographic-heading small { display: block; color: #235589; }
-.infographic-heading small[hidden] { display: none; }
-.infographic-card p { margin: 4px 0 0; }
-.infographic-icon { display: grid; place-items: center; width: 40px; height: 40px; object-fit: contain; }
-.infographic-icon.pending, .infographic-icon.failed { border-radius: 8px; background: #e3ebf2; color: #42566a; }
-.infographic-icon.failed { color: #c0392b; }
-.infographic-value { display: block; margin-top: 4px; color: #235589; text-align: right; }
-.infographic-track { position: relative; height: 8px; border-radius: 4px; background: #e3ebf2; }
-.infographic-track span { position: absolute; height: 100%; border-radius: inherit; background: #28669a; }
-.bar .infographic-track::after { content: ''; position: absolute; top: -2px; bottom: -2px; left: var(--zero); border-left: 1px solid #8bacc5; }
 .dc-page { display: flex; flex-direction: column; gap: 10px; color: #1d1d1b; }
 .dc-header { border-bottom: 1px solid #e5e5e0; padding-bottom: 6px; }
 .dc-title { margin: 0; font-size: 1.15em; font-weight: 700; }
@@ -162,6 +142,7 @@ dialog#viewer::backdrop { background: rgb(0 0 0 / .6); }
 #viewerInfographic { align-self: flex-start; width: 100%; max-width: 1040px; margin: 0 auto; padding: 24px; }
 kbd { font: 11px var(--mono); background: var(--chip); padding: 0 4px; border-radius: 3px; }
 </style>
+<link rel="stylesheet" href="/static/infographic.css">
 </head>
 <body>
 <header>
@@ -478,105 +459,13 @@ function infographicData(v) {
   return v.kind === 'infographic' && v.data?.items?.length ? v.data : null;
 }
 
-function infographicIcon(icon) {
-  if (icon.status === 'ready' && icon.content_url) {
-    try {
-      const url = new URL(icon.content_url, location.href);
-      if (url.protocol === 'http:' || url.protocol === 'https:') {
-        const img = document.createElement('img');
-        img.className = 'infographic-icon';
-        img.alt = icon.alt || '';
-        img.onerror = () => img.replaceWith(infographicIcon({ status: 'failed', error: 'Icon failed to load' }));
-        img.src = url.href;
-        return img;
-      }
-    } catch { /* Show a failed slot for an invalid URL. */ }
-  }
-  const pending = icon.status === 'generating';
-  const slot = document.createElement('span');
-  slot.className = 'infographic-icon ' + (pending ? 'pending' : 'failed');
-  slot.textContent = pending ? '…' : '×';
-  slot.title = pending ? 'Drawing in progress' : icon.error || 'Icon unavailable';
-  slot.setAttribute('role', 'img');
-  slot.setAttribute('aria-label', slot.title);
-  return slot;
-}
-
-const renderedInfographics = new WeakMap();
-function renderInfographic(container, data) {
+// Infographics render with the canvas's own D3/React renderer (static/infographic.js).
+const infographicRenderer = import('/static/infographic.js');
+function renderInfographic(container, data, v) {
   container.hidden = !data;
-  if (renderedInfographics.get(container) === data) return;
-  renderedInfographics.set(container, data);
-  container.replaceChildren();
   if (!data) return;
-
-  if (data.description) {
-    const description = document.createElement('p');
-    description.textContent = data.description;
-    container.append(description);
-  }
-  const { layout, items } = data;
-  const list = document.createElement(layout === 'steps' ? 'ol' : 'ul');
-  list.className = 'infographic-items ' + layout;
-  container.append(list);
-  const icons = new Map((data.icons || []).map(icon => [icon.id, icon]));
-  const numeric = layout === 'bar' || layout === 'funnel';
-  const values = numeric ? items.map(item => item.value) : [];
-  const scale = Math.max(0, ...values.map(Math.abs)) || 1;
-  const min = Math.min(0, ...values) / scale;
-  const max = Math.max(0, ...values) / scale;
-  const percent = value => (value / scale - min) / (max - min || 1) * 100;
-  const zero = percent(0);
-
-  const entries = new Map();
-  for (const item of items) {
-    const entry = document.createElement('li');
-    entry.innerHTML = '<div class="infographic-card"><div class="infographic-heading"><div><b></b><small hidden></small></div></div><p hidden></p></div>';
-    const card = entry.firstElementChild;
-    card.querySelector('b').textContent = item.label;
-    if (item.date) {
-      const date = card.querySelector('small');
-      date.textContent = item.date;
-      date.hidden = false;
-    }
-    if (item.description) {
-      const text = card.querySelector('p');
-      text.textContent = item.description;
-      text.hidden = false;
-    }
-    const icon = icons.get(item.icon_id);
-    if (icon) card.querySelector('.infographic-heading').prepend(infographicIcon(icon));
-    if (numeric) {
-      const value = document.createElement('strong');
-      value.className = 'infographic-value';
-      value.textContent = [item.value, data.unit].filter(part => part != null).join(' ');
-      const track = document.createElement('div');
-      track.className = 'infographic-track';
-      track.setAttribute('aria-hidden', 'true');
-      const bar = document.createElement('span');
-      const width = Math.abs(percent(item.value) - zero);
-      bar.style.width = `${width}%`;
-      bar.style.left = `${layout === 'funnel' ? (100 - width) / 2 : Math.min(zero, percent(item.value))}%`;
-      track.style.setProperty('--zero', `${zero}%`);
-      track.append(bar);
-      card.append(value, track);
-    }
-    entries.set(item.id, entry);
-  }
-  for (const item of items) {
-    const entry = entries.get(item.id);
-    const parent = layout === 'hierarchy' && entries.get(item.parent_id);
-    if (!parent) {
-      list.append(entry);
-      continue;
-    }
-    let children = parent.querySelector(':scope > ul');
-    if (!children) {
-      children = document.createElement('ul');
-      parent.append(children);
-    }
-    children.append(entry);
-  }
+  infographicRenderer.then(({ renderInfographic: render }) =>
+    render(container, { title: v?.title ?? '', data, status: v?.status, statusDetail: v?.status_detail }));
 }
 
 function infographicProgressText(data) {
@@ -639,7 +528,7 @@ function render() {
       }
       img.hidden = !url;
       const infographic = infographicData(v);
-      renderInfographic(el.querySelector('.infographic-page'), infographic);
+      renderInfographic(el.querySelector('.infographic-page'), infographic, v);
       const hasContent = !!(url || hasHtml || infographic);
       const nd = el.querySelector('pre.nodata');
       nd.hidden = hasContent;
@@ -793,7 +682,7 @@ function renderViewer(v) {
   $('viewerHtml').hidden = !isHtml;
   $('viewerModes').hidden = !url;
   $('viewerOpen').hidden = !url;
-  renderInfographic($('viewerInfographic'), infographic);
+  renderInfographic($('viewerInfographic'), infographic, v);
   if (isHtml) {
     hydrateHtmlPage($('viewerHtml'), v.data);
   } else if (url) {

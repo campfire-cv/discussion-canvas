@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/yoavschneider/discussion-canvas/server/internal/htmlgen"
@@ -199,6 +200,45 @@ func (l Spec) Validate() error {
 		}
 	}
 	return nil
+}
+
+// Critique lists fixable weaknesses of a valid plan that make the page read as text
+// instead of a picture. The planner gets one chance to address them.
+func (p Plan) Critique() []string {
+	var issues []string
+	if p.HeroIconID == "" {
+		issues = append(issues, "Set hero_icon_id to a large lead illustration of the whole topic and add its prompt to icons.")
+	}
+	switch p.Layout {
+	case "comparison":
+		var first []string
+		for i, item := range p.Items {
+			if len(item.Facts) < 3 {
+				issues = append(issues, fmt.Sprintf("Comparison item %q needs 3–6 facts (criterion + a few words) instead of a description sentence.", item.ID))
+				continue
+			}
+			labels := make([]string, len(item.Facts))
+			for j, f := range item.Facts {
+				labels[j] = f.Label
+				if len([]rune(f.Value)) > 40 {
+					issues = append(issues, fmt.Sprintf("Shorten fact %q of %q to a few words.", f.Label, item.ID))
+				}
+			}
+			if i == 0 {
+				first = labels
+			} else if first != nil && strings.Join(labels, "\x00") != strings.Join(first, "\x00") {
+				issues = append(issues, fmt.Sprintf("Comparison item %q must use the same fact labels in the same order as the first item.", item.ID))
+			}
+			if item.IconID == "" {
+				issues = append(issues, fmt.Sprintf("Give comparison item %q a portrait icon_id.", item.ID))
+			}
+		}
+	case "list":
+		if len(p.Items) <= 5 && !slices.ContainsFunc(p.Items, func(i Item) bool { return i.IconID != "" }) {
+			issues = append(issues, "A short list with no drawings reads as text: choose a more visual layout or illustrate each item.")
+		}
+	}
+	return issues
 }
 
 // checkMeasure requires a point value (bar) or an interval (range), and a well-ordered interval when one is given.

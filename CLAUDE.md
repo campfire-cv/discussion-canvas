@@ -167,7 +167,11 @@ arrive as `viz.updated` events under the same visualization id. The React canvas
 as an SVG `<image>` when its slot is ready. The initial topic title appears in the center as soon
 as `topic.set` arrives. A new visualization supplies the heading for its page, and the heading
 moves to the top when the SVG or infographic layout is available. The standalone test bench
-renders SVGs, existing `html` pages, and structured infographics with progressive icon updates.
+renders SVGs, existing `html` pages, and structured infographics with progressive icon updates;
+its infographics use the same React/D3 renderer, bundled into
+`server/cmd/transcript-sim/static/` by `npm --prefix web run build:bench` (re-run and commit after
+changing `web/src/viz/`). The infographic planner gets one revision round when its plan is invalid
+or reads as text (`infographic.Plan.Critique`: comparison without facts, no hero illustration).
 
 ## Persistence & assets
 
