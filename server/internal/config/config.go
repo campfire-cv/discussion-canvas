@@ -17,7 +17,13 @@ type Config struct {
 	GeminiAPIKey  string
 	AgentModel    string
 	AgentThinking string // AGENT_THINKING: low (default) | medium | high | minimal | default (= the model's own)
-	TavilyAPIKey  string
+	// Agent turn timing (0 = the agent package defaults): pause after speech
+	// before a turn (AGENT_QUIET_MS, 1200), new words that start one at once
+	// (AGENT_MIN_WORDS, 25), longest live speech may hold one back (AGENT_MAX_HOLD_MS, 10000).
+	AgentQuietMs   int
+	AgentMinWords  int
+	AgentMaxHoldMs int
+	TavilyAPIKey   string
 	// GeocoderURL is the Nominatim server for map addresses; "off" disables geocoding.
 	GeocoderURL string
 	F13APIKey   string // one key or a comma-separated list
@@ -58,6 +64,9 @@ func Load() (Config, error) {
 		GeminiAPIKey:      envOr("GEMINI_API_KEY", ""),
 		AgentModel:        envOr("AGENT_MODEL", "gemini-3.8-flash"),
 		AgentThinking:     envOr("AGENT_THINKING", "low"),
+		AgentQuietMs:      envInt("AGENT_QUIET_MS", 0),
+		AgentMinWords:     envInt("AGENT_MIN_WORDS", 0),
+		AgentMaxHoldMs:    envInt("AGENT_MAX_HOLD_MS", 0),
 		TavilyAPIKey:      envOr("TAVILY_API_KEY", ""),
 		GeocoderURL:       envOr("GEOCODER_URL", "https://nominatim.openstreetmap.org"),
 		F13APIKey:         envOr("F13_API_KEY", ""),
@@ -154,6 +163,8 @@ func (c Config) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("agent_model", c.AgentModel),
 		slog.String("agent_thinking", c.AgentThinking),
+		slog.Int("agent_quiet_ms", c.AgentQuietMs),
+		slog.Int("agent_min_words", c.AgentMinWords),
 		slog.Bool("has_gemini_key", c.GeminiAPIKey != ""),
 		slog.Bool("has_tavily_key", c.TavilyAPIKey != ""),
 		slog.Bool("has_f13_key", c.HasF13APIKey()),

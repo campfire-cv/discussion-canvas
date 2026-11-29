@@ -138,3 +138,56 @@ func TestConflictingToolCallsKeepModelOrder(t *testing.T) {
 		}
 	}
 }
+
+// Live words (partials) hold a pending turn back while someone is talking,
+// but never start one, and stop holding after MaxHold.
+func TestPartialsHoldPendingTurn(t *testing.T) {
+	ctx := context.Background()
+	scripted := agent.NewScripted()
+	clock := agent.NewFakeClock(time.Time{})
+	st := store.NewMem()
+	eng, err := canvas.CreateSession(ctx, st, "Hold", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loop := agent.NewLoop(ctx, eng, scripted, mcp.NewRegistry(), agent.Config{
+		QuietDuration: 1200 * time.Millisecond, MaxHold: 5 * time.Second, Clock: clock,
+	})
+	defer loop.Close()
+	partial := canvas.TranscriptSegment{ID: "p", Text: "and another", Final: false}
+	calls := func() int { _ = loop.WaitIdle(ctx); return len(scripted.Calls()) }
+
+	// A partial with nothing pending does nothing.
+	loop.OnSegment(partial)
+	clock.Advance(3 * time.Second)
+	if n := calls(); n != 0 {
+		t.Fatalf("partial alone started %d turns", n)
+	}
+
+	// Final, then the speaker keeps talking: each partial restarts the 1.2 s wait.
+	seg, _ := eng.AppendTranscript(ctx, canvas.TranscriptSegment{Text: "we should get a dog", Final: true})
+	loop.OnSegment(seg)
+	for range 3 {
+		clock.Advance(1000 * time.Millisecond)
+		loop.OnSegment(partial)
+	}
+	if n := calls(); n != 0 {
+		t.Fatalf("turn fired while someone was talking (%d)", n)
+	}
+	clock.Advance(1300 * time.Millisecond) // speech stopped: fires 1.2 s after the last word
+	if n := calls(); n != 1 {
+		t.Fatalf("turn did not fire after the pause: %d", n)
+	}
+
+	// MaxHold: endless live speech can delay a pending turn only 5 s.
+	seg, _ = eng.AppendTranscript(ctx, canvas.TranscriptSegment{Text: "what about cats", Final: true})
+	loop.OnSegment(seg)
+	for range 10 {
+		clock.Advance(800 * time.Millisecond)
+		loop.OnSegment(partial)
+	}
+	clock.Advance(1300 * time.Millisecond)
+	if n := calls(); n != 2 {
+		t.Fatalf("MaxHold did not release the turn: %d", n)
+	}
+}

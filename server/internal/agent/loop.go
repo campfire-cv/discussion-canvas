@@ -17,10 +17,15 @@ import (
 )
 
 const (
-	DefaultQuietDuration = 2500 * time.Millisecond
-	DefaultMinWords      = 25
-	DefaultMaxSteps      = 8
-	DefaultTurnTimeout   = 60 * time.Second
+	// DefaultQuietDuration is the pause after speech before a turn starts. Live
+	// words (partials) restart it, so it counts from when people stop talking.
+	DefaultQuietDuration = 1200 * time.Millisecond
+	// DefaultMaxHold caps how long live speech can hold back a pending turn
+	// (from its first input), so a long monologue still gets answered.
+	DefaultMaxHold     = 10 * time.Second
+	DefaultMinWords    = 25
+	DefaultMaxSteps    = 8
+	DefaultTurnTimeout = 60 * time.Second
 	// DefaultTranscriptChars caps the conversation timeline in the turn prompt; the
 	// oldest lines are dropped first. Big enough for a long discussion.
 	DefaultTranscriptChars = 60000
@@ -35,10 +40,13 @@ const (
 
 // Config configures a session's agent Loop.
 type Config struct {
-	QuietDuration time.Duration
-	MinWords      int
-	MaxSteps      int
-	TurnTimeout   time.Duration
+	QuietDuration time.Duration // AGENT_QUIET_MS; 0 = DefaultQuietDuration
+	MinWords      int           // AGENT_MIN_WORDS; 0 = DefaultMinWords
+	// MaxHold caps how long partials can delay a pending turn (AGENT_MAX_HOLD_MS;
+	// 0 = DefaultMaxHold).
+	MaxHold     time.Duration
+	MaxSteps    int
+	TurnTimeout time.Duration
 	// DocumentTurnTimeout bounds a dropped document's turn (0 = DefaultDocumentTurnTimeout).
 	DocumentTurnTimeout time.Duration
 	// TranscriptLines optionally limits the timeline to the last N segments (0 = whole conversation).
@@ -68,6 +76,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.MinWords <= 0 {
 		c.MinWords = DefaultMinWords
+	}
+	if c.MaxHold <= 0 {
+		c.MaxHold = DefaultMaxHold
 	}
 	if c.MaxSteps <= 0 {
 		c.MaxSteps = DefaultMaxSteps
@@ -164,10 +175,19 @@ func (l *Loop) Close() {
 	l.mu.Unlock()
 }
 
-// OnSegment handles an incoming transcript segment. Partials are ignored;
-// final segments trigger the loop with debounce (quiet timer or word threshold).
+// OnSegment handles an incoming transcript segment. Final segments trigger
+// the loop with debounce (quiet timer or word threshold). Partials never start
+// a turn, but they mean someone is still talking, so they restart the quiet
+// timer of a pending turn (for at most MaxHold) instead of letting it fire
+// mid-sentence.
 func (l *Loop) OnSegment(seg canvas.TranscriptSegment) {
 	if !seg.Final {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.ctx.Err() == nil && l.pendingEvents > 0 && l.timer != nil && !l.turnReady &&
+			l.cfg.Clock.Now().Sub(l.firstPendingAt) < l.cfg.MaxHold {
+			l.resetTimerLocked()
+		}
 		return
 	}
 	words := len(strings.Fields(seg.Text))

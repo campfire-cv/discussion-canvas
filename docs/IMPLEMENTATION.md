@@ -254,7 +254,7 @@ context-added triggers just need `Loop.Notify(...)` calls from the WS layer (WP8
 - `agent.Loop` per session:
   - triggered by final transcript segments, user context additions, `user.focus` and
     `layout.update` with `reason: "user"`; debounced
-    (2.5 s quiet **or** ≥ 25 new words, configurable)
+    (1.2 s quiet, held while partials arrive, **or** ≥ 25 new words; `AGENT_QUIET_MS` etc.)
   - single-flight: one turn at a time; inputs that arrive mid-turn get batched into the next turn
   - turn = `prompts.System()` + `prompts.RenderTurn(...)` (last ~40 transcript lines, compact
     canvas state) → tool calls → execute via `mcp.Call` → feed results back → repeat, **max 8 steps,

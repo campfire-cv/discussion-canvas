@@ -14,7 +14,8 @@ visualization has a stable id so the agent can later focus, update, replace or r
 - `server/prompts/` — LLM prompts as `.md` files (embedded; see Prompts below)
 - `server/` — Go module. Entrypoint `server/cmd/server`. Packages under `server/internal/`:
   - `agent` — `Loop` per session: `Listen(ctx, speech.Stream)` / `OnSegment(seg)` → debounced
-    (2.5 s quiet or ≥ 25 words), single-flight turns, ≤ 8 model steps, 60 s timeout, `agent.status`
+    (1.2 s quiet or ≥ 25 words; live partial words restart the quiet timer of a pending turn for
+    ≤ 10 s, so it doesn't fire mid-sentence; `AGENT_QUIET_MS` / `AGENT_MIN_WORDS` / `AGENT_MAX_HOLD_MS`), single-flight turns, ≤ 8 model steps, 60 s timeout, `agent.status`
     events. A step's tool calls run in parallel (≤ `MaxParallelTools`), except `set_topic`s,
     calls on the same `viz_id`, and new viz with the same topic + title, which keep model order.
     Each turn logs `agent turn` (trigger, waited_ms, per-step model/tool ms; `Config.OnTurn` hook).
@@ -80,7 +81,8 @@ visualization has a stable id so the agent can later focus, update, replace or r
 2. Client streams mic audio frames (binary WS messages, PCM16 LE mono **24 kHz**, Gradium's native rate).
 3. Server forwards audio to Gradium STT; receives partial + final transcript segments.
 4. Final segments are appended to the session transcript. The agent loop is triggered by
-   final segments, debounced (~2–4 s of quiet or N new words), never per partial.
+   final segments, debounced (1.2 s after speech stops, or N new words), never per partial;
+   partials only delay a pending turn while someone is still talking.
 5. Agent turn = LLM call with: system prompt, seed context, the **whole conversation timeline**
    (transcript with `[mm:ss]` stamps, interleaved with `>> canvas:` lines marking each viz the agent
    created/changed/removed, ordered by session `seq`; capped at `agent.Config.TranscriptChars`,

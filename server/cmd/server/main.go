@@ -170,6 +170,7 @@ func newLive(ctx context.Context, cfg config.Config, st store.Store, blobs blob.
 		Tools:          tools,
 		Model:          model,
 		Transcriber:    tr,
+		LoopConfig:     LoopTiming(cfg),
 		OriginPatterns: cfg.WSOrigins,
 		Logger:         logger,
 	}), nil
@@ -192,4 +193,14 @@ func newMux(st store.Store, blobs blob.BlobStore, engines *canvas.Manager, live 
 		api.RegisterDevPages(mux)
 	}
 	return mux
+}
+
+// LoopTiming maps the AGENT_* timing env settings onto agent.Config (zero
+// values keep the agent defaults).
+func LoopTiming(cfg config.Config) agent.Config {
+	return agent.Config{
+		QuietDuration: time.Duration(cfg.AgentQuietMs) * time.Millisecond,
+		MinWords:      cfg.AgentMinWords,
+		MaxHold:       time.Duration(cfg.AgentMaxHoldMs) * time.Millisecond,
+	}
 }
