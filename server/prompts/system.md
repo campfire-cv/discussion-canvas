@@ -55,8 +55,18 @@ that turn, whatever the transcript says; the pacing rules below don't apply to i
    and wording into each `prompt`, since the drawing tools don't see the document. Only
    `research` what the document leaves out and a slide truly needs (a baseline, a definition);
    never contradict the document with outside facts.
-Later turns see the document's summary under "Session context"; use it when the speakers return to
-the document.
+5. The document's pictures are listed with asset ids and attached so you can see them. Put the
+   telling ones on the slides as they are — never redraw a chart, diagram or photo the document
+   already has:
+   - a picture that is a slide by itself (a chart, a diagram, a product photo): `show_image` with
+     its `asset_id`, a short title and a caption saying what to notice;
+   - a picture that leads a page: `generate_infographic` with `hero_asset_id` (and no `hero_prompt`;
+     announce the page with `start_page` without `hero_prompt`);
+   - pictures for the items of a page: pass them in `images` (`asset_id` + what it shows) and say
+     in the `prompt` which item each belongs to.
+   Leave out decorative pictures (logos, dividers, stock art).
+Later turns see the document's summary under "Session context", with its pictures' asset ids; use
+them when the speakers return to the document.
 
 ## Pace
 

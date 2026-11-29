@@ -45,6 +45,16 @@ type Request struct {
 	Findings   []research.Finding
 	Edit       string
 	Previous   *Data
+	// Pictures are stored pictures (from a dropped document) the page may show
+	// as they are: an icon whose prompt is exactly a Picture's Prompt
+	// ("asset:a_…") shows that picture instead of a drawing.
+	Pictures []Picture
+}
+
+// Picture is a stored picture offered to the planner.
+type Picture struct {
+	Prompt  string `json:"prompt"`            // "asset:<asset_id>": use as an icon's prompt
+	Caption string `json:"caption,omitempty"` // what it shows
 }
 
 func (r Request) Validate() error {
@@ -293,6 +303,30 @@ func (p *Plan) CapIllustrations(max int, free func(htmlgen.ImageSpec) bool) []st
 		if slices.Contains(dropped, p.Items[i].IconID) {
 			p.Items[i].IconID = ""
 		}
+	}
+	return dropped
+}
+
+// DropIcons removes the icons drop selects, unlinking them from items and
+// the hero, and returns their ids.
+func (p *Plan) DropIcons(drop func(htmlgen.ImageSpec) bool) []string {
+	var dropped []string
+	for _, icon := range p.Icons {
+		if drop(icon) {
+			dropped = append(dropped, icon.ID)
+		}
+	}
+	if len(dropped) == 0 {
+		return nil
+	}
+	p.Icons = slices.DeleteFunc(p.Icons, func(icon htmlgen.ImageSpec) bool { return slices.Contains(dropped, icon.ID) })
+	for i := range p.Items {
+		if slices.Contains(dropped, p.Items[i].IconID) {
+			p.Items[i].IconID = ""
+		}
+	}
+	if slices.Contains(dropped, p.HeroIconID) {
+		p.HeroIconID = ""
 	}
 	return dropped
 }

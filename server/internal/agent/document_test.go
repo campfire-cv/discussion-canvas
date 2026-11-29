@@ -110,7 +110,8 @@ func TestDocumentSummaryReachesLaterTurns(t *testing.T) {
 	})
 	eng, loop, _, _ := setupHarness(t, model, agent.RealClock())
 	ctx := context.Background()
-	if _, err := eng.AddDocument(ctx, canvas.DocumentRef{ID: "d_x", Name: "standup.txt", MimeType: "text/plain", SizeBytes: 5}); err != nil {
+	if _, err := eng.AddDocument(ctx, canvas.DocumentRef{ID: "d_x", Name: "standup.txt", MimeType: "text/plain", SizeBytes: 5,
+		Images: []canvas.DocumentImage{{AssetID: "a_burndown", Label: "image1.png"}}}); err != nil {
 		t.Fatal(err)
 	}
 	<-loop.ReadDocument(agent.Document{ID: "d_x", Name: "standup.txt", MIMEType: "text/plain", Text: "ship beta friday"})
@@ -126,5 +127,8 @@ func TestDocumentSummaryReachesLaterTurns(t *testing.T) {
 	}
 	if !strings.Contains(last, `Document "standup.txt" (d_x)`) || !strings.Contains(last, "ship the beta Friday") {
 		t.Fatalf("speech turn context lacks the document summary:\n%s", last)
+	}
+	if !strings.Contains(last, "a_burndown (image1.png)") {
+		t.Fatalf("speech turn context lacks the document's pictures:\n%s", last)
 	}
 }

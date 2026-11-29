@@ -78,6 +78,13 @@ Illustrations are the page's character, not decoration on every card. Plan few, 
 - When the input has `hero_prompt`, that hero is already being drawn from exactly that prompt:
   leave `hero_icon_id` empty, add no icon for it, and reuse its style sentence in every other
   illustration prompt so the set matches it.
+- When `hero_prompt` starts with `asset:`, the hero is a picture from the participant's document,
+  shown as it is: leave `hero_icon_id` empty and add no icon for it. There is no style sentence to
+  reuse; match any drawings to the document's tone.
+- `document_images` are pictures from a document the participants dropped, already stored. To
+  show one on an item, add an icon whose `prompt` is exactly its `prompt` (`asset:a_…`), with its
+  caption as `alt`, and point the item's `icon_id` at it. It is shown as it is and costs no
+  drawing. Use each one on the item the request names; never invent an `asset:` prompt.
 - Plan at most five illustrations per page, the hero included: every extra drawing makes
   the whole page arrive later. When more items than that would each need a drawing (a long
   process, a big list), draw none of the items and let the hero carry the page.

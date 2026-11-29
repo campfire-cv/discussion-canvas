@@ -60,7 +60,19 @@ export type CanvasDocument = {
   status_detail?: string
   /** The agent's Markdown summary; set once `status` is `ready`. */
   summary?: string
+  /** Pictures found in the document, already stored as session assets. */
+  images?: DocumentImage[]
   added_at: string
+}
+
+/** `DocumentImage` in `api/openapi.yaml`. */
+export type DocumentImage = {
+  asset_id: string
+  content_url: string
+  content_type: string
+  width?: number
+  height?: number
+  label?: string
 }
 
 export type DocumentUpdatedPayload = { document: CanvasDocument }

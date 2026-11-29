@@ -866,6 +866,9 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 	if d.InfographicPlanner != nil {
 		registerInfographicTool(r, d, getEngine)
 	}
+	if _, ok := d.Assets.(assetGetter); ok {
+		registerShowImageTool(r, d, getEngine)
+	}
 	acceptTopicTitle(r, getEngine, topicTitleTools...)
 }
 

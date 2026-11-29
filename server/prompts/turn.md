@@ -11,7 +11,10 @@ This turn is for that document: read it and open the discussion with **2 to 8 sl
 (The document was longer; the rest was cut off.){{end}}
 {{else}}
 The document is attached to this message.
-{{end}}
+{{end}}{{if .Images}}
+Pictures from the document, saved as session assets{{if .Text}} (attached to this message in this order){{else}} (attached after the document, in this order){{end}}:
+{{range .Images}}- {{.AssetID}}{{with .Label}} — {{.}}{{end}}{{with .Size}}, {{.}} px{{end}}{{if .Attachment}} (attached image {{.Attachment}}){{else if .Seen}} (the dropped image itself){{else}} (not attached separately){{end}}
+{{end}}{{end}}
 {{end}}## Session context
 {{if .Context}}{{.Context}}{{else}}(none — blank canvas){{end}}
 

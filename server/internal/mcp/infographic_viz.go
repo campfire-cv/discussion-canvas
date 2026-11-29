@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,6 +28,8 @@ type infographicJob struct {
 	req infographic.Request
 	// early is the start_page announcement this job takes over: its hero may already be drawing.
 	early *announcedInfographic
+	// pictures are the stored pictures this page may show, by asset id (see document_images.go).
+	pictures map[string]htmlgen.ImageState
 }
 
 // drawnImage is the outcome of one F13 drawing.
@@ -173,6 +176,20 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 			}
 		}
 	}
+	// reused returns a ready state for a slot that needs no drawing: a stored
+	// picture named by an "asset:" prompt, or an unchanged earlier drawing.
+	reused := func(spec htmlgen.ImageSpec) (htmlgen.ImageState, bool) {
+		if id, ok := assetIDOfPrompt(spec.Prompt); ok {
+			if pic, ok := job.pictures[id]; ok {
+				if spec.Alt != "" {
+					pic.Alt = spec.Alt
+				}
+				return pic, true
+			}
+		}
+		prev, ok := reuse[htmlReuseKey(spec.Format, spec.Prompt)]
+		return prev, ok
+	}
 
 	genCtx, cancelGen := context.WithCancelCause(ctx)
 	defer cancelGen(nil)
@@ -195,7 +212,7 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 		earlyHero, earlyResult = a.hero, a.result
 		job.req.HeroPrompt = a.heroPrompt
 	} else if hero, ok := infographic.HeroSpec(job.req.HeroPrompt, job.req.Title); ok {
-		if _, reused := reuse[htmlReuseKey(hero.Format, hero.Prompt)]; !reused {
+		if _, ok := reused(hero); !ok {
 			if st, err := newSlot(hero); err != nil {
 				log.Warn("infographic hero URL allocation failed", "error", err)
 			} else {
@@ -213,10 +230,20 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 	if err := plan.Validate(); err != nil {
 		return fail("validation", err)
 	}
+	// An "asset:" icon naming a picture this page wasn't given would go to F13 as a prompt.
+	if dropped := plan.DropIcons(func(icon htmlgen.ImageSpec) bool {
+		if _, isPicture := assetIDOfPrompt(icon.Prompt); !isPicture {
+			return false
+		}
+		_, ok := reused(icon)
+		return !ok
+	}); len(dropped) > 0 {
+		log.Info("infographic unknown pictures dropped", "icons", dropped)
+	}
 	// Every drawing in flight slows the others: over the cap the page keeps its hero and
 	// shows the items without drawings. Reused drawings are free.
 	if dropped := plan.CapIllustrations(infographic.MaxDrawnIllustrations, func(icon htmlgen.ImageSpec) bool {
-		_, ok := reuse[htmlReuseKey(icon.Format, icon.Prompt)]
+		_, ok := reused(icon)
 		return ok
 	}); len(dropped) > 0 {
 		log.Info("infographic illustrations capped", "max", infographic.MaxDrawnIllustrations, "dropped", dropped)
@@ -258,7 +285,7 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 	heroIdx := -1 // slot of the hero already being drawn
 	for _, spec := range plan.Icons {
 		var st htmlgen.ImageState
-		if prev, ok := reuse[htmlReuseKey(spec.Format, spec.Prompt)]; ok {
+		if prev, ok := reused(spec); ok {
 			st = htmlgen.ImageState{
 				ID:         spec.ID,
 				AssetID:    prev.AssetID,
@@ -269,6 +296,9 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 				Status:     htmlgen.ImageStatusReady,
 				Width:      prev.Width,
 				Height:     prev.Height,
+			}
+			if st.Alt == "" {
+				st.Alt = prev.Alt
 			}
 		} else if earlyHero != nil && heroIdx < 0 && spec.ID == plan.HeroIconID &&
 			spec.Prompt == earlyHero.Prompt && spec.Format == earlyHero.Format {
@@ -452,21 +482,32 @@ func registerInfographicTool(r *Registry, d Deps, getEngine func(context.Context
 				"title": {"type": "string"},
 				"prompt": {"type": "string", "description": "What to visualize: items, facts, numbers, relationships, and desired infographic structure."},
 				"design_brief": {"type": "string", "description": "Optional layout or visual style guidance (e.g. horizontal arrow list, binary comparison, SWOT, funnel, timeline, mind map)."},
-				"hero_prompt": {"type": "string", "description": "Art direction for the page's large lead illustration: one wide scene that captures the topic, with its style (medium, palette, lighting); plain light background, no text. It starts drawing at once, while the layout is planned, so the first picture appears sooner. Omit when revising unless the lead picture should change."}
+				"hero_prompt": {"type": "string", "description": "Art direction for the page's large lead illustration: one wide scene that captures the topic, with its style (medium, palette, lighting); plain light background, no text. It starts drawing at once, while the layout is planned, so the first picture appears sooner. Omit when revising unless the lead picture should change."},
+				"hero_asset_id": {"type": "string", "description": "Lead the page with a stored picture (a_…, from a dropped document) instead of a drawing; leave hero_prompt out."},
+				"images": {"type": "array", "description": "Stored pictures (from a dropped document) the page may show on its items as they are, not redrawn. Say in prompt which item each belongs to.", "items": {"type": "object", "required": ["asset_id"], "properties": {"asset_id": {"type": "string"}, "caption": {"type": "string", "description": "What the picture shows"}}}}
 			}
 		}`),
 		Handler: func(ctx context.Context, sessionID string, args json.RawMessage) (json.RawMessage, error) {
 			var in struct {
-				TopicID     string `json:"topic_id"`
-				VizID       string `json:"viz_id"`
-				Edit        string `json:"edit"`
-				Title       string `json:"title"`
-				Prompt      string `json:"prompt"`
-				DesignBrief string `json:"design_brief"`
-				HeroPrompt  string `json:"hero_prompt"`
+				TopicID     string        `json:"topic_id"`
+				VizID       string        `json:"viz_id"`
+				Edit        string        `json:"edit"`
+				Title       string        `json:"title"`
+				Prompt      string        `json:"prompt"`
+				DesignBrief string        `json:"design_brief"`
+				HeroPrompt  string        `json:"hero_prompt"`
+				HeroAssetID string        `json:"hero_asset_id"`
+				Images      []docImageArg `json:"images"`
 			}
 			if err := json.Unmarshal(args, &in); err != nil {
 				return nil, fmt.Errorf("invalid arguments: %w", err)
+			}
+			pictures, offered, err := d.resolvePictures(ctx, sessionID, in.Images, in.HeroAssetID)
+			if err != nil {
+				return nil, err
+			}
+			if in.HeroAssetID != "" {
+				in.HeroPrompt = assetPromptPrefix + strings.TrimSpace(in.HeroAssetID)
 			}
 			if d.imageGenerator() == nil {
 				return nil, fmt.Errorf("mcp: image generator not configured")
@@ -556,8 +597,10 @@ func registerInfographicTool(r *Registry, d Deps, getEngine func(context.Context
 					Findings:    findings,
 					Edit:        in.Edit,
 					Previous:    previous,
+					Pictures:    offered,
 				},
-				early: early,
+				early:    early,
+				pictures: pictures,
 			}
 
 			if d.BackgroundContext == nil {

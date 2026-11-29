@@ -9,6 +9,9 @@ Write Markdown, at most about 400 words:
 - `Figures:` every number, date, price, name or quantity worth showing on a slide, with its unit
   and what it measures, exactly as the document states it. Omit the section if there are none.
 - `Open questions:` decisions, disagreements or action items it raises, if any.
+- `Pictures:` when pictures are listed below, one line per picture you can see: its asset id, then
+  what it shows (a chart of what, a diagram of what, a photo of what, a logo) and whether it would
+  make a good slide on its own. Skip decorative ones (logos, dividers) with "decorative".
 
 Stick to what the document says; never add facts. Write in the document's language.
 
@@ -22,3 +25,7 @@ Note from the person who dropped it: {{.Note}}{{end}}
 {{else}}
 The document is attached to this message.
 {{end}}
+{{if .Images}}
+Pictures from the document, saved as session assets{{if .Text}} (attached to this message in this order){{else}} (attached after the document, in this order){{end}}:
+{{range .Images}}- {{.AssetID}}{{with .Label}} — {{.}}{{end}}{{with .Size}}, {{.}} px{{end}}{{if .Attachment}} (attached image {{.Attachment}}){{else if .Seen}} (the dropped image itself){{else}} (not attached separately){{end}}
+{{end}}{{end}}

@@ -33,6 +33,30 @@ func PNGAssetKey(sessionID, assetID string) string {
 	return fmt.Sprintf("sessions/%s/assets/%s.png", sessionID, assetID)
 }
 
+// ImageAssetKey builds the canonical key for a session raster asset; ext is
+// ".png", ".jpg", ".gif" or ".webp".
+func ImageAssetKey(sessionID, assetID, ext string) string {
+	return fmt.Sprintf("sessions/%s/assets/%s%s", sessionID, assetID, ext)
+}
+
+// ContentTypeByExt maps an asset key's extension to its content type ("" if
+// it is not an asset type).
+func ContentTypeByExt(ext string) string {
+	switch ext {
+	case ".svg":
+		return "image/svg+xml"
+	case ".png":
+		return "image/png"
+	case ".jpg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	}
+	return ""
+}
+
 // MemStore is an in-memory BlobStore for tests and offline dev.
 type MemStore struct {
 	// BaseURL prefixes URL(); empty means "mem://".

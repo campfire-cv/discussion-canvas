@@ -3,6 +3,9 @@ package api
 import (
 	"archive/zip"
 	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -12,9 +15,11 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/yoavschneider/discussion-canvas/server/internal/agent"
+	"github.com/yoavschneider/discussion-canvas/server/internal/blob"
 	"github.com/yoavschneider/discussion-canvas/server/internal/canvas"
 	"github.com/yoavschneider/discussion-canvas/server/internal/ids"
 )
@@ -34,16 +39,25 @@ type DocumentReader interface {
 	ReadDocument(eng *canvas.Engine, doc agent.Document)
 }
 
+// DocumentAssets stores the pictures found in a document (store.Store).
+type DocumentAssets interface {
+	PutAsset(ctx context.Context, a *canvas.Asset) error
+}
+
 // RegisterDocumentRoutes mounts the document endpoints. engines must be the
-// manager the WebSocket handler uses.
-func RegisterDocumentRoutes(mux *http.ServeMux, engines *canvas.Manager, reader DocumentReader) {
-	h := &documentHandlers{engines: engines, reader: reader}
+// manager the WebSocket handler uses. Pictures found in a document are saved
+// as session assets through blobs and assets; with either nil they are not
+// kept (the agent still reads the document).
+func RegisterDocumentRoutes(mux *http.ServeMux, engines *canvas.Manager, blobs blob.BlobStore, assets DocumentAssets, reader DocumentReader) {
+	h := &documentHandlers{engines: engines, blobs: blobs, assets: assets, reader: reader}
 	mux.HandleFunc("POST /api/sessions/{sessionId}/documents", h.upload)
 	mux.HandleFunc("GET /api/sessions/{sessionId}/documents", h.list)
 }
 
 type documentHandlers struct {
 	engines *canvas.Manager
+	blobs   blob.BlobStore
+	assets  DocumentAssets
 	reader  DocumentReader
 }
 
@@ -153,8 +167,13 @@ func (h *documentHandlers) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	doc.ID, doc.Note = ids.NewDocument(), note
 
+	// Pictures go to storage first, so the agent can put them on slides by asset id.
+	images := h.storeDocumentImages(r.Context(), eng, doc.ID, name, documentImages(name, doc.MIMEType, data))
+	doc.Images = agentImages(images, doc)
+
 	stored, err := eng.AddDocument(r.Context(), canvas.DocumentRef{
 		ID: doc.ID, Name: name, MimeType: doc.MIMEType, SizeBytes: int64(len(data)), Note: note,
+		Images: refs(images),
 	})
 	if err != nil {
 		slog.ErrorContext(r.Context(), "add document", "session_id", eng.Session().ID, "error", err)
@@ -163,6 +182,90 @@ func (h *documentHandlers) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	h.reader.ReadDocument(eng, doc)
 	writeJSON(w, http.StatusAccepted, stored)
+}
+
+// storedImage is a document picture saved as a session asset.
+type storedImage struct {
+	ref  canvas.DocumentImage
+	data []byte
+}
+
+// storeDocumentImages saves each picture (blob + asset metadata, origin
+// document) and announces it with asset.created. A picture that fails to
+// save is logged and left out.
+func (h *documentHandlers) storeDocumentImages(ctx context.Context, eng *canvas.Engine, docID, docName string, imgs []docImage) []storedImage {
+	if h.blobs == nil || h.assets == nil || len(imgs) == 0 {
+		return nil
+	}
+	sid := eng.Session().ID
+	out := make([]storedImage, 0, len(imgs))
+	for i, img := range imgs {
+		id := ids.NewAsset()
+		key := blob.ImageAssetKey(sid, id, img.ext)
+		url, err := h.blobs.URL(ctx, key)
+		if err == nil {
+			err = h.blobs.Put(ctx, key, bytes.NewReader(img.data), img.contentType)
+		}
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		sum := sha256.Sum256(img.data)
+		asset := &canvas.Asset{
+			ID: id, SessionID: sid, Name: fmt.Sprintf("%s · %s", docName, img.label),
+			ContentType: img.contentType, SizeBytes: int64(len(img.data)), SHA256: hex.EncodeToString(sum[:]),
+			Origin: canvas.AssetOriginDocument, DocumentID: docID, ContentURL: url, BlobKey: key,
+			CreatedAt: now, UpdatedAt: now,
+		}
+		if img.width > 0 {
+			w, hgt := float64(img.width), float64(img.height)
+			asset.Width, asset.Height = &w, &hgt
+		}
+		if err == nil {
+			err = h.assets.PutAsset(ctx, asset)
+		}
+		if err != nil {
+			slog.WarnContext(ctx, "store document image", "session_id", sid, "document_id", docID, "image", i+1, "error", err)
+			continue
+		}
+		if err := eng.EmitAssetCreated(ctx, *asset); err != nil {
+			slog.WarnContext(ctx, "announce document image", "session_id", sid, "asset_id", id, "error", err)
+		}
+		out = append(out, storedImage{data: img.data, ref: canvas.DocumentImage{
+			AssetID: id, ContentURL: url, ContentType: img.contentType, Width: img.width, Height: img.height, Label: img.label,
+		}})
+	}
+	return out
+}
+
+func refs(imgs []storedImage) []canvas.DocumentImage {
+	out := make([]canvas.DocumentImage, len(imgs))
+	for i, img := range imgs {
+		out[i] = img.ref
+	}
+	return out
+}
+
+// attachedImagesMaxBytes bounds the pictures attached to the agent's input
+// besides the document (large ones go through the Gemini Files API).
+const attachedImagesMaxBytes = 24 << 20
+
+// agentImages describes the stored pictures for the agent. Each is attached
+// so the model sees it, unless the document is that picture, or the budget
+// runs out (the picture is still listed).
+func agentImages(imgs []storedImage, doc agent.Document) []agent.DocumentImage {
+	budget := attachedImagesMaxBytes
+	out := make([]agent.DocumentImage, len(imgs))
+	for i, img := range imgs {
+		out[i] = agent.DocumentImage{
+			AssetID: img.ref.AssetID, MIMEType: img.ref.ContentType, Label: img.ref.Label,
+			Width: img.ref.Width, Height: img.ref.Height,
+		}
+		self := bytes.Equal(img.data, doc.Data)
+		if !self && len(img.data) <= budget {
+			out[i].Data = img.data
+			budget -= len(img.data)
+		}
+		out[i].Seen = self || out[i].Data != nil
+	}
+	return out
 }
 
 func (h *documentHandlers) list(w http.ResponseWriter, r *http.Request) {

@@ -15,7 +15,7 @@ import (
 // the agent can research and draw in its first step instead of waiting a model
 // round trip for set_topic's id.
 var topicTitleTools = []string{
-	"research", "read_url", "create_viz", "generate_svg", "start_page", "generate_html", "generate_infographic",
+	"research", "read_url", "create_viz", "generate_svg", "start_page", "generate_html", "generate_infographic", "show_image",
 }
 
 const topicArgDescription = "Topic title, instead of topic_id: an existing topic with this title is used, " +

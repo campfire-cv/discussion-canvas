@@ -564,6 +564,7 @@ func cloneSession(s canvas.Session) canvas.Session {
 		}
 		if c.Document != nil {
 			d := *c.Document
+			d.Images = slices.Clone(c.Document.Images)
 			cp.Context[i].Document = &d
 		}
 	}

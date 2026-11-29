@@ -58,7 +58,8 @@ func RegisterVisualizationRoutes(mux *http.ServeMux, st store.Store, assets blob
 		defer file.Close()
 
 		contentType := "image/svg+xml"
-		if asset.ContentType == "image/png" {
+		switch asset.ContentType {
+		case "image/png", "image/jpeg", "image/gif", "image/webp":
 			contentType = asset.ContentType
 		}
 		w.Header().Set("Content-Type", contentType)

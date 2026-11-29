@@ -35,6 +35,8 @@ const (
 const (
 	AssetOriginUpload = "upload"
 	AssetOriginAgent  = "agent"
+	// AssetOriginDocument marks an image taken from a document dropped on the canvas.
+	AssetOriginDocument = "document"
 )
 
 // Visualization kinds matching VizKind in api/openapi.yaml.
@@ -101,6 +103,20 @@ type DocumentRef struct {
 	Note         string `json:"note,omitempty" bson:"note,omitempty"`
 	Status       string `json:"status" bson:"status"`
 	StatusDetail string `json:"status_detail,omitempty" bson:"status_detail,omitempty"`
+	// Images are the pictures found in the document, saved as session assets
+	// (origin document) before the agent read it, in document order.
+	Images []DocumentImage `json:"images,omitempty" bson:"images,omitempty"`
+}
+
+// DocumentImage is one picture from a document, stored as a session asset.
+type DocumentImage struct {
+	AssetID     string `json:"asset_id" bson:"asset_id"`
+	ContentURL  string `json:"content_url" bson:"content_url"`
+	ContentType string `json:"content_type" bson:"content_type"`
+	Width       int    `json:"width,omitempty" bson:"width,omitempty"`
+	Height      int    `json:"height,omitempty" bson:"height,omitempty"`
+	// Label says where it came from, e.g. "image 2 in the PDF" or "word/media/image1.png".
+	Label string `json:"label,omitempty" bson:"label,omitempty"`
 }
 
 // Document matches Document in api/openapi.yaml: a document upload's ref with
@@ -225,6 +241,7 @@ type Asset struct {
 	SHA256           string    `json:"sha256,omitempty" bson:"sha256,omitempty"`
 	Origin           string    `json:"origin" bson:"origin"`
 	TopicID          *string   `json:"topic_id,omitempty" bson:"topic_id,omitempty"`
+	DocumentID       string    `json:"document_id,omitempty" bson:"document_id,omitempty"` // origin document
 	ContentURL       string    `json:"content_url" bson:"content_url"`
 	BlobKey          string    `json:"-" bson:"blob_key,omitempty"`
 	GenerationPrompt string    `json:"-" bson:"generation_prompt,omitempty"`

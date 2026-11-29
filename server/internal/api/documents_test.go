@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"image/color"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -142,7 +143,7 @@ func TestUploadDocumentRunsDocumentTurn(t *testing.T) {
 	t.Cleanup(live.Close)
 	mux := http.NewServeMux()
 	RegisterSessionRoutes(mux, st, engines, blob.NewMemStore(), live)
-	RegisterDocumentRoutes(mux, engines, live)
+	RegisterDocumentRoutes(mux, engines, blob.NewMemStore(), st, live)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
@@ -221,5 +222,83 @@ func TestInterruptedDocumentLoadsAsFailed(t *testing.T) {
 	}
 	if d := reloaded.Documents(); len(d) != 1 || d[0].Status != canvas.DocumentFailed {
 		t.Fatalf("documents after reload = %+v", d)
+	}
+}
+
+func TestUploadDocumentStoresItsPictures(t *testing.T) {
+	st := store.NewMem()
+	engines := canvas.NewManager(st)
+	blobs := blob.NewMemStore()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	model := agent.NewScripted()
+	model.SetFallback(func(context.Context, string, []agent.Message) (agent.Response, error) {
+		return agent.Response{Text: "Notes.\nPictures:\n- a chart"}, nil
+	})
+	live := NewLive(ctx, LiveDeps{Engines: engines, Tools: mcp.NewRegistry(), Model: model})
+	t.Cleanup(live.Close)
+	mux := http.NewServeMux()
+	RegisterSessionRoutes(mux, st, engines, blobs, live)
+	RegisterVisualizationRoutes(mux, st, blobs)
+	RegisterDocumentRoutes(mux, engines, blobs, st, live)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	_, sess := do(t, http.MethodPost, srv.URL+"/api/sessions", "")
+	sid := sess["id"].(string)
+	chart := pngBytes(t, 200, 120, color.NRGBA{0, 120, 0, 255})
+	resp, doc := uploadDoc(t, srv.URL+"/api/sessions/"+sid+"/documents", "plan.docx",
+		docxWithMedia(t, map[string][]byte{"image1.png": chart}), "")
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("upload status = %d (%v)", resp.StatusCode, doc)
+	}
+	imgs, _ := doc["images"].([]any)
+	if len(imgs) != 1 {
+		t.Fatalf("document images = %v", doc["images"])
+	}
+	img := imgs[0].(map[string]any)
+	assetID := img["asset_id"].(string)
+	if img["content_type"] != "image/png" || img["width"] != float64(200) || img["label"] != "image1.png" {
+		t.Errorf("document image = %v", img)
+	}
+
+	// Stored before the agent ran: metadata with its document, bytes served from storage.
+	a, err := st.GetAsset(ctx, sid, assetID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Origin != canvas.AssetOriginDocument || a.DocumentID != doc["id"] {
+		t.Errorf("asset = %+v", a)
+	}
+	got, err := http.Get(srv.URL + "/api/sessions/" + sid + "/assets/" + assetID + "/content")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(got.Body)
+	got.Body.Close()
+	if got.Header.Get("Content-Type") != "image/png" || !bytes.Equal(body, chart) {
+		t.Errorf("content: %s, %d bytes", got.Header.Get("Content-Type"), len(body))
+	}
+
+	// The agent saw the picture (attached) and its asset id (in the prompt).
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		calls := model.Calls()
+		if len(calls) >= 2 {
+			for _, c := range calls {
+				first := c.History[0]
+				if !strings.Contains(first.Text, assetID) || !strings.Contains(first.Text, "attached image 1") {
+					t.Errorf("prompt lacks the picture's asset id:\n%s", first.Text)
+				}
+				if len(first.Attachments) != 1 || first.Attachments[0].MIMEType != "image/png" {
+					t.Errorf("attachments = %d", len(first.Attachments))
+				}
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the agent never read the document")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

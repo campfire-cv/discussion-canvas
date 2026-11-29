@@ -33,6 +33,7 @@ var vizDrawTools = map[string]bool{
 	"generate_html":        true,
 	"generate_svg":         true,
 	"generate_infographic": true,
+	"show_image":           true,
 }
 
 // noteLaunched adds the visualizations one model step launched to `launched`,

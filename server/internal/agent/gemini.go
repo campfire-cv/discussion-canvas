@@ -48,6 +48,7 @@ type Gemini struct {
 	baseBackoff time.Duration
 	logger      *slog.Logger
 	thinking    genai.ThinkingLevel // "" = model default
+	files       geminiFiles         // uploaded attachments (gemini_files.go)
 }
 
 var _ Model = (*Gemini)(nil)
@@ -99,7 +100,7 @@ func NewGemini(ctx context.Context, opts GeminiOptions) (*Gemini, error) {
 }
 
 func (g *Gemini) Generate(ctx context.Context, system string, history []Message, tools []mcp.Tool) (Response, error) {
-	contents, err := toGenAIContents(history)
+	contents, err := toGenAIContents(history, func(a Attachment) (*genai.Part, error) { return g.attachmentPart(ctx, a) })
 	if err != nil {
 		return Response{}, fmt.Errorf("agent gemini build contents: %w", err)
 	}
@@ -182,7 +183,12 @@ func (g *Gemini) Generate(ctx context.Context, system string, history []Message,
 	}, nil
 }
 
-func toGenAIContents(history []Message) ([]*genai.Content, error) {
+// toGenAIContents converts the turn history; attach turns an attachment into a
+// part (nil: inline bytes).
+func toGenAIContents(history []Message, attach func(Attachment) (*genai.Part, error)) ([]*genai.Content, error) {
+	if attach == nil {
+		attach = func(a Attachment) (*genai.Part, error) { return genai.NewPartFromBytes(a.Data, a.MIMEType), nil }
+	}
 	out := make([]*genai.Content, 0, len(history))
 	for _, m := range history {
 		if rawContent, ok := m.Raw.(*genai.Content); ok && rawContent != nil && m.Role == RoleModel {
@@ -197,7 +203,11 @@ func toGenAIContents(history []Message) ([]*genai.Content, error) {
 			}
 			parts := make([]*genai.Part, 0, len(m.Attachments)+1)
 			for _, a := range m.Attachments {
-				parts = append(parts, genai.NewPartFromBytes(a.Data, a.MIMEType))
+				part, err := attach(a)
+				if err != nil {
+					return nil, err
+				}
+				parts = append(parts, part)
 			}
 			parts = append(parts, genai.NewPartFromText(m.Text))
 			out = append(out, genai.NewContentFromParts(parts, genai.RoleUser))

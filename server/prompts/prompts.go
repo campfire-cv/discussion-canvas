@@ -44,6 +44,16 @@ type Document struct {
 	Name, MIMEType, Note string
 	Text                 string
 	Truncated            bool
+	Images               []DocumentImage
+}
+
+// DocumentImage is a picture from the document, saved as a session asset.
+type DocumentImage struct {
+	AssetID, Label, Size string
+	// Attachment is its position among the attached images (1-based); 0 = not attached.
+	Attachment int
+	// Seen: the model sees it (attached, or the document is this image).
+	Seen bool
 }
 
 var documentSummaryTmpl = template.Must(template.New("document-summary.md").Parse(mustRead("document-summary.md")))

@@ -29,17 +29,54 @@ type Document struct {
 	Truncated bool // Text was cut to fit
 	// Data is the file itself, attached to the model's input with MIMEType.
 	Data []byte
+	// Images are the pictures found in the document, already saved as session
+	// assets, in document order.
+	Images []DocumentImage
+}
+
+// DocumentImage is a picture from a document, stored as a session asset the
+// agent can put on the canvas by its id.
+type DocumentImage struct {
+	AssetID       string
+	MIMEType      string
+	Label         string
+	Width, Height int
+	// Data, when set, is attached after the document so the model sees it.
+	Data []byte
+	// Seen: the model sees this picture (attached, or the document itself).
+	Seen bool
 }
 
 func (d Document) promptData() *prompts.Document {
-	return &prompts.Document{Name: d.Name, MIMEType: d.MIMEType, Note: d.Note, Text: d.Text, Truncated: d.Truncated}
+	pd := &prompts.Document{Name: d.Name, MIMEType: d.MIMEType, Note: d.Note, Text: d.Text, Truncated: d.Truncated}
+	n := 0
+	for _, img := range d.Images {
+		line := prompts.DocumentImage{AssetID: img.AssetID, Label: img.Label, Seen: img.Seen}
+		if img.Width > 0 {
+			line.Size = fmt.Sprintf("%d×%d", img.Width, img.Height)
+		}
+		if len(img.Data) > 0 {
+			n++
+			line.Attachment = n
+		}
+		pd.Images = append(pd.Images, line)
+	}
+	return pd
 }
 
+// attachments are the document (when the model reads it natively) followed
+// by its pictures, in the order promptData numbers them.
 func (d Document) attachments() []Attachment {
-	if len(d.Data) == 0 {
-		return nil
+	var out []Attachment
+	if len(d.Data) > 0 {
+		out = append(out, Attachment{MIMEType: d.MIMEType, Data: d.Data})
 	}
-	return []Attachment{{MIMEType: d.MIMEType, Data: d.Data}}
+	for _, img := range d.Images {
+		if len(img.Data) > 0 {
+			out = append(out, Attachment{MIMEType: img.MIMEType, Data: img.Data})
+		}
+	}
+	return out
 }
 
 type queuedDocument struct {
@@ -129,13 +166,24 @@ func documentContextLine(e canvas.ContextEntry) string {
 	if d.Note != "" {
 		head += "; their note: " + d.Note
 	}
+	var line string
 	switch d.Status {
 	case canvas.DocumentReady:
 		if t := strings.TrimSpace(e.Text); t != "" {
-			return head + ". Summary:\n" + t
+			line = head + ". Summary:\n" + t
 		}
 	case canvas.DocumentReading:
-		return head + " — being read now."
+		line = head + " — being read now."
 	}
-	return ""
+	if line == "" || len(d.Images) == 0 {
+		return line
+	}
+	ids := make([]string, len(d.Images))
+	for i, img := range d.Images {
+		ids[i] = img.AssetID
+		if img.Label != "" {
+			ids[i] += " (" + img.Label + ")"
+		}
+	}
+	return line + "\nIts pictures, stored as assets you can show with show_image or hero_asset_id/images: " + strings.Join(ids, ", ")
 }

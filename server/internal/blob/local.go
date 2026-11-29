@@ -93,8 +93,8 @@ func (l *Local) Get(ctx context.Context, key string) (io.ReadCloser, string, err
 	if err != nil {
 		return nil, "", localAssetError(err)
 	}
-	if strings.HasSuffix(key, ".png") {
-		return file, "image/png", nil
+	if ct := ContentTypeByExt(path.Ext(key)); ct != "" {
+		return file, ct, nil
 	}
 	return file, "image/svg+xml", nil
 }
@@ -128,7 +128,7 @@ func assetContentURL(key string) (string, error) {
 	}
 	ext := path.Ext(parts[3])
 	assetID := strings.TrimSuffix(parts[3], ext)
-	if (ext != ".svg" && ext != ".png") || !ids.ValidSession(parts[1]) || !ids.ValidAsset(assetID) {
+	if ContentTypeByExt(ext) == "" || !ids.ValidSession(parts[1]) || !ids.ValidAsset(assetID) {
 		return "", fmt.Errorf("blob: invalid asset key %q", key)
 	}
 	return "/api/sessions/" + parts[1] + "/assets/" + assetID + "/content", nil

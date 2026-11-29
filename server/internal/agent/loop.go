@@ -502,7 +502,7 @@ func (l *Loop) updateStatusForTool(ctx context.Context, toolName string) {
 	switch toolName {
 	case "research", "read_url":
 		_ = l.engine.SetAgentStatus(ctx, canvas.AgentResearching, "")
-	case "create_viz", "update_viz", "replace_viz", "remove_viz", "focus_viz", "generate_svg", "start_page", "generate_html", "generate_infographic":
+	case "create_viz", "update_viz", "replace_viz", "remove_viz", "focus_viz", "generate_svg", "start_page", "generate_html", "generate_infographic", "show_image":
 		_ = l.engine.SetAgentStatus(ctx, canvas.AgentVisualizing, "")
 	}
 }

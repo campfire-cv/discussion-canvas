@@ -143,19 +143,21 @@ func (p *InfographicPlanner) Plan(ctx context.Context, req infographic.Request) 
 		Icons []prevIcon `json:"icons"`
 	}
 	input := struct {
-		Title              string           `json:"title"`
-		Prompt             string           `json:"prompt"`
-		DesignBrief        string           `json:"design_brief,omitempty"`
-		HeroPrompt         string           `json:"hero_prompt,omitempty"`
-		Edit               string           `json:"edit,omitempty"`
-		CurrentInfographic *prevInfographic `json:"current_infographic,omitempty"`
-		Findings           []finding        `json:"findings,omitempty"`
+		Title              string                `json:"title"`
+		Prompt             string                `json:"prompt"`
+		DesignBrief        string                `json:"design_brief,omitempty"`
+		HeroPrompt         string                `json:"hero_prompt,omitempty"`
+		Edit               string                `json:"edit,omitempty"`
+		CurrentInfographic *prevInfographic      `json:"current_infographic,omitempty"`
+		Findings           []finding             `json:"findings,omitempty"`
+		DocumentImages     []infographic.Picture `json:"document_images,omitempty"`
 	}{
-		Title:       strings.TrimSpace(req.Title),
-		Prompt:      strings.TrimSpace(req.Prompt),
-		DesignBrief: strings.TrimSpace(req.DesignBrief),
-		HeroPrompt:  strings.TrimSpace(req.HeroPrompt),
-		Edit:        strings.TrimSpace(req.Edit),
+		Title:          strings.TrimSpace(req.Title),
+		Prompt:         strings.TrimSpace(req.Prompt),
+		DesignBrief:    strings.TrimSpace(req.DesignBrief),
+		HeroPrompt:     strings.TrimSpace(req.HeroPrompt),
+		Edit:           strings.TrimSpace(req.Edit),
+		DocumentImages: req.Pictures,
 	}
 	if req.Previous != nil {
 		ci := &prevInfographic{Spec: req.Previous.Spec, Icons: []prevIcon{}}

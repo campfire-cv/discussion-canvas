@@ -186,7 +186,7 @@ func newMux(st store.Store, blobs blob.BlobStore, engines *canvas.Manager, live 
 	api.RegisterVisualizationRoutes(mux, st, blobs)
 	if live != nil {
 		live.Register(mux)
-		api.RegisterDocumentRoutes(mux, engines, live)
+		api.RegisterDocumentRoutes(mux, engines, blobs, st, live)
 	}
 	if devPages {
 		api.RegisterDevPages(mux)
