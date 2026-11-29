@@ -41,7 +41,39 @@ if [ ! -f .env ]; then
   cp .env.example .env
   echo "→ created .env from .env.example; fill in API keys, then re-run"
 fi
-set -a; . ./.env; set +a
+
+# .env is data, not code: it is parsed line by line as KEY=VALUE and never handed to
+# the shell's evaluator, so commands, substitutions and redirections in it are inert
+# (a writable .env must not give code execution as the developer running this helper).
+# Supported: blank lines, # comments, optional "export ", and single- or double-quoted
+# values; unquoted values end at an inline " #" comment. No expansion is performed here;
+# docker compose reads .env itself for ${VAR} interpolation.
+load_dotenv() {
+  local line key val
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
+    line=${line#"${line%%[![:space:]]*}"}
+    case "$line" in ''|'#'*) continue ;; esac
+    line=${line#export[[:space:]]}
+    line=${line#"${line%%[![:space:]]*}"}
+    case "$line" in *=*) ;; *) continue ;; esac
+    key=${line%%=*}
+    val=${line#*=}
+    key=${key%"${key##*[![:space:]]}"}
+    case "$key" in ''|[0-9]*|*[!A-Za-z0-9_]*) continue ;; esac
+    val=${val#"${val%%[![:space:]]*}"}
+    case "$val" in
+      \"*\") val=${val#\"}; val=${val%\"} ;;
+      \'*\') val=${val#\'}; val=${val%\'} ;;
+      *)
+        val=${val%%[[:space:]]#*}
+        val=${val%"${val##*[![:space:]]}"}
+        ;;
+    esac
+    export "$key=$val"
+  done <"$1"
+}
+load_dotenv ./.env
 
 # If a host port is taken (another project's stack), use the next free one.
 free_port() {
