@@ -158,6 +158,9 @@ type Session struct {
 	Context    []ContextEntry `json:"context" bson:"context"`
 	WSURL      string         `json:"ws_url" bson:"ws_url"`
 	Seq        int64          `json:"-" bson:"seq"`
+	// OwnerHash is the SHA-256 of the secret held by the session's creator. It
+	// is never serialized to clients.
+	OwnerHash string `json:"-" bson:"owner_hash,omitempty"`
 }
 
 // Summary returns the SessionSummary projection.

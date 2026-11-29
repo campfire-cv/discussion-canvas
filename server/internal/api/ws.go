@@ -213,6 +213,10 @@ func (l *Live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "could not load session")
 		return
 	}
+	if !ownsSession(r, eng.Session()) {
+		writeSessionNotFound(w)
+		return
+	}
 	if eng.Session().Status == canvas.SessionEnded {
 		writeError(w, http.StatusConflict, "session_ended", "session has ended")
 		return

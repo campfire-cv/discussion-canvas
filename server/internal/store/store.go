@@ -35,6 +35,9 @@ type SessionList struct {
 	// of a blank canvas creates a session, so a listing meant for people wants
 	// it; the filter applies before paging, so pages stay full.
 	NonEmpty bool
+	// OwnerHash keeps only sessions owned by this caller (Session.OwnerHash).
+	// Empty applies no owner filter; API handlers always set it.
+	OwnerHash string
 }
 
 // Store is the persistence contract for Discussion Canvas.
