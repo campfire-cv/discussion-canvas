@@ -11,7 +11,7 @@
 [+1.7s] A: Okay, fine. I want one too.
 [+5.7s] A: Perfect. Croissant first, then sightseeing.
 [+4.6s] A: Under the hood: our browser streams audio to a Go server, and Gradium transcribes it word by word, in English, French or Spanish. a Gemini agent decides what to show next.
-[+14.1s] B: Tavily does the research, OpenStreetMap places the pins, and F13 draws the illustrations. Every page lives in MongoDB with its own id, so you can change it just by talking.
+[+3.1s] B: Tavily does the research, OpenStreetMap places the pins, and F13 draws the illustrations. Every page lives in MongoDB with its own id, so you can change it just by talking.
 [+13.7s] A: Today it's a hackathon pitch and a croissant. Tomorrow it's every class, sales call and stand-up, in any language.
 [+7.5s] C: Por ejemplo, una clase de historia: el primer viaje de Colón en 1492.
 [+7.5s] A: We're Campfire. Don't make slides. Just talk.
