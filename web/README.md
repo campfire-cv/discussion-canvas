@@ -1,75 +1,35 @@
-# React + TypeScript + Vite
+# Campfire web client
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+The React and TypeScript app renders the live canvas. For a local server and its configuration,
+follow the [root README](../README.md#run-locally). The web client uses Vite and calls the Go
+server through the same-origin `/api` and `/ws` proxy.
 
-Currently, two official plugins are available:
+Run these commands from the repo root.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
+```bash
+npm --prefix web ci
+npm --prefix web run dev
+npm --prefix web run build
+npm --prefix web run lint
 ```
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
+Vite defaults to port 5173 and proxies to `http://localhost:8080`. Set `VITE_PROXY_TARGET`
+before starting Vite to use a different backend.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+| Path | Responsibility |
+| --- | --- |
+| [`src/session/`](src/session/) | Session routing, WebSocket reconnects, document uploads |
+| [`src/ws/`](src/ws/) | Wire types, event handling, layout synchronization |
+| [`src/audio/`](src/audio/) | Microphone capture, PCM worklet, reconnect buffering |
+| [`src/canvas/`](src/canvas/) | Jotai state, layout, pan and zoom, camera focus |
+| [`src/viz/`](src/viz/) | D3 layout, React SVG rendering, standalone images and slide thumbnails |
+| [`src/ui/`](src/ui/) | Session rail, document drop overlay, slide overview, replay and subtitles |
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+Open `/fixtures.html` on the Vite server to inspect infographic layouts with fixture data.
+After changing `src/viz/`, rebuild and commit the Go test bench's embedded renderer.
 
+```bash
+npm --prefix web run build:bench
 ```
+
+For the event flow and payloads, see the [frontend integration guide](../docs/frontend-integration.md).

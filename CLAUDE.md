@@ -5,11 +5,12 @@ Building a piece of the system? Pick a work package in [`docs/IMPLEMENTATION.md`
 
 ## What this is
 
-A voice-driven canvas: users talk, a server-side agent loop listens (Gradium STT), works out the
-topic, researches it (Tavily), and pushes visualizations to a React frontend. Every
-visualization has a stable id so the agent can later focus, update, replace or remove it.
+Campfire is a voice-driven canvas. A server-side agent loop reads live speech (Gradium STT)
+or replayed transcripts, researches the topic (Tavily), and publishes visualizations to React.
+Dropped documents can also start an agent turn. Every visualization keeps a stable id across
+updates so the agent can focus, replace, or remove it later.
 
-## Repo layout (target)
+## Repo layout
 
 - `server/prompts/` — LLM prompts as `.md` files (embedded; see Prompts below)
 - `server/` — Go module. Entrypoint `server/cmd/server`. Packages under `server/internal/`:
@@ -117,8 +118,9 @@ visualization has a stable id so the agent can later focus, update, replace or r
 | `focus_viz(viz_id)` | Ask FE to bring a viz into focus. A turn that launched more than one viz also emits this by itself, for the first viz it launched — see Focus below |
 | `show_image(topic_id, title, asset_id, caption?)` | Put a stored picture (from a dropped document) on the canvas as a slide of its own, unchanged: an `svg`-kind viz whose data points at the asset (PNG/JPEG too). Ready at once. Offered when `mcp.Deps.Assets` can read assets; agent-drawn assets are refused |
 | `get_canvas_state()` | Current topics, displayed viz ids/titles/kinds/placements, focus |
+| `start_page(topic_id, title, kind?, subtitle?, hero_prompt?)` | Announce a pending slide before research finishes and return its `viz_id`. For an infographic, `hero_prompt` starts the lead illustration while research runs. Pass the returned id to the drawing tool to fill that slide. |
 | `generate_svg(topic_id, title, prompt, design_brief?, style?, series?, steps?, viz_id?, edit?)` | Create or revise an SVG visualization **in the background**: returns `{viz_id, version, status: "generating"}` at once; the job publishes `viz.replaced` (`status: ready`) or `viz.updated` (`status: failed`). For illustrated comparisons, Gemini plans the table, Espresso draws each icon, and the server assembles the SVG. With `viz_id` + `edit` (the user's request, e.g. "add the French Bulldog") the planner edits the comparison stored in the viz data (`comparison`) instead of starting over: other rows stay, unchanged icons are reused (`SVGComposer` icon cache), and added/changed rows are highlighted in the accent colour. |
-| `generate_infographic(topic_id, title, prompt, design_brief?, hero_prompt?, viz_id?, edit?)` | Publish structured JSON for D3, then draw every F13 illustration at once (lead first in launch order), publishing each as it finishes. All illustrations are SVG (F13 `photo` is not used). Edits reuse unchanged assets and keep the visualization id. Stored pictures go on the page unchanged: `hero_asset_id` leads with one, `images` (`asset_id` + `caption`) offers them to the planner as `document_images`, whose icons carry the prompt `asset:a_…` and are bound to the asset instead of drawn (`mcp/document_images.go`; an `asset:` icon the page wasn't given is dropped). With `hero_prompt` the lead illustration starts drawing at once, in parallel with layout planning (`Plan.SetHero`), instead of waiting for the plan. Logs `infographic planned` (ms, revised) and `infographic layout published` (plan_ms). At most 20 new drawings per page, hero included (`Plan.CapIllustrations`); F13 runs ≤ `F13_MAX_CONCURRENT` (6) requests at once per key and heroes move ahead of item requests (`svggen.Request.Priority`); the rest is FIFO, except that retries go first, oldest request (so oldest slide) first. |
+| `generate_infographic(topic_id, title, prompt, design_brief?, hero_prompt?, viz_id?, edit?)` | Publish structured JSON for D3, then draw every F13 illustration at once (lead first in launch order), publishing each as it finishes. All illustrations are SVG (F13 `photo` is not used). Edits reuse unchanged assets and keep the visualization id. Stored pictures go on the page unchanged: `hero_asset_id` leads with one, `images` (`asset_id` + `caption`) offers them to the planner as `document_images`, whose icons carry the prompt `asset:a_…` and are bound to the asset instead of drawn (`mcp/document_images.go`; an `asset:` icon the page wasn't given is dropped). An icon may name a brand's Simple Icons slug (`logo`): the job fetches the real logo (`internal/logo`, `LOGO_URL`, default `https://cdn.simpleicons.org`, `off` to disable; padded, sanitized, stored as an asset with prompt `logo:<slug>`) instead of calling F13, and draws the icon's `prompt` when the brand has none. With `hero_prompt` the lead illustration starts drawing at once, in parallel with layout planning (`Plan.SetHero`), instead of waiting for the plan. Logs `infographic planned` (ms, revised) and `infographic layout published` (plan_ms). At most 20 new drawings per page, hero included (`Plan.CapIllustrations`); F13 runs ≤ `F13_MAX_CONCURRENT` (6) requests at once per key and heroes move ahead of item requests (`svggen.Request.Priority`); the rest is FIFO, except that retries go first, oldest request (so oldest slide) first. |
 
 Implemented in `server/internal/mcp`; the agent loop sets `agent.status` (researching / visualizing) per tool call.
 
@@ -210,7 +212,8 @@ publishing, keeping the planner's guess when the lookup fails or lands > 10 km a
 illustration. Items reference F13 asset
 slots by `icon_id`. Dev gallery: `web/fixtures.html` on the Vite dev server. Once planned, the layout and slot statuses
 arrive as `viz.updated` events under the same visualization id. The React canvas loads each drawing
-as an SVG `<image>` when its slot is ready. Live canvas pages use a common base width and
+as an SVG `<image>` when its slot is ready. Pending slots display skeletons, and failed slots
+fall back to monograms. Live canvas pages use a common base width and
 alternate infographic treatments in creation order. Standalone drawings retain their aspect
 ratio, and infographic heights follow their content. The page heading (`ui/CanvasHeading.tsx`) has
 three states: the app name as a corner watermark on a blank canvas, with the waveform
@@ -377,7 +380,7 @@ survives a reload.
 
 - **Commit and push to `main` early and often** — small, self-contained commits, pushed as soon as
   they build and tests pass. Don't sit on local work; long-lived local changes cause painful conflicts.
-- Before every push: `git pull --rebase origin main`, re-run `go test ./server/...` (and the web build
+- Before every push: `git pull --rebase origin main`, re-run `(cd server && go test ./...)` (and the web build
   if you touched `web/`), then `git push origin main`. If the push is rejected, pull --rebase again and retry.
 - Stage only the files you changed (`git add <paths>`, never `git add -A`) — the working tree may hold
   other people's or other agents' uncommitted work.
@@ -400,13 +403,15 @@ survives a reload.
 - Secrets only via env (`.env`, see `.env.example`). Never log API keys or raw audio.
 - F13 accepts one key or a comma-separated list in `F13_API_KEY`. Requests and retries are queued
   in round-robin order. Each key has its own queue, 550 ms request spacing, and concurrency limit.
+  A lead drawing still waiting after `F13_HEDGE_AFTER_MS` (20 s by default) can also start on a free
+  slot on a second key. The first successful response wins.
 - Model id comes from `AGENT_MODEL` (default `gemini-3.8-flash`; client uses Gemini API v1, so preview-only models 404).
 
-## Commands (fill in once scaffolded)
+## Commands
 
 ```bash
 ./run-local.sh                 # server + mongo + web via compose (-s server only, -l logs, -b +test bench, -d stop, -w wipe)
-docker compose up --build      # same, without the helper; secrets from .env (server only)
+docker compose up --build      # same stack without the helper
 ```
 
 Mongo is exposed on `127.0.0.1:27017` for Compass/mongosh. Data persists in the `mongo-data`
@@ -418,14 +423,14 @@ Docker notes: `server/Dockerfile` builds `./cmd/server` into a distroless image 
 (fallback `http://localhost:8080`). Never pass API keys to the web container or bake them into images.
 
 ```bash
-go run ./server/cmd/server     # backend on :$PORT
-go test ./server/...
-# from server/: run a conversation through the agent loop and print canvas events
-go run ./cmd/transcript-sim -script cmd/transcript-sim/testdata/dogs.txt   # -fast skips delays; or -audio talk.wav (Gradium)
-go run ./cmd/transcript-sim -serve :8090   # browser test bench: new session, type/play lines, see tool calls + canvas
-go run ./cmd/stt -o talk.txt talk.wav                                       # audio → transcript file
+# From the repo root. See README.md for loading .env before starting the backend.
+(cd server && go run ./cmd/server)
+(cd server && go test ./...)
+(cd server && go run ./cmd/transcript-sim -script cmd/transcript-sim/testdata/dogs.txt)
+(cd server && go run ./cmd/transcript-sim -serve :8090)  # browser bench
+(cd server && go run ./cmd/stt -o talk.txt talk.wav)     # audio → transcript file
 # live microphone into a running server: browser → http://localhost:8080/dev/mic, or terminal:
 (cd tools/mic && go run . -server http://localhost:8080)   # own module (cgo, miniaudio); -list, -device N
-npm --prefix web install
+npm --prefix web ci
 npm --prefix web run dev       # frontend (Vite)
 ```

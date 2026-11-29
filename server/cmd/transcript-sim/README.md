@@ -31,7 +31,7 @@ It builds this command from `server/Dockerfile` (`--build-arg CMD=transcript-sim
 `.env`, and shares the `assets` volume. `run-local.sh` moves to the next free port if 8090 is taken.
 
 The overrides keep the bench self-contained: `MONGO_URI=` → in-memory store (sessions vanish when the
-process exits; drop the override to use Mongo), `STORAGE_DRIVER=local` because `r2` isn't implemented yet.
+process exits; drop the override to use Mongo). `STORAGE_DRIVER=local` keeps the bench images on disk.
 
 Backends are picked per key; anything unset falls back to an offline fake, so it also runs with no keys:
 
@@ -47,7 +47,8 @@ Backends are picked per key; anything unset falls back to an offline fake, so it
 1. **New session**: optional title + seed context → `POST /api/sessions`.
 2. **Conversation**: type a line, <kbd>Enter</kbd> sends it (<kbd>Tab</kbd> switches speaker). Each line is
    appended as a *final* transcript segment and handed to `Loop.OnSegment`, exactly like an STT
-   segment. The loop fires after 2.5 s of quiet or 25 words; **Flush turn now** fires it immediately.
+   segment. The default quiet window is 1.2 s, adjusted by sentence punctuation. The 25-word
+   trigger waits for a sentence boundary. **Flush turn now** runs a pending turn immediately.
 3. **Play a script**: pick a preset (dogs, Japan trip, laptop comparison, topic hopping, smoke test,
    small talk) or paste your own — one line each, optional `[+2s] A:` prefix (same format as `-script`).
 4. **Watch**:
@@ -58,7 +59,10 @@ Backends are picked per key; anything unset falls back to an offline fake, so it
    - *Timeline* — transcript interleaved with `>> canvas:` changes and tool calls.
    - *Topics* and raw *Events* (with seq-gap detection). **Replay** reconnects from seq 0.
 
-### Endpoints (dev only, not the real API)
+After changing the shared infographic renderer in `web/src/viz/`, run
+`npm --prefix web run build:bench` from the repo root and commit the updated embedded bundle.
+
+### Bench endpoints
 
 | | |
 | --- | --- |
@@ -68,8 +72,8 @@ Backends are picked per key; anything unset falls back to an offline fake, so it
 | `POST /api/sessions/{id}/focus` `{viz_id\|null}` | user focus (`Loop.OnUserFocus`) |
 | `GET /api/sessions/{id}/events?after_seq=N` | SSE: canvas `ServerEvent`s + `event: trace` agent steps |
 | `GET /api/sessions/{id}/trace` | all recorded agent steps |
-| `GET /api/sessions/{id}/assets/{assetId}/content` | SVG bytes (real `api` handler) |
+| `GET /api/sessions/{id}/assets/{assetId}/content` | Image bytes (shared `api` handler) |
 
 Agent steps are captured by wrapping the `agent.Model` (`trace.go`), so the loop itself is unchanged.
-The results of a turn's last tool calls only show up if the model is called again (i.e. not when a
-turn hits `MaxSteps`).
+The results of a turn's last tool calls only show up if the model is called again. A turn that hits
+`MaxSteps` can end before that call.

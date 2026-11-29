@@ -1,25 +1,15 @@
 # Task: basic agent loop + MongoDB storage
 
-> **Status (2026-11-28): items 1–5 are done on `main`** (`internal/canvas/engine.go`, `internal/mcp`,
-> `internal/agent`, `cmd/transcript-sim`). Don't re-implement them; rebase onto `main` first.
-
-Branch: `wp-agent-loop-mongo` (already checked out). Commit to this branch only; don't merge or
-push to `main` or `f13-svggen-mocks`.
-
-## Read first
-
-- `CLAUDE.md`: architecture and conventions (Go stdlib-first, `context` everywhere, `slog`, wrapped errors)
-- `docs/IMPLEMENTATION.md`: sections **WP0**, **WP1**, **WP6**, **WP7**. This task is a *basic* cut of those.
-- `api/openapi.yaml`: JSON field names and enums the Go types must match
-- Existing code to reuse: `server/internal/research` (`Searcher`, `Mock`), `server/internal/svggen`
-  (`Generator`, `Mock`), `server/internal/blob` (`MemStore`), `server/prompts` (`System()`, `RenderTurn()`)
+> Completed and merged on 2026-11-28. The scope below records the original work order.
+> For current packages and interfaces, see the [implementation map](../IMPLEMENTATION.md)
+> and [architecture notes](../../CLAUDE.md).
 
 ## Scope
 
 1. **WP0, minimal**: `internal/config` (env → struct), `internal/ids` (`s_`/`t_`/`v_`/`a_` ids),
    `internal/canvas/types.go` + `events.go` (Session, Topic, Viz, Asset, TranscriptSegment, Event
    envelope, with JSON tags matching openapi), `cmd/server/main.go` with `GET /api/health` and graceful shutdown.
-2. **WP1 store**: the `store.Store` interface from IMPLEMENTATION.md, with `store.Mem` and `store.Mongo`
+2. **WP1 store**: the `store.Store` interface, with `store.Mem` and `store.Mongo`
    (`go.mongodb.org/mongo-driver/v2`), `EnsureIndexes`, atomic `NextSeq`, and a shared conformance test
    suite. Mongo tests run only when `MONGO_TEST_URI` is set (`docker compose up -d mongo` →
    `MONGO_TEST_URI=mongodb://localhost:27017`).
@@ -49,4 +39,3 @@ HTTP REST API beyond `/api/health`, WebSocket, speech/Gradium, F13 client, `gene
   created, and that "back to the breeds" focuses the existing viz instead of creating a new one.
 - Debounce and single-flight are tested with a fake clock.
 - New env vars are in `.env.example`; `CLAUDE.md` updated if conventions changed.
-- Small, focused commits on `wp-agent-loop-mongo`, then push the branch.

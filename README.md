@@ -1,104 +1,101 @@
-# Discussion Canvas
+# Campfire · Discussion Canvas
 
-A live, voice-driven canvas. Start a discussion (with or without seed context), talk, and an
-agent listens in, figures out what you're discussing, researches it, and keeps a canvas of
-live-generated SVG visualizations in sync with the conversation.
+Campfire listens to a live discussion and builds a shared visual canvas as the conversation
+develops. It can research questions, draw illustrated comparisons, charts and maps, and revisit
+or revise a slide when the conversation returns to it.
 
-> Status: empty scaffold. Only docs and config exist so far — see [CLAUDE.md](CLAUDE.md) for the
-> architecture and conventions to build against, and [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md)
-> for the work-package plan to hand to agents.
+## Run locally
+
+Install Docker with Compose. From the repo root, create `.env` if you don't already have one,
+then fill in the keys for the features you want.
+
+```bash
+test -f .env || cp .env.example .env
+```
+
+| Setting | Enable |
+| --- | --- |
+| `GEMINI_API_KEY` | Agent turns and document analysis. Required for the main app to generate slides. |
+| `GRADIUM_API_KEY` | Live microphone transcription. Replay and file uploads work without it. |
+| `TAVILY_API_KEY` | Live web research. An empty key selects fixture results. |
+| `F13_API_KEY` | Espresso illustrations. Accepts a single key or a comma-separated list. An empty key selects placeholder SVGs. |
+
+```bash
+./run-local.sh
+```
+
+Open the web URL printed by the script (usually [localhost:5173](http://localhost:5173)).
+The server defaults to port 8080, and MongoDB defaults to localhost port 27017. The script
+chooses another port when one is busy and allows the selected web origin on the session
+WebSocket. MongoDB and local image assets persist in named Docker volumes.
+
+- `./run-local.sh -l` starts the stack and follows the logs.
+- `./run-local.sh -s` starts the server and MongoDB.
+- `./run-local.sh -b` also starts the [agent test bench](server/cmd/transcript-sim/README.md)
+  (usually [localhost:8090](http://localhost:8090)). The bench can run a scripted dog-breed
+  conversation with mock providers and an in-memory store without API keys.
+- `./run-local.sh -d` stops the stack and keeps its data. `./run-local.sh -w` deletes the named
+  MongoDB and local asset volumes.
+
+### Start a conversation
+
+- **Speak live.** Allow microphone access and start talking. The upper-right control pauses
+  and resumes listening. The lower-right overview opens any slide, and the left edge opens
+  recent canvases.
+- **Replay a transcript.** Open [Replay mode](http://localhost:5173/?replay=1), choose a preset
+  or paste a script such as the [Campfire pitch transcript](transcripts/campfire-pitch.txt), and
+  play it. The mic stays off and the transcript appears as subtitles while the agent works.
+- **Drop a document.** Drop a PDF, Word document, image, or [supported text file](docs/frontend-integration.md#rest)
+  anywhere on the canvas. The agent prepares 2–8 opening slides and saves a summary as session
+  context. Supported pictures extracted from the file can appear on the slides.
+
+### Run the app on the host
+
+Use the Go version in [server/go.mod](server/go.mod) and the Node major version in
+[web/Dockerfile](web/Dockerfile). Have MongoDB running at `MONGO_URI`; to start only MongoDB
+in Docker, run `docker compose up -d mongo` from the repo root.
+
+```bash
+# Terminal 1, from the repo root
+(
+  set -a
+  . ./.env
+  set +a
+  cd server
+  go run ./cmd/server
+)
+
+# Terminal 2, from the repo root
+npm --prefix web ci
+npm --prefix web run dev
+```
+
+Vite proxies `/api` and `/ws` to `http://localhost:8080` by default. If the Go server listens
+elsewhere, set `VITE_PROXY_TARGET` in the Vite terminal. If Vite uses a different port, add
+its host and port to `WS_ORIGINS` in the server environment.
 
 ## How it works
 
-```
- Browser (React)                              Go server
- ┌──────────────────────┐   mic audio (WS)   ┌───────────────────────────────────────────┐
- │ Mic capture          │ ─────────────────▶ │ Gradium STT  ──▶ transcript segments       │
- │                      │                    │                        │                   │
- │ Canvas               │   canvas events    │                        ▼                   │
- │  ├─ viz#v_a1 (focus) │ ◀───────────────── │ Agent loop (LLM + MCP tools)               │
- │  ├─ viz#v_b2         │       (WS)         │  ├─ set_topic / list_topics                │
- │  └─ viz#v_c3         │                    │  ├─ research          ──▶ Tavily            │
- │                      │   agent voice      │  ├─ create/replace/update/remove_viz        │
- │ Topic / history rail │ ◀───────────────── │  ├─ focus_viz                              │
- └──────────────────────┘  (optional TTS)    │  └─ get_canvas_state                       │
-                                             │ Session store: topics, research, viz specs │
-                                             └───────────────────────────────────────────┘
-```
+1. The React client creates or reopens a session and connects to its WebSocket. Live audio goes
+   to Gradium for transcription. Replay sends final transcript segments through the same agent loop.
+2. The Go server batches speech and gives Gemini the conversation, canvas state, and existing
+   research. The agent uses in-process MCP tools to research with Tavily and create or edit slides.
+3. The canvas engine persists session state and sequenced events in MongoDB. React renders
+   structured infographics with D3 and applies arriving illustrations as they finish. Each slide
+   keeps its ID across revisions. Image bytes live on local disk or in Cloudflare R2.
 
-1. **Start a canvas** — empty, or with context (text, links, a prompt such as "we're choosing a dog breed").
-2. **Listen** — browser streams mic audio to the server; Gradium transcribes it in real time.
-3. **Agent loop** — on each meaningful chunk of transcript the agent decides whether to act, using MCP tools to:
-   1. decide / update the current **topic**
-   2. **research** it with Tavily
-   3. build a **visualization spec** (e.g. breeds of dogs → comparison chart of size, energy, shedding)
-   4. **push** it to the frontend
-   5. as the conversation moves on, pick up **new topics** and add more visualizations
-   6. track **which topics were discussed and what is displayed**
-   7. address every visualization by **id** to **focus**, **update**, **replace** or **remove** it
-
-## Stack
-
-| Layer | Tech |
-| --- | --- |
-| Frontend | React + TypeScript (Vite); renders SVG returned by the viz API |
-| Backend | Go — HTTP + WebSocket server, agent loop, in-process MCP tool server |
-| LLM | Google Gemini (function calling) |
-| Research | [Tavily](https://tavily.com) search API |
-| Speech | [Gradium](https://gradium.ai) streaming STT (and optional TTS) |
-| Database | MongoDB (local container) |
-| Asset storage | SVG files per session via a blob connector — local disk now, Cloudflare R2 later |
-
-## API
-
-The frontend ↔ server contract is [`api/openapi.yaml`](api/openapi.yaml) (OpenAPI 3.1): REST for
-sessions, canvas state and per-session SVG assets, plus schemas for the WebSocket messages.
-`POST /api/sessions` with an empty body starts a blank canvas; everything else is keyed by session id.
-
-## Planned layout
-
-```
-server/            Go module
-  cmd/server/      main: HTTP + WS entrypoint
-  prompts/         LLM prompts as .md files (embedded with go:embed)
-  internal/agent/  agent loop, prompt, LLM client
-  internal/mcp/    MCP tool definitions + handlers
-  internal/canvas/ session state: topics, viz registry, event log
-  internal/speech/ Gradium STT/TTS clients
-  internal/research/ Tavily client
-web/               React + Vite app
-  src/canvas/      canvas layout, focus handling
-  src/viz/         SVG viz display (asset_id → content_url)
-  src/ws/          WebSocket client + protocol types
-```
-
-## Getting started
+## Development
 
 ```bash
-cp .env.example .env   # fill in GEMINI_API_KEY, TAVILY_API_KEY, GRADIUM_API_KEY
+(cd server && go test ./...)
+npm --prefix web run build
 ```
 
-### Run with Docker Compose
+Set `MONGO_TEST_URI` when running the Go tests to include the MongoDB store tests.
 
-```bash
-./run-local.sh        # starts Docker/colima if needed, builds, waits for /api/health
-./run-local.sh -s     # server + mongo only
-./run-local.sh -l     # start, then follow logs
-./run-local.sh -d     # stop (-w also wipes the mongo + assets volumes)
-```
-
-It creates `.env` from `.env.example` on first run, skips `web` until `web/package.json` exists,
-and moves to the next free host port if one is busy (e.g. 8080 → 8081). Plain
-`docker compose up --build` works too.
-
-- Server: http://localhost:8080 (`SERVER_PORT`) — gets all secrets from `.env`.
-- MongoDB: `mongodb://localhost:27017` (`MONGO_PORT`, bound to localhost); data in the `mongo-data` volume.
-- SVG assets: `assets` volume (`STORAGE_DRIVER=local`).
-- Web (Vite dev server, live reload from `./web`): http://localhost:5173 (`WEB_PORT`) — gets no secrets;
-  proxies `/api` and `/ws` to the server via `VITE_PROXY_TARGET`.
-
-> The web Dockerfile expects `web/package.json` with a `dev` script; until then only server + mongo run.
-
-### Run without Docker
-
-`go run ./server/cmd/server` and `npm --prefix web run dev` (once scaffolded).
+- [Frontend integration](docs/frontend-integration.md) covers session, upload, audio, replay,
+  and visualization events in the running app.
+- [OpenAPI specification](api/openapi.yaml) defines REST and WebSocket message schemas.
+- [Implementation map](docs/IMPLEMENTATION.md) and [architecture notes](CLAUDE.md) explain the
+  work packages, code paths, and repo conventions.
+- [Web development](web/README.md) covers the infographic gallery and test-bench renderer.
