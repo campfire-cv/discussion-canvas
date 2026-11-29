@@ -33,7 +33,7 @@ const DefaultNominatimURL = "https://nominatim.openstreetmap.org"
 
 // Nominatim queries a Nominatim server. The public instance allows at most one request
 // per second from an identified client, so requests are serialized and spaced, and every
-// answer (including misses) is cached for the life of the process.
+// answer (including misses) is cached in a bounded, oldest-first-evicted cache.
 type Nominatim struct {
 	BaseURL   string
 	UserAgent string
@@ -43,7 +43,15 @@ type Nominatim struct {
 	mu    sync.Mutex
 	last  time.Time
 	cache map[string]cached
+	order []string // cache keys, oldest first, for eviction
 }
+
+const (
+	// maxCacheEntries caps the number of retained answers (hits and misses).
+	maxCacheEntries = 4096
+	// maxAddressLen caps the normalized address length accepted for lookup.
+	maxAddressLen = 512
+)
 
 type cached struct {
 	p   Point
@@ -65,7 +73,9 @@ func NewNominatim(baseURL string) *Nominatim {
 
 func (n *Nominatim) Geocode(ctx context.Context, address string) (Point, error) {
 	key := strings.ToLower(strings.Join(strings.Fields(address), " "))
-	if key == "" {
+	if key == "" || len(key) > maxAddressLen {
+		// Empty or implausibly long: no real street address, so neither query
+		// the upstream service nor retain the string in memory.
 		return Point{}, ErrNotFound
 	}
 	n.mu.Lock()
@@ -85,6 +95,15 @@ func (n *Nominatim) Geocode(ctx context.Context, address string) (Point, error) 
 	if err == nil || errors.Is(err, ErrNotFound) {
 		if n.cache == nil {
 			n.cache = make(map[string]cached)
+		}
+		if _, exists := n.cache[key]; !exists {
+			// Bound the process-wide cache: evict the oldest entry (FIFO) when full.
+			for len(n.order) >= maxCacheEntries {
+				delete(n.cache, n.order[0])
+				n.order[0] = ""
+				n.order = n.order[1:]
+			}
+			n.order = append(n.order, key)
 		}
 		n.cache[key] = cached{p, err}
 	}
