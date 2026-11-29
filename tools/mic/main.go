@@ -27,9 +27,11 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/coder/websocket"
 	"github.com/gen2brain/malgo"
@@ -239,7 +241,7 @@ func sendJSON(ctx context.Context, c *websocket.Conn, v any) error {
 // --- microphone ---
 
 type mic struct {
-	dev       *malgo.Device
+	dev       *malgo.DeviceHandle
 	ended     chan struct{} // closed when a -wav source runs out (never for a real mic)
 	quit      chan struct{}
 	frames    chan []byte
@@ -419,6 +421,29 @@ func (p *printer) readLoop(ctx context.Context, conn *websocket.Conn) error {
 	}
 }
 
+// terminalEscape matches ANSI escape sequences: OSC (terminated by BEL or ST),
+// DCS/SOS/PM/APC strings, CSI, and two-byte escapes.
+var terminalEscape = regexp.MustCompile(
+	`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?` +
+		`|\x1b[PX^_][^\x1b]*(?:\x1b\\)?` +
+		`|\x1b\[[0-?]*[ -/]*[@-~]?` +
+		`|\x1b[ -/]*[0-~]?`)
+
+// sanitize removes escape sequences and control characters from text received
+// from the session so it cannot drive the terminal.
+func sanitize(s string) string {
+	s = terminalEscape.ReplaceAllString(s, "")
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\t':
+			return ' '
+		case unicode.IsControl(r):
+			return -1
+		}
+		return r
+	}, s)
+}
+
 func (p *printer) show(ev event, raw []byte) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -434,6 +459,7 @@ func (p *printer) show(ev event, raw []byte) {
 	case "transcript":
 		var s segment
 		_ = json.Unmarshal(ev.Payload, &s)
+		s.Text = sanitize(s.Text)
 		if !s.Final {
 			fmt.Printf("\r\033[K  … %s", s.Text)
 			p.caption = true

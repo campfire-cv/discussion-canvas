@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/yoavschneider/discussion-canvas/server/internal/canvas"
 	"github.com/yoavschneider/discussion-canvas/server/internal/speech"
@@ -22,6 +23,33 @@ var (
 	replaySpeaker = regexp.MustCompile(`^([A-Za-z0-9_-]+):(?:\s+|$)`)
 )
 
+// terminalEscape matches ANSI escape sequences: OSC (terminated by BEL or ST),
+// DCS/SOS/PM/APC strings (terminated by ST), CSI, and two-byte escapes.
+var terminalEscape = regexp.MustCompile(
+	`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?` +
+		`|\x1b[PX^_][^\x1b]*(?:\x1b\\)?` +
+		`|\x1b\[[0-?]*[ -/]*[@-~]?` +
+		`|\x1b[ -/]*[0-~]?`)
+
+// stripTerminalControls removes ANSI escape sequences and every C0, DEL and C1
+// control character from replayed transcript text, keeping newlines (the line
+// separator of a script). Tabs become spaces. Transcript text is shown verbatim
+// by terminal clients, so control data must not enter the shared transcript.
+func stripTerminalControls(s string) string {
+	s = terminalEscape.ReplaceAllString(s, "")
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n':
+			return r
+		case r == '\t':
+			return ' '
+		case unicode.IsControl(r):
+			return -1
+		}
+		return r
+	}, s)
+}
+
 type replayLine struct {
 	at      time.Duration
 	segment speech.Segment
@@ -37,6 +65,7 @@ type replayLine struct {
 // held at and each piece is on screen as a subtitle for as long as its words
 // would take to say.
 func parseReplay(script string) ([]replayLine, error) {
+	script = stripTerminalControls(script)
 	var lines []replayLine
 	// Where the last piece was committed, how long it takes to say, and the
 	// beat owed before the next untimed piece — a breath inside a line, a
