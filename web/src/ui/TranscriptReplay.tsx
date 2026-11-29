@@ -117,17 +117,8 @@ export function TranscriptReplay({ socket }: { socket: WebSocket | null }) {
             readOnly={playing}
             rows={6}
             spellCheck={false}
-            aria-describedby='replay-format'
             placeholder={'A: We have seven days in Japan.\nB: When do the cherry blossoms peak?\n\n[+1.5s] A: Optional — stage a line to the second.'}
           />
-          {/* The textarea's `aria-describedby` points here. Worth saying out
-              loud, because pasting a conversation and staging one by hand now
-              behave differently. */}
-          <p id='replay-format' className='replay-format'>
-            Paste a conversation and it plays at speaking pace; long lines are
-            split into subtitles. <code>A:</code> names a speaker,
-            {' '}<code>[+1.5s]</code> times a line exactly.
-          </p>
           <div className='replay-actions justify-between'>
             <button type='button' onClick={() => play(script)} disabled={!socket || !script.trim() || playing}>Play</button>
             {playing && <button type='button' onClick={stop}>Stop</button>}

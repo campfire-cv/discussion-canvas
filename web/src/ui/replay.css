@@ -38,20 +38,6 @@
   resize: vertical;
 }
 
-.replay-panel .replay-format {
-  margin: 0;
-  opacity: 0.7;
-  font-size: 0.8rem;
-  line-height: 1.35;
-}
-
-.replay-panel .replay-format code {
-  padding: 0 0.15rem;
-  border-radius: 0.2rem;
-  background: var(--btn-bg-hover);
-  font-size: 0.95em;
-}
-
 .replay-demos { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .replay-actions { display: flex; align-items: center; flex-direction: row-reverse; flex-wrap: wrap; gap: 0.5rem; }
 .replay-demos button,
