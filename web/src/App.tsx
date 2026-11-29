@@ -100,6 +100,10 @@ function App() {
               flies to, for as long as replay mode is on. */}
           <ReplaySubtitles socket={socket} />
           <TranscriptReplay socket={socket} />
+          {/* The same strip the live canvas opens with, drawn from a stand-in
+              level since replay mode never opens the microphone. It leaves on
+              the same cue: the first topic title. */}
+          <Waveform stream={null} simulate retire={topicTitle !== ''} />
         </>
       ) : (
         <>

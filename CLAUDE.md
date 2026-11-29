@@ -309,12 +309,18 @@ and must be ignored for gap detection.
   `unknown_viz`, `invalid_message`) are sent only to it, `ephemeral: true`. STT is chosen with
   `STT_DRIVER` (gradium | script | off); allowed browser origins with `WS_ORIGINS` (which
   `run-local.sh` widens to the port the web container got, so a busy 5173 still connects).
-- React **Replay** (`/?replay=1`) opens a canvas with the mic off. Timed scripts run on the live
+- React **Replay** (`/?replay=1`) opens a canvas with the mic off and one dialog over it
+  (`ui/TranscriptReplay.tsx`): a demo conversation, a paste (which plays at once) or a typed script
+  plus Play. It is a one-shot — the first `playing` status closes it for good, and only a reload
+  brings it back; a rejected script (`replay_invalid`/`replay_busy`) keeps it up with the reason.
+  The waveform fills the middle of a replay canvas as it does a live one, drawn from a stand-in
+  level (`Waveform` `simulate`) since there is no mic, and retiring on the same cue — the first
+  topic title. The dialog sits in the lower half so the strip keeps the middle.
+  Timed scripts run on the live
   server and append final segments through `Loop.AddSegment`. Replay and audio share a session input
-  slot. Stopping or disconnecting cancels future lines. Progress replies are private and ephemeral.
+  slot. Disconnecting cancels future lines. Progress replies are private and ephemeral.
   While a script plays, each committed line goes up as a subtitle across the foot of the canvas
-  (`ui/ReplaySubtitles.tsx`, fed by the session's own `transcript` events) and the replay panel
-  collapses out of its way; the band is reserved from the camera through `cameraBottomInsetAtom`,
+  (`ui/ReplaySubtitles.tsx`, fed by the session's own `transcript` events); the band is reserved from the camera through `cameraBottomInsetAtom`,
   which shortens the view every fit and flight works in, so a focused slide is framed above the
   words rather than behind them. Nothing reserves it on the live canvas.
   A `[+1.5s]`-stamped line is committed exactly as written; an unstamped one is paced as speech

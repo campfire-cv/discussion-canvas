@@ -1,65 +1,160 @@
-.replay-panel,
-.replay-entry {
-  position: absolute;
-  bottom: 1rem;
-  z-index: 12;
+/* The replay dialog: what a replay-mode page opens with, and the only thing it
+   asks for. Centred on the blank canvas rather than parked in a corner — it is
+   the page's one question, and it is gone the moment playback answers it.
+
+   Same materials as the session rail: a hairline, a translucent blurred fill,
+   quiet type, and text-only controls that only show a fill under the pointer. */
+.replay-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 14;
+  display: grid;
+  /* Centred across, and in the lower half: the middle of the page belongs to
+     the waveform (`waveform.css`), which fills a replay canvas exactly as it
+     fills a live one until the first topic title arrives. */
+  align-items: end;
+  justify-items: center;
+  padding-bottom: 2.5rem;
+  /* The canvas keeps the rest of the window: only the card takes events. */
+  pointer-events: none;
+}
+
+.replay-dialog {
+  width: min(28rem, calc(100% - 3rem));
+  /* Never up into the strip's half of the window; it scrolls instead. */
+  max-height: calc(50% - 4rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 0.85rem;
+  display: grid;
+  gap: 0.6rem;
+
   border: 1px solid var(--btn-border);
-  border-radius: 0.6rem;
-  background: var(--btn-bg);
+  border-radius: 0.9rem;
+  background: color-mix(in srgb, var(--btn-bg) 90%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 10%);
   color: var(--btn-fg);
-  font-size: 0.875rem;
+
+  pointer-events: auto;
+  animation: replay-dialog-in 200ms ease-out both;
 }
 
-.replay-entry {
-  right: 1rem;
-  padding: 0.4rem 0.75rem;
+/* Sent, waiting on the server's first status: the card is inert and reads that
+   way, without moving or resizing. */
+.replay-dialog[aria-busy='true'] { opacity: 0.6; }
+
+.replay-dialog-head {
+  margin: 0;
+  padding: 0 0.15rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.5;
 }
 
-.replay-panel {
-  left: 1rem;
-  width: min(26rem, calc(100% - 2rem));
-  max-height: calc(100% - 5rem);
-  overflow: auto;
+/* The demo conversations, as rows rather than chips: same shape and hover as a
+   canvas in the session rail, so they read as things to pick, not buttons. */
+.replay-demos {
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.1rem;
+  list-style: none;
 }
 
-.replay-panel:not([open]) { width: max-content; }
-.replay-panel summary { padding: 0.5rem 0.75rem; cursor: pointer; font-weight: 600; }
-.replay-panel summary span { font-weight: 400; }
-.replay-panel .replay-body { display: grid; gap: 0.5rem; padding: 0.3rem 0.5rem; }
-.replay-panel .replay-body p { margin: 0; }
-.replay-panel textarea {
+.replay-demos button {
   width: 100%;
-  padding: 0.3rem;
-  border: 1px solid var(--btn-border);
-  resize: none;
-  border-radius: 0.35rem;
-  background: var(--canvas-bg);
+  padding: 0.3rem 0.5rem;
+  border: 0;
+  border-radius: 0.4rem;
+  background: none;
+  color: inherit;
   font: inherit;
+  font-size: 0.8125rem;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.replay-dialog textarea {
+  width: 100%;
+  padding: 0.45rem 0.5rem;
+  border: 1px solid var(--btn-border);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--canvas-bg) 70%, transparent);
+  color: inherit;
+  font: inherit;
+  font-size: 0.8125rem;
+  line-height: 1.5;
   resize: vertical;
 }
 
-.replay-demos { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.replay-actions { display: flex; align-items: center; flex-direction: row-reverse; flex-wrap: wrap; gap: 0.5rem; }
-.replay-demos button,
-.replay-actions button {
-  padding: 0.1rem 0.5rem;
-  border: 1px solid var(--btn-border);
-  border-radius: 0.35rem;
-  cursor: pointer;
-}
-.replay-demos button:disabled,
-.replay-actions button:disabled { opacity: 0.55; cursor: default; }
-.replay-demos button:enabled:hover,
-.replay-actions button:enabled:hover,
-.replay-entry:hover { background: var(--btn-bg-hover); }
+.replay-dialog textarea::placeholder { opacity: 0.4; }
 
-.replay-entry:has(+ .replay-panel) { top: 1rem; bottom: auto; }
+.replay-dialog textarea:focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--btn-fg) 45%, transparent);
+  outline-offset: -1px;
+}
+
+.replay-dialog-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.replay-dialog-foot p {
+  margin: 0;
+  font-size: 0.75rem;
+  opacity: 0.45;
+}
+
+.replay-dialog-foot button {
+  flex: none;
+  padding: 0.25rem 0.7rem;
+  border: 1px solid var(--btn-border);
+  border-radius: 0.4rem;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.replay-dialog button:enabled:hover { background: var(--btn-bg-hover); }
+.replay-dialog button:disabled { opacity: 0.4; cursor: default; }
+
+.replay-dialog button:focus-visible {
+  outline: 2px solid var(--btn-fg);
+  outline-offset: -2px;
+}
+
+.replay-dialog-error {
+  margin: 0;
+  padding: 0 0.15rem;
+  font-size: 0.75rem;
+  opacity: 0.7;
+}
+
+@keyframes replay-dialog-in {
+  from { opacity: 0; transform: translateY(0.4rem); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .replay-dialog { animation: none; }
+}
 
 /* Subtitles: the replayed line the agent has just been given, centred across
    the foot of the canvas like film subtitles, one line at a time. Click-through
-   — it sits over the canvas, which is still pannable underneath — and under the
-   replay panel's z-index, so the two never argue over the same pixels when the
-   panel is open on a narrow window.
+   — it sits over the canvas, which is still pannable underneath — The dialog that
+   started the playback is gone by the time the first line lands, so the two
+   never share the window.
 
    The camera keeps this band clear while replay mode is on; the reserve is the
    number in `ReplaySubtitles.tsx`, so this rule and that constant move

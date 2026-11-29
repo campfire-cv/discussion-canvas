@@ -107,14 +107,16 @@ An HTML announcement can emit `page.title` before the HTML and its images arrive
 ## Transcript replay
 
 Open **Replay mode** from the mic corner or visit `/?replay=1` for a fresh canvas with the mic
-off. Choose a preset or paste a script and select **Play**. Replay appends final segments
-through the same agent loop as live speech, and the canvas shows them as subtitles.
+off. The page opens with one dialog: pick a demo conversation, paste a script (a paste starts it
+at once), or type one and select **Play**. Replay appends final segments through the same agent
+loop as live speech, and the canvas shows them as subtitles. The dialog closes for good as soon as
+the server reports playback; a script the server rejects keeps the dialog up with the reason.
 
 A `[+Xs]` stamp delays a line relative to the previous scripted line and commits its text
 as one segment. The server paces unstamped text at about 0.45 seconds per word, with a
 minimum 1.5 seconds per segment. Long lines are split into segments of up to 15 words and
-90 characters, preferring sentence and clause breaks. **Stop** or disconnecting cancels pending
-segments. **New replay** opens a fresh session.
+90 characters, preferring sentence and clause breaks. A closed connection cancels pending
+segments. Reload `/?replay=1` for another run.
 
 ## Mic audio
 

@@ -5,22 +5,27 @@ import './replay.css'
 
 const replayErrors = new Set(['replay_invalid', 'replay_busy', 'replay_failed'])
 
-type Playback =
-  | { state: 'idle' | 'starting' }
-  | ReplayStatusPayload
-  | { state: 'error'; message: string }
-
+/**
+ * The one dialog of replay mode: pick a demo conversation, or paste one in, and
+ * the canvas takes it from there.
+ *
+ * It is a one-shot. Playback puts the lines up as subtitles across the foot of
+ * the canvas (`ReplaySubtitles`) and the slides draw behind them, so the moment
+ * the server says it is playing the dialog goes for good — there is nothing
+ * left to ask and nothing to keep in the corner. Another run means another
+ * page: `/?replay=1` again.
+ *
+ * Until then it stays: a script the server rejects (bad stamp, session already
+ * busy) leaves the dialog up with the reason, so the paste can be fixed where
+ * it was typed.
+ */
 export function TranscriptReplay({ socket }: { socket: WebSocket | null }) {
   const [script, setScript] = useState('')
-  const [playback, setPlayback] = useState<Playback>({ state: 'idle' })
-  const playing = playback.state === 'starting' || playback.state === 'playing'
-
-  // The panel gets out of the way while a script plays and comes back when it
-  // stops: playback puts the lines up as subtitles across the foot of the
-  // canvas (`ReplaySubtitles`), which is where an open panel would otherwise be
-  // sitting. Moved only by the start and the end of a playback, so reopening it
-  // by hand mid-script sticks.
-  const [panelOpen, setPanelOpen] = useState(true)
+  // Sent and waiting on the server's first status. The dialog stays up, inert,
+  // so a rejection can still be shown in it.
+  const [sent, setSent] = useState(false)
+  const [done, setDone] = useState(false)
+  const [error, setError] = useState('')
 
   useEffect(() => {
     if (!socket) return
@@ -34,21 +39,20 @@ export function TranscriptReplay({ socket }: { socket: WebSocket | null }) {
       }
       if (event.type === 'transcript.replay.status') {
         const status = event.payload as ReplayStatusPayload
-        setPlayback(status)
-        if (status.state !== 'playing') setPanelOpen(true)
+        if (status.state === 'playing') setDone(true)
       } else if (event.type === 'error') {
-        const error = event.payload as ErrorPayload
-        if (replayErrors.has(error.code)) {
-          setPlayback({ state: 'error', message: error.message })
-          setPanelOpen(true)
+        const payload = event.payload as ErrorPayload
+        if (replayErrors.has(payload.code)) {
+          setError(payload.message)
+          setSent(false)
         }
       }
     }
     const onClose = () => {
-      setPlayback((current) => current.state === 'playing' || current.state === 'starting'
-        ? { state: 'error', message: 'Playback stopped when the connection closed.' }
-        : current)
-      setPanelOpen(true)
+      setSent((pending) => {
+        if (pending) setError('The connection closed before playback started.')
+        return false
+      })
     }
     socket.addEventListener('message', onMessage)
     socket.addEventListener('close', onClose)
@@ -58,76 +62,65 @@ export function TranscriptReplay({ socket }: { socket: WebSocket | null }) {
     }
   }, [socket])
 
-  function play(script: string) {
-    if (!script.trim() || playing || socket?.readyState !== WebSocket.OPEN) return
-    const message: ClientMessage = { type: 'transcript.replay.start', script }
+  function play(text: string) {
+    if (!text.trim() || sent || socket?.readyState !== WebSocket.OPEN) return
+    const message: ClientMessage = { type: 'transcript.replay.start', script: text }
     const frame = JSON.stringify(message)
     if (new TextEncoder().encode(frame).byteLength > 1024 * 1024) {
-      setPlayback({ state: 'error', message: 'This script is too large. Paste a shorter excerpt.' })
+      setError('This script is too large. Paste a shorter excerpt.')
       return
     }
     socket.send(frame)
-    setPlayback({ state: 'starting' })
-    setPanelOpen(false)
+    setError('')
+    setSent(true)
   }
 
-  function stop() {
-    if (socket?.readyState !== WebSocket.OPEN) return
-    const message: ClientMessage = { type: 'transcript.replay.stop' }
-    socket.send(JSON.stringify(message))
-  }
+  if (done) return null
 
-  let status = ''
-  switch (playback.state) {
-    case 'starting': status = 'Starting replay…'; break
-    // Segments, not lines: a long pasted line is several of them (see
-    // `parseReplay`), so counting "lines" would not match what was pasted.
-    case 'playing': status = `Playing · ${playback.completed} of ${playback.total} segments`; break
-    case 'finished': status = `Played ${playback.total} segments`; break
-    case 'stopped': status = `Stopped after ${playback.completed} of ${playback.total} segments`; break
-  }
+  const ready = Boolean(socket) && !sent
 
   return (
-    <>
-      <a className='replay-entry' href='/'>Live canvas</a>
-      <details
-        className='replay-panel'
-        open={panelOpen}
-        onToggle={(event) => setPanelOpen(event.currentTarget.open)}
-      >
-        <summary>Transcript replay{playing && <span> · Playing</span>}</summary>
-        <div className='replay-body'>
-          <div className='replay-demos'>
-            {demoTranscripts.map((demo) => (
-              <button
-                key={demo.name}
-                type='button'
-                onClick={() => play(demo.script)}
-                disabled={!socket || playing}
-              >
+    <div className='replay-layer'>
+      <div className='replay-dialog' role='dialog' aria-label='Transcript replay' aria-busy={sent}>
+        <p className='replay-dialog-head'>Transcript replay</p>
+        <ul className='replay-demos'>
+          {demoTranscripts.map((demo) => (
+            <li key={demo.name}>
+              <button type='button' onClick={() => play(demo.script)} disabled={!ready}>
                 {demo.name}
               </button>
-            ))}
-          </div>
-          <textarea
-            id='replay-script'
-            aria-label='Transcript'
-            value={script}
-            onChange={(event) => setScript(event.target.value)}
-            readOnly={playing}
-            rows={6}
-            spellCheck={false}
-            placeholder={'A: We have seven days in Japan.\nB: When do the cherry blossoms peak?\n\n[+1.5s] A: Optional — stage a line to the second.'}
-          />
-          <div className='replay-actions justify-between'>
-            <button type='button' onClick={() => play(script)} disabled={!socket || !script.trim() || playing}>Play</button>
-            {playing && <button type='button' onClick={stop}>Stop</button>}
-            <a href='/?replay=1'>New replay</a>
-          </div>
-          {status && <p role='status'>{status}</p>}
-          {playback.state === 'error' && <p role='alert'>{playback.message}</p>}
+            </li>
+          ))}
+        </ul>
+        <textarea
+          id='replay-script'
+          aria-label='Transcript'
+          value={script}
+          onChange={(event) => setScript(event.target.value)}
+          // A pasted conversation is the whole input, so it starts there and
+          // then: nothing else to say about it, and the dialog is on its way
+          // out either way.
+          onPaste={(event) => {
+            const pasted = event.clipboardData.getData('text')
+            if (!pasted.trim()) return
+            event.preventDefault()
+            setScript(pasted)
+            play(pasted)
+          }}
+          readOnly={sent}
+          rows={5}
+          spellCheck={false}
+          autoFocus
+          placeholder={'Paste a conversation to play it.\n\nA: We have seven days in Japan.\nB: When do the cherry blossoms peak?\n\n[+1.5s] A: Or stage a line to the second.'}
+        />
+        <div className='replay-dialog-foot'>
+          <div></div>
+          <button type='button' onClick={() => play(script)} disabled={!ready || !script.trim()}>
+            Play
+          </button>
         </div>
-      </details>
-    </>
+        {error && <p className='replay-dialog-error' role='alert'>{error}</p>}
+      </div>
+    </div>
   )
 }

@@ -141,6 +141,58 @@ const CURVE = 0.7
 const FADE_MS = 520
 
 /**
+ * Replay mode has no microphone, but the blank page still wants the strip that
+ * fills it on the live canvas — so the level is played rather than heard.
+ *
+ * It is built to come out of the same pipeline as the real thing: an amplitude
+ * in the range a `getUserMedia` stream reads at, left to the gate, the noise
+ * tracking and the auto-gain below exactly as a microphone would be. What it
+ * draws is speech shaped: phrases of a second and a half to three seconds
+ * separated by short pauses, syllables inside them at 3.6–5.8 Hz (the bar
+ * cadence is 60 ms, so the dip between two syllables still reads as a dip),
+ * each syllable a different height, and room tone under the pauses so the
+ * floor has something to settle on.
+ *
+ * Deliberately not seeded: it is scenery, and nothing compares two runs of it.
+ */
+function speechStandIn() {
+  /** Room tone, and the loudest a syllable gets — both plain RMS. */
+  const ROOM = 0.03
+  const VOICE = 0.26
+
+  // `until` behind the first frame's timestamp, so the first call flips this
+  // to speaking: the strip is alive from the moment the page opens rather than
+  // after an opening pause.
+  let speaking = false
+  let until = 0
+  let rate = 4.5
+  // Phrase loudness: some sentences are said harder than others.
+  let force = 1
+
+  return (now: number) => {
+    if (now >= until) {
+      speaking = !speaking
+      until = now + (speaking ? 1500 + Math.random() * 1700 : 350 + Math.random() * 700)
+      rate = 3.6 + Math.random() * 2.2
+      force = 0.7 + Math.random() * 0.45
+    }
+    // Breathing room tone, so the pauses are not digitally silent.
+    const room = ROOM * (0.7 + 0.3 * Math.sin(now / 900))
+    if (!speaking) return room
+
+    // One hump per syllable: the fractional part of the count is the envelope,
+    // and the whole part picks the height, which keeps it steady for the whole
+    // of that syllable instead of flickering frame to frame.
+    const count = (rate * now) / 1000
+    const nth = Math.floor(count)
+    const wobble = Math.abs(Math.sin(nth * 12.9898) * 43758.5453) % 1
+    const height = 0.45 + 0.55 * wobble
+    const envelope = Math.pow(Math.sin(Math.PI * (count - nth)), 0.65)
+    return room + VOICE * force * height * envelope
+  }
+}
+
+/**
  * Mirrored bars, oldest on the left. Everything is integer device pixels: a
  * few-px bar on a half-pixel boundary turns into two blurred columns.
  *
@@ -237,7 +289,9 @@ function sizeToBox(canvas: HTMLCanvasElement) {
  * it runs: the loop talks to the canvas directly through the effect's locals.
  *
  * With no stream it still paints the idle row of dots, so the widget is there
- * while the permission prompt is up.
+ * while the permission prompt is up. With `simulate` it draws a stand-in level
+ * instead of a heard one, which is how replay mode — no microphone, same blank
+ * page — gets the same strip.
  *
  * It only ever has the one placement, the middle of an empty canvas: the strip
  * is what fills the blank page while the conversation has nothing to show yet,
@@ -253,9 +307,15 @@ function sizeToBox(canvas: HTMLCanvasElement) {
 export function Waveform({
   stream,
   retire = false,
+  simulate = false,
 }: {
   stream: MediaStream | null
   retire?: boolean
+  /**
+   * Draw a stand-in level instead of listening (`speechStandIn`). Replay mode,
+   * where there is no microphone to read but the same blank page to fill.
+   */
+  simulate?: boolean
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   // Set when the fade has finished. Separate from `retire` because the element
@@ -314,7 +374,14 @@ export function Waveform({
     let audio: AudioContext | null = null
     let source: MediaStreamAudioSourceNode | null = null
 
-    if (stream && stream.getAudioTracks().length > 0) {
+    // The one reading everything below works from: amplitude right now, on the
+    // scale a `getUserMedia` stream delivers. Null means there is nothing to
+    // read and the strip stays on its idle row of dots.
+    let amplitude: ((now: number) => number) | null = null
+
+    if (simulate) {
+      amplitude = speechStandIn()
+    } else if (stream && stream.getAudioTracks().length > 0) {
       audio = new AudioContext()
       const analyser = audio.createAnalyser()
       // 1024 samples is ~21 ms at 48 kHz: enough to average honestly, small
@@ -333,6 +400,21 @@ export function Waveform({
       void audio.resume().catch(() => {})
 
       const samples = new Uint8Array(analyser.fftSize)
+      amplitude = () => {
+        analyser.getByteTimeDomainData(samples)
+        let sum = 0
+        for (let i = 0; i < samples.length; i++) {
+          const v = (samples[i] - 128) / 128
+          sum += v * v
+        }
+        // RMS, not peak: peak slams to full height on any transient, while RMS
+        // tracks loudness as it is heard and gives the bars their shape.
+        return Math.sqrt(sum / samples.length)
+      }
+    }
+
+    if (amplitude) {
+      const read = amplitude
       let peak = GATE_MIN * PEAK_HEADROOM
       // Negative until the first bar seeds it, so the floor starts from a real
       // reading of this microphone rather than a guess. Seeding on speech is
@@ -362,15 +444,7 @@ export function Waveform({
 
         // Sampled every frame, so a consonant landing between two bars still
         // registers in the one that is filling.
-        analyser.getByteTimeDomainData(samples)
-        let sum = 0
-        for (let i = 0; i < samples.length; i++) {
-          const v = (samples[i] - 128) / 128
-          sum += v * v
-        }
-        // RMS, not peak: peak slams to full height on any transient, while RMS
-        // tracks loudness as it is heard and gives the bars their shape.
-        const rms = Math.sqrt(sum / samples.length)
+        const rms = read(now)
         if (rms > slotMax) slotMax = rms
 
         if (now >= nextPush) {
@@ -420,7 +494,7 @@ export function Waveform({
       source?.disconnect()
       void audio?.close().catch(() => {})
     }
-  }, [stream, gone])
+  }, [stream, simulate, gone])
 
   if (gone) return null
 
