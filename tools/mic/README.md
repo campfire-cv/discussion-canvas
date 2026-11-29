@@ -3,6 +3,9 @@
 Uses the real API (`POST /api/sessions` + the session WebSocket), so it tests the same path as
 the browser. Prints live captions, final transcript lines, topics and visualizations.
 
+The server now checks the session owner cookie on WebSocket upgrades. The terminal client
+currently omits that cookie. Use `/dev/mic` on the Go server for a microphone check.
+
 ```bash
 # 1. start the server with speech-to-text (repo root)
 docker compose up --build            # or: (cd server && go run ./cmd/server) with Mongo running
@@ -22,4 +25,3 @@ go run . -wav talk.wav                            # play a PCM16 mono 24 kHz WAV
   80 ms frames, silence included. Ctrl-C sends `audio.stop` and waits for the last lines.
 - Its own Go module because capture uses cgo (`github.com/gen2brain/malgo`, miniaudio), which
   the distroless server image can't have. Needs a C compiler (Xcode Command Line Tools on macOS).
-- Watch the same session in a browser at `http://localhost:8080/dev/mic?session=<id>`.

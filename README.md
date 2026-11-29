@@ -41,7 +41,7 @@ WebSocket. MongoDB and local image assets persist in named Docker volumes.
 
 - **Speak live.** Allow microphone access and start talking. The upper-right control pauses
   and resumes listening. The lower-right overview opens any slide, and the left edge opens
-  recent canvases.
+  recent canvases from the same browser profile and host.
 - **Replay a transcript.** Open [Replay mode](http://localhost:5173/?replay=1), choose a preset
   or paste a script such as the [Campfire pitch transcript](transcripts/campfire-pitch.txt), and
   play it. The mic stays off and the transcript appears as subtitles while the agent works.

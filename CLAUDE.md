@@ -61,6 +61,8 @@ updates so the agent can focus, replace, or remove it later.
     with no topics and no viz), `DELETE /api/sessions/{id}` removes one with everything on it
     (children first, then the session doc, on a context detached from the request; stops its live
     loop and drops the cached engine), and `POST /api/sessions` collects leftovers — see Housekeeping.
+    The host-only `dc_owner` cookie identifies the caller for the listing, session and document
+    routes, and WebSocket upgrade (`api/owner.go`). Only its SHA-256 is persisted on the session.
 - `web/` — React + TypeScript + Vite. Standalone SVG assets display via `<img>`.
   `src/viz/` uses D3 to lay out infographic JSON and React to render the SVG, including F13 images.
   `src/ui/SessionRail.tsx` is the left-edge hairline that expands on hover into the recent canvases,
@@ -123,6 +125,10 @@ updates so the agent can focus, replace, or remove it later.
 | `generate_infographic(topic_id, title, prompt, design_brief?, hero_prompt?, viz_id?, edit?)` | Publish structured JSON for D3, then draw every F13 illustration at once (lead first in launch order), publishing each as it finishes. All illustrations are SVG (F13 `photo` is not used). Edits reuse unchanged assets and keep the visualization id. Stored pictures go on the page unchanged: `hero_asset_id` leads with one, `images` (`asset_id` + `caption`) offers them to the planner as `document_images`, whose icons carry the prompt `asset:a_…` and are bound to the asset instead of drawn (`mcp/document_images.go`; an `asset:` icon the page wasn't given is dropped). An icon may name a brand's Simple Icons slug (`logo`): the job fetches the real logo (`internal/logo`, `LOGO_URL`, default `https://cdn.simpleicons.org`, `off` to disable; padded, sanitized, stored as an asset with prompt `logo:<slug>`) instead of calling F13, and draws the icon's `prompt` when the brand has none. With `hero_prompt` the lead illustration starts drawing at once, in parallel with layout planning (`Plan.SetHero`), instead of waiting for the plan. Logs `infographic planned` (ms, revised) and `infographic layout published` (plan_ms). At most 20 new drawings per page, hero included (`Plan.CapIllustrations`); F13 runs ≤ `F13_MAX_CONCURRENT` (6) requests at once per key and heroes move ahead of item requests (`svggen.Request.Priority`); the rest is FIFO, except that retries go first, oldest request (so oldest slide) first. |
 
 Implemented in `server/internal/mcp`; the agent loop sets `agent.status` (researching / visualizing) per tool call.
+
+Infographic item icons can specify a Simple Icons slug. The server fetches the logo through
+`internal/logo` and stores it as a session SVG asset. `LOGO_URL=off` disables lookup; missing
+or unavailable logos fall back to the icon's drawing prompt.
 
 **Async SVG generation.** Drawing takes up to a minute, so `generate_svg` doesn't block the agent
 turn: the handler creates a placeholder viz (`Engine.CreatePendingViz`, data `{}`) or flags an
@@ -429,8 +435,7 @@ Docker notes: `server/Dockerfile` builds `./cmd/server` into a distroless image 
 (cd server && go run ./cmd/transcript-sim -script cmd/transcript-sim/testdata/dogs.txt)
 (cd server && go run ./cmd/transcript-sim -serve :8090)  # browser bench
 (cd server && go run ./cmd/stt -o talk.txt talk.wav)     # audio → transcript file
-# live microphone into a running server: browser → http://localhost:8080/dev/mic, or terminal:
-(cd tools/mic && go run . -server http://localhost:8080)   # own module (cgo, miniaudio); -list, -device N
+# Live microphone into a running server: http://localhost:8080/dev/mic
 npm --prefix web ci
 npm --prefix web run dev       # frontend (Vite)
 ```

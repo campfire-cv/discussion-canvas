@@ -4,6 +4,15 @@ The React app calls `/api` and `/ws` on its own origin. In development Vite prox
 See the [OpenAPI spec](../api/openapi.yaml) for message and payload schemas and the
 [web README](../web/README.md) for the client code layout.
 
+## Session ownership
+
+The server sets a host-only, HttpOnly `dc_owner` cookie when a client first creates a session.
+Same-origin browser requests carry it automatically. Other clients need to retain the cookie
+and send it with session requests, document requests, and the WebSocket upgrade. The session
+list contains only the caller's canvases. An unknown session ID and a session owned by a
+different cookie both return `404` on these routes. Sessions created before ownership was
+recorded are also inaccessible through these routes.
+
 ## REST
 
 | Call | Use |
@@ -90,6 +99,7 @@ The React canvas keeps camera navigation local. The agent bench has its own focu
   `hero_icon_id` refer to entries in `data.icons`. Pending slots display skeletons. Each completed
   slot updates independently in `viz.updated` and loads its URL through SVG `<image>`. A failed
   slot falls back to a monogram. The overall slide can become ready with individual failed slots.
+  Brand icons from Simple Icons use the same slot and asset URL as generated illustrations.
 
 The [agent test bench](../server/cmd/transcript-sim/README.md) also renders HTML pages.
 An HTML announcement can emit `page.title` before the HTML and its images arrive.
@@ -126,4 +136,4 @@ live audio. When the buffer fills, it drops the oldest audio and reports the cou
 
 For a standalone mic check, open `/dev/mic` on the Go server. It creates a session, or joins
 one with `?session=s_…`, and shows transcript and agent events. Set `DEV_PAGES=false` to disable
-the page. For a terminal client, see [`tools/mic`](../tools/mic/README.md).
+the page.
