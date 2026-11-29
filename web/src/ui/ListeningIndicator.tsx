@@ -10,19 +10,22 @@ const LABELS: Record<MicStatus, string> = {
 }
 
 const ACTIONS: Record<MicStatus, string> = {
-  requesting: 'Stop recording',
-  listening: 'Stop recording',
+  requesting: 'Pause recording',
+  listening: 'Pause recording',
   off: 'Start recording',
   denied: 'Start recording',
   unavailable: 'Start recording',
 }
 
 /**
- * Top-right status light, and the switch for the microphone: red and pulsing
- * while the mic is live, a still red circle when it is off (a record button
- * waiting to be pressed), a flat grey dot while it is being asked for.
- * Clicking it starts or stops recording. No visible text — the status is
- * announced to screen readers only.
+ * Top-right status light, and the switch for the microphone. Two states that
+ * look nothing alike, because they are a toggle and a glance has to tell them
+ * apart: a red dot breathing inside an expanding halo while the mic is live,
+ * and a pause glyph in ink — two bars, nothing moving behind them — when it is
+ * off. Shape, colour and motion all change together, so neither state leans on
+ * the animation alone. A faint, flat dot while access is being asked for.
+ * Clicking it starts or pauses recording on the same session. No visible text
+ * — the status is announced to screen readers only.
  */
 export function ListeningIndicator({
   status,
@@ -39,7 +42,7 @@ export function ListeningIndicator({
       onClick={onToggle}
       aria-pressed={live}
       aria-label={ACTIONS[status]}
-      title={`${LABELS[status]} — click to ${live ? 'stop' : 'start'}`}
+      title={`${LABELS[status]} — click to ${live ? 'pause' : 'start'}`}
     >
       <span className="mic-ring" />
       <span className="mic-dot" />

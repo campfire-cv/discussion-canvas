@@ -37,20 +37,42 @@
   border-radius: 50%;
 }
 
-/* Off: a solid red circle — the record button, waiting to be pressed. Still
-   and silent, which is what tells it apart from the live dot's pulse. */
+/* Off: a pause glyph in ink — two bars, no disc, nothing moving behind it.
+   Shape, colour and stillness all separate it from the live red dot, so it
+   stays legible at 16 px and with animation turned off. */
 .mic--off .mic-dot {
-  background: var(--mic-live);
-  box-shadow: 0 0 0 1px var(--canvas-bg);
+  background: none;
+  box-shadow: none;
+}
+
+.mic--off .mic-dot::before,
+.mic--off .mic-dot::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 3px;
+  border-radius: 1px;
+  background: var(--mic-pause);
+}
+
+.mic--off .mic-dot::before {
+  left: 3px;
+}
+
+.mic--off .mic-dot::after {
+  right: 3px;
 }
 
 .mic:hover .mic-dot {
   box-shadow: 0 0 0 1px var(--canvas-bg), 0 0 0 4px color-mix(in srgb, var(--mic-idle) 28%, transparent);
 }
 
-.mic--listening:hover .mic-dot,
+/* Nothing on hover: there is no disc for a ring to sit around, and a halo in
+   empty space read as a stray circle. The pointer is the affordance. Stated
+   rather than left out, because the rule above would otherwise draw one. */
 .mic--off:hover .mic-dot {
-  box-shadow: 0 0 0 1px var(--canvas-bg), 0 0 0 4px color-mix(in srgb, var(--mic-live) 28%, transparent);
+  box-shadow: none;
 }
 
 .mic-dot {
@@ -67,6 +89,10 @@
   background: var(--mic-live);
   box-shadow: 0 0 0 1px var(--canvas-bg);
   animation: mic-breathe 1.9s ease-in-out infinite;
+}
+
+.mic--listening:hover .mic-dot {
+  box-shadow: 0 0 0 1px var(--canvas-bg), 0 0 0 4px color-mix(in srgb, var(--mic-live) 28%, transparent);
 }
 
 .mic--listening .mic-ring {
