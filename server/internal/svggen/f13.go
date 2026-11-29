@@ -80,7 +80,9 @@ type F13 struct {
 	// MaxConcurrent bounds the requests in flight; 0 = DefaultF13MaxConcurrent.
 	MaxConcurrent int
 
+	apiKeys       []string   // overrides APIKey when set
 	startMu       sync.Mutex // guards the request scheduler below
+	nextKey       int
 	nextStart     time.Time
 	inFlight      int
 	waiting       []*f13Waiter
@@ -90,14 +92,15 @@ type F13 struct {
 
 var _ Generator = (*F13)(nil)
 
-// New selects F13 when F13_API_KEY is configured, or Mock otherwise.
+// New selects F13 when credentials are configured, or Mock otherwise.
 func New(cfg config.Config) Generator {
-	if strings.TrimSpace(cfg.F13APIKey) == "" {
-		slog.Warn("F13_API_KEY is unset; svggen will use mock generator")
+	if !cfg.HasF13APIKey() {
+		slog.Warn("F13_API_KEYS and F13_API_KEY are unset; svggen will use mock generator")
 		return NewMock()
 	}
 	return &F13{
-		APIKey:        cfg.F13APIKey,
+		APIKey:        strings.TrimSpace(cfg.F13APIKey),
+		apiKeys:       slices.Clone(cfg.F13APIKeys),
 		BaseURL:       cfg.F13BaseURL,
 		MaxAssetBytes: cfg.AssetMaxBytes,
 		MaxConcurrent: cfg.F13MaxConcurrent,
@@ -301,12 +304,13 @@ func (f *F13) doAttempt(ctx context.Context, place f13Place, endpoint string, bo
 		return 0, "", nil, 0, fmt.Errorf("svggen: build request: %w", err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+f.APIKey)
 
-	if err := f.acquireSlot(ctx, place); err != nil {
+	apiKey, err := f.acquireSlot(ctx, place)
+	if err != nil {
 		return 0, "", nil, 0, fmt.Errorf("svggen: wait to start Espresso request: %w", err)
 	}
 	defer f.releaseSlot()
+	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 	start := time.Now()
 	resp, err := f.httpClient().Do(httpReq)
 	elapsed = time.Since(start)
@@ -348,6 +352,7 @@ func (p f13Place) before(q f13Place) bool {
 type f13Waiter struct {
 	place   f13Place
 	granted chan struct{}
+	apiKey  string // assigned before granted is closed
 }
 
 // takeTicket returns the caller's place in the request queue, once per Generate call.
@@ -358,14 +363,14 @@ func (f *F13) takeTicket() uint64 {
 	return f.waitSeq
 }
 
-// acquireSlot waits for a request slot: at most maxConcurrent requests are in flight,
-// their starts are f13RequestSpacing apart, and waiting requests start in
+// acquireSlot waits for a request slot and returns its API key. At most maxConcurrent
+// requests are in flight, their starts are f13RequestSpacing apart, and they start in
 // f13Place.before order. Espresso slows every drawing down when many run at once, so
 // item drawings queue here, a hero jumps the queue, and a retry jumps the hero.
 // The caller must releaseSlot once the request has finished.
-func (f *F13) acquireSlot(ctx context.Context, place f13Place) error {
+func (f *F13) acquireSlot(ctx context.Context, place f13Place) (string, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return "", err
 	}
 	w := &f13Waiter{place: place, granted: make(chan struct{})}
 	f.startMu.Lock()
@@ -375,19 +380,19 @@ func (f *F13) acquireSlot(ctx context.Context, place f13Place) error {
 
 	select {
 	case <-w.granted:
-		return nil
+		return w.apiKey, nil
 	case <-ctx.Done():
 	}
 	f.startMu.Lock()
 	defer f.startMu.Unlock()
 	if i := slices.Index(f.waiting, w); i >= 0 {
 		f.waiting = slices.Delete(f.waiting, i, i+1)
-		return ctx.Err()
+		return "", ctx.Err()
 	}
 	// Granted just as the context ended: hand the slot back.
 	f.inFlight--
 	f.dispatchLocked()
-	return ctx.Err()
+	return "", ctx.Err()
 }
 
 func (f *F13) releaseSlot() {
@@ -423,6 +428,11 @@ func (f *F13) dispatchLocked() {
 		f.waiting = slices.Delete(f.waiting, best, best+1)
 		f.inFlight++
 		f.nextStart = time.Now().Add(f13RequestSpacing)
+		w.apiKey = f.APIKey
+		if len(f.apiKeys) > 0 {
+			w.apiKey = f.apiKeys[f.nextKey]
+			f.nextKey = (f.nextKey + 1) % len(f.apiKeys)
+		}
 		close(w.granted)
 	}
 }
@@ -703,7 +713,7 @@ func classifyF13Error(status int, retryAfterHdr string, body []byte, now time.Ti
 	case http.StatusBadRequest:
 		action = "fix the request or adapter encoding"
 	case http.StatusUnauthorized:
-		action = "replace the invalid or expired F13_API_KEY"
+		action = "replace the invalid or expired key in F13_API_KEYS or F13_API_KEY"
 	case http.StatusNotFound:
 		action = "check the espresso model name and F13_BASE_URL"
 	case http.StatusRequestEntityTooLarge:

@@ -578,6 +578,7 @@ func TestF13RetryKeepsItsPlaceInQueue(t *testing.T) {
 	var (
 		mu    sync.Mutex
 		order []string
+		auth  []string
 		failA = true
 	)
 	arrived := make(chan string, 8)
@@ -593,6 +594,7 @@ func TestF13RetryKeepsItsPlaceInQueue(t *testing.T) {
 		}
 		mu.Lock()
 		order = append(order, name)
+		auth = append(auth, r.Header.Get("Authorization"))
 		fail := name == "reqA" && failA
 		if fail {
 			failA = false
@@ -608,7 +610,14 @@ func TestF13RetryKeepsItsPlaceInQueue(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	f := &F13{APIKey: "k", BaseURL: srv.URL, MaxConcurrent: 1, BaseBackoff: 50 * time.Millisecond}
+	g := New(config.Config{
+		F13APIKey:        "fallback-key",
+		F13APIKeys:       []string{"first-key", "second-key"},
+		F13BaseURL:       srv.URL,
+		F13MaxConcurrent: 1,
+	})
+	f := g.(*F13)
+	f.BaseBackoff = 50 * time.Millisecond
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	var wg sync.WaitGroup
@@ -654,6 +663,10 @@ func TestF13RetryKeepsItsPlaceInQueue(t *testing.T) {
 	defer mu.Unlock()
 	if got := strings.Join(order, ","); got != "reqA,reqA,reqB,reqC" {
 		t.Errorf("requests started in order %s, want reqA,reqA,reqB,reqC", got)
+	}
+	wantAuth := "Bearer first-key,Bearer second-key,Bearer first-key,Bearer second-key"
+	if got := strings.Join(auth, ","); got != wantAuth {
+		t.Errorf("authorization order = %q, want %q", got, wantAuth)
 	}
 }
 

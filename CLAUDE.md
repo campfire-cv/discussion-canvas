@@ -364,6 +364,8 @@ survives a reload.
   changes, so it updates without remounting.
 - Shared protocol types: keep Go structs and `web/src/ws/protocol.ts` in sync; change both in the same commit.
 - Secrets only via env (`.env`, see `.env.example`). Never log API keys or raw audio.
+- F13 rotates through comma-separated `F13_API_KEYS` in request start order, including retries.
+  `F13_API_KEY` is the single-key fallback. Request spacing and concurrency apply across the list.
 - Model id comes from `AGENT_MODEL` (default `gemini-3.8-flash`; client uses Gemini API v1, so preview-only models 404).
 
 ## Commands (fill in once scaffolded)

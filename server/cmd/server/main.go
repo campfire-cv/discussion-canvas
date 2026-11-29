@@ -119,7 +119,7 @@ func newLive(ctx context.Context, cfg config.Config, st store.Store, blobs blob.
 		}
 		htmlPlanner = agent.NewHTMLPlanner(planner)
 		infographicPlanner = agent.NewInfographicPlanner(planner)
-		if cfg.F13APIKey != "" {
+		if cfg.HasF13APIKey() {
 			generator = agent.NewSVGComposer(planner, rawGenerator)
 		}
 	}

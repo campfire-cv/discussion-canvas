@@ -14,14 +14,15 @@ Provider reference is the supplied *F13 Espresso API* guide (`f13-espresso-api.p
 | `F13_BASE_URL` | Defaults to `https://ls-espresso-openai-yezmxbhcwq-ew.a.run.app/v1` |
 | Generation | `POST {F13_BASE_URL}/chat/completions` |
 | Credential and model check | `GET {F13_BASE_URL}/models` |
-| Authentication | `Authorization: Bearer <F13_API_KEY>` |
+| Authentication | `Authorization: Bearer <selected key>` |
 | Content type | `application/json` |
 | `model` | `espresso`, the model supported by this endpoint |
 
-The guide calls the credential `ESPRESSO_API_KEY` in its examples. Use the existing `F13_API_KEY`
-configuration in Discussion Canvas. Calls originate on the server. When the key is unset, server
-wiring selects `svggen.Mock` and emits the existing configuration warning. The guide gives keys a
-48-hour lifetime and documents a limit of two requests per second shared by keys for the same email.
+Set `F13_API_KEYS` to a comma-separated list to rotate credentials in request start order, including
+retries. Whitespace around entries and empty entries are ignored. When the list is empty, the server
+uses `F13_API_KEY` if set and `svggen.Mock` otherwise. Calls originate on the server. The guide gives
+keys a 48-hour lifetime and documents a limit of two requests per second shared by keys for the same
+email. The 550 ms request spacing and `F13_MAX_CONCURRENT` apply across all configured keys.
 
 Send one `user` message with string content. Espresso uses only the last `user` message, with a
 limit of 8,000 characters. Requests are stateless. Type of illustration is conveyed in the text.
@@ -58,7 +59,7 @@ stays even rather than bursting). The renderer embeds the icons and places the f
 `viz.replaced` with `status: "ready"` when the SVG is stored (or `viz.updated` with `status: "failed"`
 and `status_detail` on error).
 
-The transcript simulator enables the composer with `GEMINI_API_KEY` and `F13_API_KEY`, using
+The transcript simulator enables the composer with `GEMINI_API_KEY` and either F13 key setting, using
 `gemini-3.6-flash` for composition. Explicit charts and diagrams with structured data continue to
 use the single-request path.
 
@@ -177,6 +178,7 @@ HTTP errors, transport errors, and cancellation to the caller.
 - Cover raw and fenced SVG, metadata extraction, malformed or oversized output, and the local
   fallback. Verify that every published asset passes the shared SVG checks.
 - Exercise `401`, `422`, `429` with `Retry-After`, `502`, `504`, and caller cancellation. Check that
-  each invocation sends at most one request and that a blank key uses the offline generator.
+  terminal failures send one request, retries rotate credentials, and missing credentials use the
+  offline generator.
 - Verify that a `422 unsupported_request` reaches the agent as a coded failure and that a separate
   tool call with a simpler prompt can recover without creating a visualization for the failed call.

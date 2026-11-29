@@ -161,7 +161,8 @@ context cancel, and domain filters.
 
 - Implement the [F13 Espresso API specification](f13-api.md). Render the drawing prompt as one
   user message and validate the SVG received in `choices[0].message.content` using WP2.
-- `svggen.New(cfg)`: `F13` if `F13_API_KEY` is set, else `Mock`.
+- `svggen.New(cfg)`: `F13` with the keys from `F13_API_KEYS` or the single-key fallback
+  `F13_API_KEY`, else `Mock`.
 - `agent.SVGComposer` uses Gemini to plan an illustrated comparison, calls Espresso for each icon,
   and renders one combined SVG through `svggen.RenderComparison`.
 

@@ -3,11 +3,12 @@ package config
 
 import (
 	"fmt"
-	"github.com/yoavschneider/discussion-canvas/server/internal/geocode"
 	"log/slog"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/yoavschneider/discussion-canvas/server/internal/geocode"
 )
 
 // Config holds all server configuration loaded from the environment.
@@ -19,7 +20,8 @@ type Config struct {
 	TavilyAPIKey  string
 	// GeocoderURL is the Nominatim server for map addresses; "off" disables geocoding.
 	GeocoderURL string
-	F13APIKey   string
+	F13APIKey   string   // fallback when F13APIKeys is empty
+	F13APIKeys  []string // comma-separated F13_API_KEYS, in rotation order
 	F13BaseURL  string
 	// F13MaxConcurrent bounds F13 requests in flight (F13_MAX_CONCURRENT; 0 = svggen's default).
 	F13MaxConcurrent int
@@ -60,6 +62,7 @@ func Load() (Config, error) {
 		TavilyAPIKey:      envOr("TAVILY_API_KEY", ""),
 		GeocoderURL:       envOr("GEOCODER_URL", "https://nominatim.openstreetmap.org"),
 		F13APIKey:         envOr("F13_API_KEY", ""),
+		F13APIKeys:        splitList(os.Getenv("F13_API_KEYS")),
 		F13BaseURL:        envOr("F13_BASE_URL", "https://ls-espresso-openai-yezmxbhcwq-ew.a.run.app/v1"),
 		F13MaxConcurrent:  envInt("F13_MAX_CONCURRENT", 0),
 		GradiumAPIKey:     envOr("GRADIUM_API_KEY", ""),
@@ -111,6 +114,11 @@ func Load() (Config, error) {
 	return cfg, nil
 }
 
+// HasF13APIKey reports whether the rotation list or single-key fallback is configured.
+func (c Config) HasF13APIKey() bool {
+	return len(c.F13APIKeys) > 0 || strings.TrimSpace(c.F13APIKey) != ""
+}
+
 // Validate returns human-readable warnings for missing optional credentials or
 // fallback modes (for example, mock research when TAVILY_API_KEY is unset).
 func (c Config) Validate() []string {
@@ -121,8 +129,8 @@ func (c Config) Validate() []string {
 	if c.TavilyAPIKey == "" {
 		warnings = append(warnings, "TAVILY_API_KEY is unset; research will use mock fixtures")
 	}
-	if c.F13APIKey == "" {
-		warnings = append(warnings, "F13_API_KEY is unset; svggen will use mock generator")
+	if !c.HasF13APIKey() {
+		warnings = append(warnings, "F13_API_KEYS and F13_API_KEY are unset; svggen will use mock generator")
 	}
 	switch {
 	case c.STTDriver == "gradium" && c.GradiumAPIKey == "":
@@ -145,7 +153,7 @@ func (c Config) LogValue() slog.Value {
 		slog.String("agent_thinking", c.AgentThinking),
 		slog.Bool("has_gemini_key", c.GeminiAPIKey != ""),
 		slog.Bool("has_tavily_key", c.TavilyAPIKey != ""),
-		slog.Bool("has_f13_key", c.F13APIKey != ""),
+		slog.Bool("has_f13_key", c.HasF13APIKey()),
 		slog.Bool("has_gradium_key", c.GradiumAPIKey != ""),
 		slog.String("stt_driver", c.STTDriver),
 		slog.String("port", c.Port),

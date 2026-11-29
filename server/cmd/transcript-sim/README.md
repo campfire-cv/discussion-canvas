@@ -13,7 +13,7 @@ without the mic / WebSocket path. Three inputs:
 
 ```bash
 cd server
-set -a; . ../.env; set +a                       # API keys (GEMINI_API_KEY, F13_API_KEY, TAVILY_API_KEY)
+set -a; . ../.env; set +a                       # Load API keys
 MONGO_URI= STORAGE_DRIVER=local ASSETS_DIR=/tmp/dc-assets \
   go run ./cmd/transcript-sim -serve :8090
 open http://localhost:8090/
@@ -38,7 +38,7 @@ Backends are picked per key; anything unset falls back to an offline fake, so it
 | Env var | Set | Unset |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | Gemini (`AGENT_MODEL`, default `gemini-3.8-flash`) | offline scripted model (reacts to the *Dogs* script) |
-| `F13_API_KEY` | real SVGs (+ Gemini planner for comparisons) | `svggen.Mock` placeholder SVGs |
+| `F13_API_KEYS` or `F13_API_KEY` | real SVGs (+ Gemini planner for comparisons) | `svggen.Mock` placeholder SVGs |
 | `TAVILY_API_KEY` | Tavily search | `research.Mock` (example.org results) |
 | `MONGO_URI` | MongoDB | in-memory store |
 
