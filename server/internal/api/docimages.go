@@ -25,6 +25,11 @@ const (
 	maxDocImageBytes  = 5 << 20 // per picture
 	minDocImageSide   = 48      // smaller ones are bullets, icons, rules
 	maxDocImagePixels = 25_000_000
+
+	// Aggregate bounds for the media entries of one .docx, which is a ZIP and
+	// so can expand far beyond its compressed size.
+	maxDocxCandidates = 4 * maxDocImages // entries decompressed; filtering keeps maxDocImages
+	maxDocxTotalBytes = 32 << 20         // decompressed bytes over all entries
 )
 
 // docImage is one picture found in a document, before it is stored.
@@ -113,7 +118,14 @@ func docxImages(data []byte) []docImage {
 	}
 	slices.SortFunc(files, func(a, b *zip.File) int { return naturalCompare(a.Name, b.Name) })
 	var out []docImage
+	opened, total := 0, 0 // entries decompressed so far, and the bytes they produced
 	for _, f := range files {
+		// Bound the work done for one document: the caller keeps at most
+		// maxDocImages pictures, so a bounded number of candidates and of
+		// decompressed bytes is enough, however many entries the archive has.
+		if opened >= maxDocxCandidates || total >= maxDocxTotalBytes {
+			break
+		}
 		if f.UncompressedSize64 > maxDocImageBytes {
 			continue
 		}
@@ -121,9 +133,12 @@ func docxImages(data []byte) []docImage {
 		if err != nil {
 			continue
 		}
-		b, err := io.ReadAll(io.LimitReader(rc, maxDocImageBytes+1))
+		opened++
+		limit := min(int64(maxDocImageBytes)+1, int64(maxDocxTotalBytes-total))
+		b, err := io.ReadAll(io.LimitReader(rc, limit))
 		rc.Close()
-		if err != nil {
+		total += len(b)
+		if err != nil || len(b) > maxDocImageBytes {
 			continue
 		}
 		ext := strings.ToLower(path.Ext(f.Name))
