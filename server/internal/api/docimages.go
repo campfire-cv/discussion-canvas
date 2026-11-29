@@ -30,6 +30,10 @@ const (
 	// so can expand far beyond its compressed size.
 	maxDocxCandidates = 4 * maxDocImages // entries decompressed; filtering keeps maxDocImages
 	maxDocxTotalBytes = 32 << 20         // decompressed bytes over all entries
+
+	// Bounds on the work done to find the pictures of one PDF.
+	maxPDFStreamMarkers   = 20_000 // `stream` markers examined
+	maxPDFImageCandidates = 10 * maxDocImages
 )
 
 // docImage is one picture found in a document, before it is stored.
@@ -196,19 +200,35 @@ var (
 func pdfImages(data []byte) []docImage {
 	var out []docImage
 	n := 0
-	for _, loc := range pdfStreamRe.FindAllIndex(data, -1) {
-		if len(out) >= 4*maxDocImages { // enough candidates; filtering keeps maxDocImages
+	// The work done for one file is bounded whatever the input looks like:
+	// markers are located lazily and never revisited (pos only moves forward),
+	// the number of markers examined and of image candidates attempted is
+	// capped, and a missing `endstream` ends the scan, since no later marker
+	// can have one either. Each byte is then scanned for `endstream` at most once.
+	pos, examined, attempts := 0, 0, 0
+	for pos < len(data) {
+		if len(out) >= 4*maxDocImages || examined >= maxPDFStreamMarkers || attempts >= maxPDFImageCandidates {
+			break // enough candidates; filtering keeps maxDocImages
+		}
+		loc := pdfStreamRe.FindIndex(data[pos:])
+		if loc == nil {
 			break
 		}
+		loc[0] += pos
+		loc[1] += pos
+		pos = loc[1]
+		examined++
 		dict, ok := pdfDictBefore(data, loc[0])
 		if !ok || !strings.Contains(firstMatch(pdfSubtypeRe, dict), "/Image") {
 			continue
 		}
+		attempts++
 		end := bytes.Index(data[loc[1]:], []byte("endstream"))
 		if end < 0 {
-			continue
+			break // unterminated: no later stream can be terminated either
 		}
 		body := bytes.TrimRight(data[loc[1]:loc[1]+end], "\r\n")
+		pos = loc[1] + end // markers inside this stream's body are not streams
 		n++
 		label := fmt.Sprintf("image %d in the PDF", n)
 		if img, ok := pdfImage(data, dict, body); ok {
