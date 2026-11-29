@@ -44,9 +44,60 @@ function imageURL(value: string) {
   }
 }
 
+/** `prefers-reduced-motion`, read once: with it set, skeletons sit still. */
+const stillMotion = typeof window !== 'undefined'
+  && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+/** A glint crosses its block in this long, then the block rests until 3s is up. */
+const GLINT = { sweep: 0.55, cycle: '3s' }
+
+/**
+ * The shape something not yet drawn will fill: a block tinted just below the
+ * card surface, crossed now and then by a faint glint — a line along the
+ * top-right/bottom-left diagonal, travelling down and to the right.
+ *
+ * So the gradient drawing it points the other way, down-right at 45°, and is
+ * translated along that same direction. It is in `userSpaceOnUse`, not
+ * bounding-box units, which would skew the 45° into the block's aspect ratio
+ * and leave a flat bar's glint all but vertical; and it is moved by SMIL,
+ * because `gradientTransform` is not a CSS property. Each block carries its
+ * own gradient, which also puts the blocks of a page out of phase, since each
+ * starts when it mounts.
+ */
+function Skeleton({ x, y, width, height, radius }: { x: number; y: number; width: number; height: number; radius: number }) {
+  const id = `${useId()}-glint`
+  if (stillMotion) {
+    return <rect x={x} y={y} width={width} height={height} rx={radius} className="infographic-skeleton" />
+  }
+  const unit = Math.SQRT1_2 // one step along the diagonal, per axis
+  const band = Math.max(width, height) * 0.4 // how far the glint fades out either side
+  // The block's own extent along the diagonal, measured from its top-left
+  // corner, plus the band — the far side of the block, with the glint past it.
+  const reach = (width + height) * unit + band
+  const start = `${-band * unit} ${-band * unit}`
+  const end = `${reach * unit} ${reach * unit}`
+  return (
+    <>
+      <defs>
+        <linearGradient id={id} gradientUnits="userSpaceOnUse"
+          x1={x} y1={y} x2={x + band * unit} y2={y + band * unit}>
+          <stop offset="0" className="infographic-glint-edge" />
+          <stop offset="0.5" className="infographic-glint" />
+          <stop offset="1" className="infographic-glint-edge" />
+          <animateTransform attributeName="gradientTransform" type="translate"
+            values={`${start};${end};${end}`} keyTimes={`0;${GLINT.sweep};1`}
+            dur={GLINT.cycle} repeatCount="indefinite" />
+        </linearGradient>
+      </defs>
+      <rect x={x} y={y} width={width} height={height} rx={radius}
+        className="infographic-skeleton" style={{ fill: `url(#${id})` }} />
+    </>
+  )
+}
+
 /**
  * An F13 drawing, always shown whole: scaled to fit its frame, never cropped or covered.
- * While F13 is still painting the frame pulses; a failed drawing falls back to a monogram.
+ * While F13 is still painting, the frame is a skeleton; a failed drawing falls back to a monogram.
  */
 function Drawing({ icon, frame, label, radius = 14 }: { icon?: InfographicIcon; frame: Frame; label: string; radius?: number }) {
   const { x, y, width, height } = frame
@@ -65,7 +116,9 @@ function Drawing({ icon, frame, label, radius = 14 }: { icon?: InfographicIcon; 
   return (
     <g>
       <title>{pending ? 'Illustration in progress' : (icon?.error || label)}</title>
-      <rect x={x} y={y} width={width} height={height} rx={radius} className={pending ? 'infographic-slot infographic-pending' : 'infographic-slot'} />
+      {pending
+        ? <Skeleton x={x} y={y} width={width} height={height} radius={radius} />
+        : <rect x={x} y={y} width={width} height={height} rx={radius} className="infographic-slot" />}
       {!pending && (
         <text x={x + width / 2} y={y + height / 2} className="infographic-monogram" textAnchor="middle" dominantBaseline="central"
           style={{ fontSize: Math.round(Math.min(width, height) * 0.42) }}>{initial}</text>
@@ -238,7 +291,7 @@ export function Infographic({ title, data, status, statusDetail }: Props) {
           <TextBlock text={title} x={24} y={48} columns={(width - 48) / 14.5} className="infographic-title" />
           <TextBlock text={pendingText} x={24} y={80} columns={76} rows={2} className="infographic-detail" />
           {status === 'generating' && (
-            <rect x={width - 24 - 160} y={66} width={160} height={10} rx={5} className="infographic-slot infographic-pending" />
+            <Skeleton x={width - 24 - 160} y={66} width={160} height={10} radius={5} />
           )}
         </>
       )}

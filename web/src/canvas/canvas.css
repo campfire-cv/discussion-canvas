@@ -200,6 +200,11 @@
 [data-page-style='editorial'] {
   --editorial-ink: #813b2b;
 
+  .infographic {
+    --skeleton-tint: #efe3d0;
+    --skeleton-glint: #f9f1e4;
+  }
+
   .infographic-bg { fill: #faf1e2; }
   .infographic-title { fill: #34251d; font-family: Georgia, serif; }
   .infographic-card { fill: #fff9f0; stroke: #dfcebb; }

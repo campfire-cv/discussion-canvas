@@ -26,9 +26,18 @@
 .infographic-frame { fill: #fff; }
 .infographic-frame-edge { fill: none; stroke: rgba(20, 24, 29, 0.08); }
 
-.infographic-pending { animation: infographic-pulse 1.4s ease-in-out infinite; }
-@keyframes infographic-pulse { 50% { opacity: 0.45; } }
-@media (prefers-reduced-motion: reduce) { .infographic-pending { animation: none; } }
+/* Skeleton placeholders (`Skeleton` in Infographic.tsx): a block a shade below
+   the card surface, crossed by a glint only a shade above it. The two tints are
+   custom properties on the root <svg> so a page treatment can retune them; the
+   glint's gradient stops inherit them. */
+.infographic {
+  --skeleton-tint: #e6e3db;
+  --skeleton-glint: #f1efe9;
+}
+
+.infographic-skeleton { fill: var(--skeleton-tint); }
+.infographic-glint-edge { stop-color: var(--skeleton-tint); }
+.infographic-glint { stop-color: var(--skeleton-glint); }
 
 /* Charts */
 .infographic-band { fill: #efede7; }
