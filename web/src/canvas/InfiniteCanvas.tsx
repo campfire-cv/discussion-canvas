@@ -347,7 +347,12 @@ export function InfiniteCanvas({
           >
             {item.kind === 'infographic'
               ? <Infographic title={item.title} data={item.data} status={item.status} statusDetail={item.statusDetail} />
-              : <img src={item.url} alt={item.title} />}
+              : (
+                <figure className='canvas-item-figure'>
+                  <img src={item.url} alt={item.title} />
+                  {item.title && <figcaption className='canvas-item-caption'>{item.title}</figcaption>}
+                </figure>
+              )}
             <button
               type="button"
               className="canvas-item-handle"

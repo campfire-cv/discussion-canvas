@@ -153,14 +153,45 @@
   }
 }
 
+.canvas-item-figure {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+
 .canvas-item img {
   display: block;
   width: 100%;
-  height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
   object-fit: contain;
   border-radius: 20px;
   pointer-events: none; /* the wrapper owns the drag */
   -webkit-user-drag: none;
+}
+
+/* A single picture's small title, under it (height = SVG_CAPTION_HEIGHT). */
+.canvas-item-caption {
+  flex: 0 0 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 12px;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: #5b5f66;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+[data-page-style='editorial'] .canvas-item-caption {
+  color: #6b4a3a;
+  font-family: Georgia, serif;
+  font-style: italic;
 }
 
 /* Keyed on the attribute alone, not on `.canvas-item`: the overview's tiles

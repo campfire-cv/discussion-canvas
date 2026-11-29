@@ -319,6 +319,8 @@ export const stopFlightAtom = atom(null, () => {
 })
 
 const MAX_SVG_HEIGHT = infographicWidth * 1.5
+/** Room under a standalone image for its small caption title (`.canvas-item-caption`). */
+export const SVG_CAPTION_HEIGHT = 44
 const MAX_INFOGRAPHIC_WIDTH = infographicWidth * 1.25
 
 /**
@@ -402,12 +404,13 @@ function picture(viz: Viz): CanvasPicture | null {
   const { width = 0, height = 0 } = data
   // Intrinsic dimensions describe the drawing's shape. The canvas sets its scale.
   const aspect = width > 0 && height > 0 ? width / height : 1
+  const title = viz.title || data.alt || ''
   return {
     kind: 'svg',
     url: data.content_url,
     width: infographicWidth,
-    height: Math.min(infographicWidth / aspect, MAX_SVG_HEIGHT),
-    title: viz.title || data.alt || '',
+    height: Math.min(infographicWidth / aspect, MAX_SVG_HEIGHT) + (title ? SVG_CAPTION_HEIGHT : 0),
+    title,
   }
 }
 
