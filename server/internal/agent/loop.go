@@ -557,6 +557,28 @@ func (l *Loop) executeTurnWith(seenSeq int64, stats *TurnStats, doc *Document) i
 		}
 	}()
 
+	// Pages this turn announced with start_page but never filled are taken
+	// down as it ends (unfilled.go). Deferred after the lead, so it runs first
+	// and the lead is never a page that is about to go.
+	var pages pageClaims
+	defer func() {
+		if l.ctx.Err() != nil {
+			return
+		}
+		for _, id := range pages.unfilled() {
+			if !l.stillEmptyPage(id) {
+				continue
+			}
+			if err := l.engine.RemoveViz(l.ctx, id, "announced page was never drawn"); err != nil {
+				l.cfg.Logger.Warn("failed to remove an unfilled page",
+					"session_id", l.engine.Session().ID, "viz_id", id, "error", err)
+				continue
+			}
+			l.cfg.Logger.Info("removed unfilled page", "session_id", l.engine.Session().ID, "viz_id", id)
+			launched = slices.DeleteFunc(launched, func(v string) bool { return v == id })
+		}
+	}()
+
 	detail := ""
 	if doc != nil {
 		detail = "reading " + doc.Name
@@ -643,6 +665,7 @@ func (l *Loop) executeTurnWith(seenSeq int64, stats *TurnStats, doc *Document) i
 		gate.observe(resp.ToolCalls)
 		cur.ToolsWallMs = time.Since(toolsStart).Milliseconds()
 		launched = noteLaunched(launched, resp.ToolCalls, results)
+		pages.note(resp.ToolCalls, results)
 		for _, r := range results {
 			cur.Tools = append(cur.Tools, ToolStats{Name: r.Name, Ms: r.DurationMs, Failed: r.Error != ""})
 		}
