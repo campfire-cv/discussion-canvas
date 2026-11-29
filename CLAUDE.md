@@ -63,10 +63,12 @@ visualization has a stable id so the agent can later focus, update, replace or r
   900 ms `dragover` heartbeat so a swallowed `dragleave` can't strand the overlay) and hands the
   files to `src/session/uploads.ts`, which posts them to `POST /api/sessions/{id}/documents` one at
   a time (`session/documents.ts`, `XMLHttpRequest` for upload progress) — each one starts an agent
-  turn, so they must not race. `src/ui/UploadStatus.tsx` prints one self-clearing line per file in
-  the bottom-left corner: `uploading <name> N%`, then `reading <name>…` and `read`/the failure, from
-  the `document.updated` events (matched by `Document.id`, or by name for the `reading` event, which
-  the server emits inside the upload request and so can beat its own 202).
+  turn, so they must not race. `src/ui/UploadStatus.tsx` prints one self-clearing line per *stage*
+  in the bottom-left corner — counts, never file names or a server's error text (failures go to the
+  console): `uploading 2 documents 40%` (by bytes), then `reading 2 documents…` and `2 documents
+  read` / `1 document upload failed`, the last two from the `document.updated` events (matched by
+  `Document.id`, or by name for the `reading` event, which the server emits inside the upload
+  request and so can beat its own 202).
 - `api/openapi.yaml` — **the FE↔server contract** (REST + WebSocket message schemas). Change it first,
   then server and web, in the same commit. Generate FE types with `openapi-typescript`.
 

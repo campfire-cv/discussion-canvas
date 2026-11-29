@@ -22,8 +22,6 @@ export type Upload = {
   sent: number
   size: number
   stage: UploadStage
-  /** Why it failed. */
-  detail?: string
   /** `Document.id`, once the 202 comes back — how events find this entry. */
   docId?: string
 }
@@ -44,9 +42,19 @@ const dismissAtom = atom(null, (get, set, key: string) => {
   set(uploadsAtom, get(uploadsAtom).filter((u) => u.key !== key))
 })
 
-/** Settles a line and starts its clock. */
-const finishAtom = atom(null, (_get, set, key: string, stage: 'ready' | 'failed', detail?: string) => {
-  set(patchAtom, key, { stage, detail })
+/**
+ * Settles a line and starts its clock.
+ *
+ * The reason for a failure is logged rather than shown: the corner says that
+ * a document didn't make it, and "502 Bad Gateway" or a MIME sniffing message
+ * belongs in the console, for whoever is debugging it.
+ */
+const finishAtom = atom(null, (get, set, key: string, stage: 'ready' | 'failed', detail?: string) => {
+  if (stage === 'failed') {
+    const name = get(uploadsAtom).find((u) => u.key === key)?.name ?? 'document'
+    console.warn(`[upload] ${name}: ${detail ?? 'failed'}`)
+  }
+  set(patchAtom, key, { stage })
   window.setTimeout(() => set(dismissAtom, key), LINGER_MS[stage])
 })
 
