@@ -318,11 +318,45 @@ func (d Deps) storePreallocatedSVG(ctx context.Context, sessionID, topicID, asse
 		hf := float64(h)
 		asset.Height = &hf
 	}
+	// A generation job outlives the request that started it, so the session may
+	// have been deleted while the image was being drawn. Publishing then would
+	// resurrect an asset of a deleted session; check before and after writing.
+	if err := d.requireSession(ctx, sessionID); err != nil {
+		return nil, 0, 0, err
+	}
 	if err := d.Blobs.Put(ctx, key, bytes.NewReader(sanitized), "image/svg+xml"); err != nil {
 		return nil, 0, 0, fmt.Errorf("mcp: store svg blob: %w", err)
 	}
 	if err := d.Assets.PutAsset(ctx, asset); err != nil {
+		d.discardBlob(key)
 		return nil, 0, 0, fmt.Errorf("mcp: persist asset: %w", err)
 	}
+	// Deletion may have scanned the session's assets between the first check
+	// and the writes above; if the session is gone now, withdraw the bytes.
+	if err := d.requireSession(ctx, sessionID); err != nil {
+		d.discardBlob(key)
+		return nil, 0, 0, err
+	}
 	return asset, w, h, nil
+}
+
+// requireSession fails when the session no longer exists (or cannot be
+// confirmed), so that background jobs do not publish into a deleted session.
+func (d Deps) requireSession(ctx context.Context, sessionID string) error {
+	if d.Engines == nil {
+		return nil
+	}
+	if _, err := d.Engines.Get(ctx, sessionID); err != nil {
+		return fmt.Errorf("mcp: session %s is not available: %w", sessionID, err)
+	}
+	return nil
+}
+
+// discardBlob removes bytes written for an asset that must not be published.
+func (d Deps) discardBlob(key string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := d.Blobs.Delete(ctx, key); err != nil && !errors.Is(err, blob.ErrNotFound) {
+		slog.Warn("could not remove unpublished asset bytes", "key", key, "error", err)
+	}
 }
