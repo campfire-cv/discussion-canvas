@@ -256,7 +256,11 @@ func (h *sessionHandlers) delete(w http.ResponseWriter, r *http.Request) {
 
 	h.deleteAssetBlobs(ctx, id)
 
-	if err := h.st.DeleteSession(ctx, id); err != nil && !errors.Is(err, store.ErrNotFound) {
+	err := h.st.DeleteSession(ctx, id)
+	// Forget again now the documents are gone: an Engine loaded between the
+	// first Forget and the cascade would otherwise stay cached.
+	h.engines.Forget(id)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		slog.ErrorContext(ctx, "delete session", "session_id", id, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not delete the session")
 		return
@@ -293,7 +297,9 @@ func (h *sessionHandlers) collectEmpty(reqCtx context.Context, except string) {
 			}
 			h.engines.Forget(id)
 			h.deleteAssetBlobs(ctx, id)
-			if err := h.st.DeleteSession(ctx, id); err != nil && !errors.Is(err, store.ErrNotFound) {
+			err := h.st.DeleteSession(ctx, id)
+			h.engines.Forget(id)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
 				slog.WarnContext(ctx, "collect empty session", "session_id", id, "error", err)
 				continue
 			}

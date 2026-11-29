@@ -1198,38 +1198,73 @@ type Manager struct {
 	store   Store
 	mu      sync.Mutex
 	engines map[string]*Engine
+	// loads tracks the Store loads in flight per session, so that Forget can
+	// invalidate a load that started before it and would publish a stale Engine.
+	loads map[string]map[*engineLoad]struct{}
 }
+
+// engineLoad is one in-flight load of an Engine; forgotten is guarded by Manager.mu.
+type engineLoad struct {
+	forgotten bool
+}
+
+// maxLoadAttempts bounds how often Get re-reads the Store after a load was
+// invalidated by Forget.
+const maxLoadAttempts = 3
 
 // NewManager creates a Manager backed by st.
 func NewManager(st Store) *Manager {
 	return &Manager{
 		store:   st,
 		engines: map[string]*Engine{},
+		loads:   map[string]map[*engineLoad]struct{}{},
 	}
 }
 
 // Get returns the Engine for sessionID, loading it from Store on first use.
+// An Engine loaded while Forget ran for the same session is never cached or
+// returned; the load is repeated against the Store, which reports a deleted
+// session as not found.
 func (m *Manager) Get(ctx context.Context, sessionID string) (*Engine, error) {
-	m.mu.Lock()
-	if eng, ok := m.engines[sessionID]; ok {
+	for range maxLoadAttempts {
+		m.mu.Lock()
+		if eng, ok := m.engines[sessionID]; ok {
+			m.mu.Unlock()
+			return eng, nil
+		}
+		ld := &engineLoad{}
+		if m.loads[sessionID] == nil {
+			m.loads[sessionID] = map[*engineLoad]struct{}{}
+		}
+		m.loads[sessionID][ld] = struct{}{}
+		m.mu.Unlock()
+
+		eng, err := NewEngine(ctx, m.store, sessionID)
+
+		m.mu.Lock()
+		delete(m.loads[sessionID], ld)
+		if len(m.loads[sessionID]) == 0 {
+			delete(m.loads, sessionID)
+		}
+		if err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
+		if ld.forgotten {
+			// The session was forgotten (deleted) during the load: discard the
+			// possibly stale snapshot and revalidate against the Store.
+			m.mu.Unlock()
+			continue
+		}
+		if existing, ok := m.engines[sessionID]; ok {
+			m.mu.Unlock()
+			return existing, nil
+		}
+		m.engines[sessionID] = eng
 		m.mu.Unlock()
 		return eng, nil
 	}
-	m.mu.Unlock()
-
-	eng, err := NewEngine(ctx, m.store, sessionID)
-	if err != nil {
-		return nil, err
-	}
-
-	m.mu.Lock()
-	if existing, ok := m.engines[sessionID]; ok {
-		m.mu.Unlock()
-		return existing, nil
-	}
-	m.engines[sessionID] = eng
-	m.mu.Unlock()
-	return eng, nil
+	return nil, fmt.Errorf("canvas load session %s: session changed while loading", sessionID)
 }
 
 // Register attaches an already-created Engine to the manager.
@@ -1247,5 +1282,8 @@ func (m *Manager) Register(eng *Engine) {
 func (m *Manager) Forget(sessionID string) {
 	m.mu.Lock()
 	delete(m.engines, sessionID)
+	for ld := range m.loads[sessionID] {
+		ld.forgotten = true // an in-flight load must not publish its Engine
+	}
 	m.mu.Unlock()
 }
