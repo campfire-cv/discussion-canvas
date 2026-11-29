@@ -586,6 +586,9 @@ func (l *Loop) executeTurnWith(seenSeq int64, stats *TurnStats, doc *Document) i
 		toolDefs = slices.DeleteFunc(toolDefs, func(t mcp.Tool) bool { return !earlyTurnTools[t.Name] })
 	}
 
+	// Once this turn has read a web page, its tool calls are gated (untrusted.go).
+	var gate untrustedGate
+
 	stats.Outcome = "max_steps"
 	for step := 0; step < l.cfg.MaxSteps; step++ {
 		modelStart := time.Now()
@@ -627,7 +630,8 @@ func (l *Loop) executeTurnWith(seenSeq int64, stats *TurnStats, doc *Document) i
 		})
 
 		toolsStart := time.Now()
-		results := l.runTools(turnCtx, sessionID, resp.ToolCalls)
+		results := l.runGated(turnCtx, sessionID, resp.ToolCalls, &gate, launched)
+		gate.observe(resp.ToolCalls)
 		cur.ToolsWallMs = time.Since(toolsStart).Milliseconds()
 		launched = noteLaunched(launched, resp.ToolCalls, results)
 		for _, r := range results {
