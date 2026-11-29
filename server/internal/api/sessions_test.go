@@ -212,7 +212,7 @@ func TestCreateSessionCollectsEmptyOnes(t *testing.T) {
 		return &canvas.Session{
 			ID: id, Title: canvas.UntitledSession, Status: canvas.SessionIdle,
 			CreatedAt: old, UpdatedAt: old, VizCount: vizCount,
-			Context: []canvas.ContextEntry{}, WSURL: "/ws/sessions/" + id,
+			Context: []canvas.ContextEntry{}, WSURL: "/ws/sessions/" + id, OwnerHash: testOwnerHash,
 		}
 	}
 	stale, inUse, hasContent := blank("s_stale", 0), blank("s_inuse", 0), blank("s_content", 3)
@@ -264,8 +264,8 @@ func TestListSessionsNonEmpty(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now()
 	for _, s := range []*canvas.Session{
-		{ID: "s_blank", Title: canvas.UntitledSession, Status: canvas.SessionIdle, CreatedAt: now, UpdatedAt: now, Context: []canvas.ContextEntry{}},
-		{ID: "s_drawn", Title: canvas.UntitledSession, Status: canvas.SessionIdle, CreatedAt: now.Add(-time.Minute), UpdatedAt: now, VizCount: 2, Context: []canvas.ContextEntry{}},
+		{ID: "s_blank", Title: canvas.UntitledSession, Status: canvas.SessionIdle, CreatedAt: now, UpdatedAt: now, Context: []canvas.ContextEntry{}, OwnerHash: testOwnerHash},
+		{ID: "s_drawn", Title: canvas.UntitledSession, Status: canvas.SessionIdle, CreatedAt: now.Add(-time.Minute), UpdatedAt: now, VizCount: 2, Context: []canvas.ContextEntry{}, OwnerHash: testOwnerHash},
 	} {
 		if err := st.CreateSession(ctx, s); err != nil {
 			t.Fatal(err)

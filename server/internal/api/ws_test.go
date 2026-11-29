@@ -95,7 +95,7 @@ func newHarness(t *testing.T, model agent.Model, tr speech.Transcriber) *harness
 	t.Cleanup(cancel)
 	st := store.NewMem()
 	mgr := canvas.NewManager(st)
-	eng, err := canvas.CreateSession(ctx, st, "ws test", nil)
+	eng, err := canvas.CreateOwnedSession(ctx, st, testOwnerHash, "ws test", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestRejectsUnknownAndEndedSessions(t *testing.T) {
 	}
 
 	now := time.Now()
-	ended := &canvas.Session{ID: "s_endedsess1", Status: canvas.SessionEnded, CreatedAt: now, UpdatedAt: now}
+	ended := &canvas.Session{ID: "s_endedsess1", Status: canvas.SessionEnded, CreatedAt: now, UpdatedAt: now, OwnerHash: testOwnerHash}
 	if err := h.st.CreateSession(context.Background(), ended); err != nil {
 		t.Fatal(err)
 	}
