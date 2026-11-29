@@ -259,6 +259,9 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 			if err := checkDrawableKind(in.Kind); err != nil {
 				return nil, err
 			}
+			if err := d.checkInfographicIcons(ctx, sessionID, in.Kind, in.Data); err != nil {
+				return nil, err
+			}
 			eng, err := getEngine(ctx, sessionID)
 			if err != nil {
 				return nil, err
@@ -367,6 +370,9 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 						return nil, err
 					}
 				}
+				if err := d.checkInfographicIcons(ctx, sessionID, cur.Kind, in.Patch.Data); err != nil {
+					return nil, err
+				}
 			}
 			v, err := eng.UpdateViz(ctx, in.VizID, in.Patch.Title, in.Patch.Subtitle, in.Patch.Data, in.Patch.Options, in.Patch.Sources)
 			if err != nil {
@@ -409,6 +415,9 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 				return nil, fmt.Errorf("invalid arguments: %w", err)
 			}
 			if err := checkDrawableKind(in.Kind); err != nil {
+				return nil, err
+			}
+			if err := d.checkInfographicIcons(ctx, sessionID, in.Kind, in.Data); err != nil {
 				return nil, err
 			}
 			eng, err := getEngine(ctx, sessionID)
