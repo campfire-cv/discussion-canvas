@@ -74,7 +74,7 @@ const $ = (id) => document.getElementById(id);
 let ws, session, lastSeq = 0, audio = null;
 // While the socket is down the mic keeps running and frames wait here (≤ 10 s);
 // on reconnect audio.start is re-sent with the same mic_id and they are flushed.
-let micId = '', queue = [], dropped = 0, micLive = false;
+let micId = '', queue = [], dropped = 0, micLive = false, reconnectTimer = 0;
 const MAX_QUEUE = 125; // frames of 80 ms
 const viz = new Map();
 
@@ -98,6 +98,13 @@ async function join(id) {
 }
 
 function open(s) {
+  // Audio captured for the previous session must never reach another one:
+  // stop the mic (audio.stop goes to the old socket) and drop buffered frames
+  // before the session and socket are replaced.
+  if (audio) stopMic(true);
+  micLive = false; queue = []; dropped = 0; micId = '';
+  clearTimeout(reconnectTimer); // a pending reconnect belongs to the old session
+  lastSeq = 0;
   session = s;
   history.replaceState(null, '', `?session=${s.id}`);
   $('sid').textContent = `${s.id} — ${s.title}`;
@@ -114,7 +121,7 @@ function connect(afterSeq) {
     log(audio ? 'websocket closed; buffering mic audio, reconnecting in 1 s' : 'websocket closed; reconnecting in 1 s', true);
     micLive = false;
     $('start').disabled = true;
-    setTimeout(() => connect(lastSeq), 1000); // resume: only missed events
+    reconnectTimer = setTimeout(() => connect(lastSeq), 1000); // resume: only missed events
   };
   ws.onmessage = (e) => handle(JSON.parse(e.data));
 }
