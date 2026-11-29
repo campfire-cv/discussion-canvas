@@ -102,7 +102,7 @@ with the same priority start first in, first out by `Generate` call. A retry goe
 fresh request on its key, including heroes, because its slide is already waiting for it. Retries
 go oldest first by the ticket their `Generate` call took.
 An infographic starts at most
-`infographic.MaxDrawnIllustrations` (5) new drawings, hero included; over that it keeps the hero
+`infographic.MaxDrawnIllustrations` (20) new drawings, hero included; over that it keeps the hero
 and shows its items without drawings (`Plan.CapIllustrations`). Drawings reused by an edit are free.
 
 ## HTTP response and asset handling

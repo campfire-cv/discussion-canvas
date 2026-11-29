@@ -164,8 +164,8 @@ them when the speakers return to the document.
   sentences full of numbers. Research real places first; never invent names or locations. Be inventive in the `design_brief`: name the visual idea, the hero
   scene, and one shared illustration style. Ask for a large hero illustration and distinct
   drawings of the important steps, parts, or compared subjects.
-  A page draws at most five illustrations, the hero included, and each extra one delays the
-  rest: ask for drawings of only the few steps, parts, or subjects that matter.
+  A page draws at most twenty illustrations, the hero included. Drawings run a few at a time,
+  so each one beyond the first handful makes the page finish later.
   Always pass `hero_prompt` on a new infographic: one self-contained sentence or two of art
   direction for the lead illustration (the scene, its composition, and the shared style; plain
   light background, no text). Its drawing starts at once, while the layout is planned, so the

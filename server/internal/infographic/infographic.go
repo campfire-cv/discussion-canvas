@@ -21,7 +21,7 @@ const (
 	// MaxDrawnIllustrations is how many new F13 drawings one infographic may start,
 	// hero included. Every drawing in flight slows the others down, so a page with more
 	// illustrated items keeps its hero and shows those items without drawings.
-	MaxDrawnIllustrations = 5
+	MaxDrawnIllustrations = 20
 )
 
 var (

@@ -85,9 +85,9 @@ Illustrations are the page's character, not decoration on every card. Plan few, 
   show one on an item, add an icon whose `prompt` is exactly its `prompt` (`asset:a_…`), with its
   caption as `alt`, and point the item's `icon_id` at it. It is shown as it is and costs no
   drawing. Use each one on the item the request names; never invent an `asset:` prompt.
-- Plan at most five illustrations per page, the hero included: every extra drawing makes
-  the whole page arrive later. When more items than that would each need a drawing (a long
-  process, a big list), draw none of the items and let the hero carry the page.
+- Plan at most twenty illustrations per page, the hero included. Drawings run a few at a time,
+  so a page with many of them finishes later. When more items than that would each need a drawing
+  (a long process, a big list), draw none of the items and let the hero carry the page.
 - Comparisons: one portrait per subject, same framing and pose for all.
 - Steps, hierarchy and illustrated lists: one drawing per item, same viewpoint and subject.
 - Charts: add small item drawings only when they make categories instantly recognizable
