@@ -41,6 +41,8 @@ export class MicStreamer {
   private queue: ArrayBuffer[] = [];
   private dropped = 0; // frames dropped from a full buffer since the last flush
   private unbind?: () => void;
+  private starting = false; // start() is between getUserMedia() and the first state change
+  private generation = 0; // bumped by start() and stop(); lets a pending start() notice a stop()
   // Reassigned by attach() on a reconnect, so not readonly. Written out as a
   // field rather than a constructor parameter property: the app builds with
   // `erasableSyntaxOnly`, which rejects that shorthand.
@@ -67,30 +69,49 @@ export class MicStreamer {
   }
 
   async start(opts: MicOptions = {}): Promise<void> {
-    if (this.active) return;
+    if (this.active || this.starting) return;
     const s = this.ws.readyState;
     if (s !== WebSocket.OPEN && s !== WebSocket.CONNECTING) throw new Error('session WebSocket is closed');
     this.opts = opts;
     this.micId = 'm_' + crypto.randomUUID();
+    this.starting = true;
+    const gen = ++this.generation;
+    const aborted = () => gen !== this.generation; // stop() was called while start() was pending
 
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        deviceId: opts.deviceId ? { exact: opts.deviceId } : undefined,
-        channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-    });
-    this.ctx = new AudioContext(); // device rate; the worklet resamples to 24 kHz
-    await this.ctx.audioWorklet.addModule(workletUrl);
-    const source = this.ctx.createMediaStreamSource(this.stream);
-    this.node = new AudioWorkletNode(this.ctx, 'pcm-capture');
-    this.node.port.onmessage = (e: MessageEvent<ArrayBuffer>) => this.onFrame(e.data);
-    source.connect(this.node); // not connected to ctx.destination: no echo
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          deviceId: opts.deviceId ? { exact: opts.deviceId } : undefined,
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      if (aborted()) {
+        // stop() ran during the permission prompt: hand the device straight back.
+        stream.getTracks().forEach((t) => t.stop());
+        throw new Error('microphone start cancelled');
+      }
+      this.stream = stream;
+      const ctx = (this.ctx = new AudioContext()); // device rate; the worklet resamples to 24 kHz
+      await ctx.audioWorklet.addModule(workletUrl);
+      if (aborted()) throw new Error('microphone start cancelled');
+      const source = ctx.createMediaStreamSource(stream);
+      const node = (this.node = new AudioWorkletNode(ctx, 'pcm-capture'));
+      node.port.onmessage = (e: MessageEvent<ArrayBuffer>) => this.onFrame(e.data);
+      source.connect(node); // not connected to ctx.destination: no echo
 
-    this.setState('buffering');
-    this.bind(this.ws);
+      this.setState('buffering');
+      this.bind(this.ws);
+    } catch (err) {
+      // Setup failed after the device may have been granted: release the
+      // tracks and any half-built audio graph, since stop() is a no-op while idle.
+      if (!aborted()) this.release();
+      throw err;
+    } finally {
+      this.starting = false;
+    }
   }
 
   /**
@@ -109,14 +130,28 @@ export class MicStreamer {
   }
 
   stop(): void {
-    if (!this.active) return;
+    this.generation++; // invalidates a start() still awaiting permission or worklet setup
+    // Release unconditionally: a start that failed or is mid-setup holds a
+    // stream/context while the state is still 'idle'.
     if (this.started && this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ type: 'audio.stop' }));
+    this.release();
+  }
+
+  /** Stops the capture tracks, tears down the audio graph and returns to idle. Safe to call in any state. */
+  private release(): void {
     this.unbind?.();
     this.unbind = undefined;
-    this.node?.port.close();
-    this.node?.disconnect();
+    if (this.node) {
+      this.node.port.onmessage = null;
+      try {
+        this.node.port.close();
+        this.node.disconnect();
+      } catch {
+        // best effort: the tracks and context below must still be released
+      }
+    }
     this.stream?.getTracks().forEach((t) => t.stop());
-    void this.ctx?.close();
+    this.ctx?.close().catch(() => {});
     this.node = this.stream = this.ctx = undefined;
     this.queue = [];
     this.dropped = 0;
