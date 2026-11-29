@@ -1,0 +1,15 @@
+# Campfire 2-minute pitch at Big Berlin Hack: hackathon slides panic, office-hours stat, vegan croissant detour with a map edit, under the hood, close. Seed context and stage notes: docs/campfire-demo-script.txt
+[+0.5s] A: Saturday night, Big Berlin Hack. Thirty hours in, and the code finally works.
+[+4.5s] B: Amazing. So who's making the slides?
+[+3.0s] A: Oh no.
+[+2.0s] A: Here's our 36 hours: 32 hours building, and the last 4 making slides about it.
+[+10.0s] A: And it's not just hackathons. Office workers lose six and a half hours a week to presentations.
+[+12.0s] A: So here's the twist: there are no slides in this pitch. Everything on screen was drawn while we talked.
+[+8.0s] B: Speaking of things worth drawing: where do I get a vegan croissant in Paris? I'm on the ICE on Friday.
+[+9.0s] A: Not now!
+[+7.0s] A: Okay, that's actually useful. It even found the addresses.
+[+8.0s] B: Can you add Gare de l'Est to the croissant map? That's where our train from Berlin arrives.
+[+8.0s] A: Same map, new version. It knows which page we mean.
+[+4.0s] A: Under the hood: our browser streams audio to a Go server, Gradium transcribes word by word, and after two and a half seconds of quiet a Gemini agent picks its tools. Tavily researched those bakeries, OpenStreetMap pinned them, F13 drew the croissant. Every page lives in MongoDB with its own id, which is why we can edit it by voice.
+[+22.0s] A: Today it's a hackathon pitch and a croissant. Tomorrow it's every class, sales call and stand-up.
+[+9.0s] A: We're Campfire. Don't make slides. Just talk.
