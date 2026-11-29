@@ -126,6 +126,7 @@ func (h *documentHandlers) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	limitBodyReadTime(w, documentBodyTimeout)
 	r.Body = http.MaxBytesReader(w, r.Body, maxDocumentBytes+(1<<20))
 	if err := r.ParseMultipartForm(maxDocumentBytes + (1 << 20)); err != nil {
 		var tooBig *http.MaxBytesError
