@@ -1,15 +1,17 @@
 [+0.5s] A: Saturday night, Big Berlin Hack. Thirty hours in, and the code finally works.
-[+4.5s] B: Amazing. So who's making the slides?
-[+3.0s] A: Oh no.
-[+2.0s] A: Here's our 36 hours: 32 hours building, and the last 4 making slides about it.
-[+10.0s] A: And it's not just hackathons. Office workers lose six and a half hours a week to presentations.
-[+12.0s] A: So here's the twist: there are no slides in this pitch. Campfire listens and draws while we talk.
-[+8.0s] B: Au fait : où est-ce que je trouve un croissant vegan à Paris ? Je prends l'ICE vendredi.
-[+8.0s] A: Not now!
-[+5.0s] A: Bon, d'accord. J'en veux un aussi.
-[+7.0s] B: Il y en a un près de la gare de l'Est ? C'est là qu'arrive notre train de Berlin.
-[+8.0s] A: Parfait. D'abord un croissant, ensuite on visite.
-[+4.0s] A: Under the hood: our browser streams audio to a Go server, Gradium transcribes word by word, in English, French or Spanish, and after two and a half seconds of quiet a Gemini agent picks its tools. Tavily does the research, OpenStreetMap places the pins, F13 draws the illustrations. Every page lives in MongoDB with its own id, so you can change it just by talking.
-[+22.0s] A: Today it's a hackathon pitch and a croissant. Tomorrow it's every class, sales call and stand-up, in any language.
-[+7.0s] B: Por ejemplo, una clase de historia: el primer viaje de Colón en 1492, de Palos de la Frontera a las Bahamas.
-[+9.0s] A: We're Campfire. Don't make slides. Just talk.
+[+5.3s] B: Amazing. So who's making the slides?
+[+2.8s] A: Oh no.
+[+1.2s] A: Here's our 36 hours: 32 hours building, and the last 4 making slides about it.
+[+8.3s] A: And it's not just hackathons. Office workers lose six and a half hours a week to presentations.
+[+6.8s] B: That's almost a full working day, every single week.
+[+6.1s] A: So here's the twist: there are no slides in this pitch. Campfire listens and draws while we talk.
+[+7.5s] B: Au fait : où est-ce que je trouve un croissant vegan à Paris ? Je prends l'ICE vendredi.
+[+7.3s] A: Not now!
+[+1.7s] A: Okay, fine. I want one too.
+[+5.0s] B: Is there one near Gare de l'Est? That's where our train from Berlin arrives.
+[+5.7s] A: Perfect. Croissant first, then sightseeing.
+[+4.6s] A: Under the hood: our browser streams audio to a Go server, and Gradium transcribes it word by word, in English, French or Spanish. After two and a half seconds of quiet, a Gemini agent picks its tools.
+[+14.1s] B: Tavily does the research, OpenStreetMap places the pins, and F13 draws the illustrations. Every page lives in MongoDB with its own id, so you can change it just by talking.
+[+13.7s] A: Today it's a hackathon pitch and a croissant. Tomorrow it's every class, sales call and stand-up, in any language.
+[+7.5s] B: Por ejemplo, una clase de historia: el primer viaje de Colón en 1492.
+[+7.5s] A: We're Campfire. Don't make slides. Just talk.
