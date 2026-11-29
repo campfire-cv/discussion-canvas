@@ -1,3 +1,33 @@
+/* How far the corner line starts from the left edge: the mark's own offset,
+   its width, and the gap between it and the word it opens. One value, so the
+   app name and the topic that replaces it begin at the same x. */
+:root {
+  --canvas-logo-left: 1.5rem;
+  --canvas-logo-width: 1.47rem;
+  --canvas-corner-indent: 3.6rem;
+}
+
+/* The campfire mark, in the corner from the first frame to the last. It is
+   the app rather than the subject, so unlike the two words below it neither
+   arrives nor leaves — it only rises the half-line between the app name's
+   baseline and the smaller topic's, so whichever one is in the corner sits
+   level with it. Same curve as the title's flight, so the three move as one
+   thing. */
+.canvas-logo {
+  position: absolute;
+  z-index: 10;
+  top: 1.8rem;
+  left: var(--canvas-logo-left);
+  width: var(--canvas-logo-width);
+  height: 1.5rem;
+  pointer-events: none;
+  transition: top 440ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.canvas-logo--corner {
+  top: 1.15rem;
+}
+
 /* The app's name standing in for a topic on a blank canvas: a mark on the
    paper rather than a title — lighter in weight and ink, so when the real
    topic finally takes this corner it reads as the page gaining a subject.
@@ -7,7 +37,7 @@
   position: absolute;
   z-index: 10;
   top: 1.4rem;
-  left: 1.75rem;
+  left: var(--canvas-corner-indent);
   margin: 0;
   width: max-content;
   font-family: "Geist Variable", var(--font-sans);
@@ -64,12 +94,12 @@
   transform: translate(-50%, -50%);
 }
 
-/* Something is on the canvas; the title gets out of its way. Same offsets the
-   mark it replaces was using, a shade tighter. */
+/* Something is on the canvas; the title gets out of its way. It lands exactly
+   where the app name it replaces stood: the same side of the same mark. */
 .canvas-heading--corner {
   top: 1rem;
-  left: 1.2rem;
-  max-width: calc(100% - 4rem);
+  left: var(--canvas-corner-indent);
+  max-width: calc(100% - var(--canvas-corner-indent) - 2.5rem);
   font-size: 1.75rem;
   text-align: left;
   transform: none;
@@ -101,6 +131,7 @@
 /* All of the above is decorative — the words themselves are not, and they are
    all present in the DOM either way; only their arrival is animated. */
 @media (prefers-reduced-motion: reduce) {
+  .canvas-logo,
   .canvas-mark,
   .canvas-heading {
     transition: none;

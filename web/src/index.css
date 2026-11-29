@@ -15,6 +15,10 @@
   --canvas-bg: #fbfbfc;
   --mic-live: #e5484d;
   --mic-idle: #e5484d;
+  /* The ink the pause glyph is drawn in while the mic is off. Near-black
+     rather than red: red belongs to the live dot, and the whole point of the
+     stopped state is to not look like the state that is recording. */
+  --mic-pause: #15161a;
   --btn-bg: #ffffff;
   --btn-bg-hover: #f1f1f4;
   --btn-border: #d4d4dc;
@@ -23,6 +27,10 @@
      contrast it competed with the title it sits under. Sits between
      `--btn-border` and `--btn-fg` on the same cool neutral ramp. */
   --wave-ink: #cbcbce;
+  /* The flame of the campfire mark — the one branded colour on the page. The
+     logs beside it are drawn in `currentColor`, so they are the same ink as
+     whatever word the mark opens. */
+  --logo-flame: #e8590c;
 
   color-scheme: light dark;
   font-family: var(--font-sans);
@@ -35,11 +43,15 @@
     --canvas-bg: #15161a;
     --mic-live: #ff6369;
     --mic-idle: #44464f;
+    --mic-pause: #ededf0;
     --btn-bg: #23242a;
     --btn-bg-hover: #2e3037;
     --btn-border: #3a3c44;
     --btn-fg: #ededf0;
     --wave-ink: #787a85;
+    /* Lifted off the print orange: the darker one goes muddy against the
+       near-black canvas. */
+    --logo-flame: #ff7a2f;
   }
 }
 
