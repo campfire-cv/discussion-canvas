@@ -58,6 +58,8 @@ def main() -> None:
     ap.add_argument("--tail", type=float, default=45, help="seconds to keep recording after the audio ends")
     ap.add_argument("--size", default="1440x900", help="viewport and video size, WxH")
     ap.add_argument("--headless", action="store_true", help="don't show the Chrome window")
+    ap.add_argument("--separate-audio", action="store_true",
+                    help="write a video-only MP4 plus <out>.wav, padded so both start at 0:00 (for editing)")
     ap.add_argument("--keep-webm", action="store_true", help="keep Playwright's raw video next to the MP4")
     args = ap.parse_args()
 
@@ -134,14 +136,20 @@ def main() -> None:
         if not webm.exists() or webm.stat().st_size == 0:
             sys.exit("no video was recorded")
 
-    subprocess.run(
-        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-         "-i", str(webm), "-itsoffset", f"{offset:.3f}", "-i", str(wav),
-         "-map", "0:v", "-map", "1:a",
-         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-         "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(out)],
-        check=True,
-    )
+    ff = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
+    h264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+    if args.separate_audio:
+        subprocess.run([*ff, "-i", str(webm), "-an", *h264, str(out)], check=True)
+        # Silence for the time before the page opened the mic, so the WAV and
+        # the video line up when both start at 0:00 in an editor.
+        audio_out = out.with_suffix(".wav")
+        subprocess.run([*ff, "-i", str(wav), "-af", f"adelay={int(offset * 1000)}:all=1",
+                        "-c:a", "pcm_s16le", str(audio_out)], check=True)
+        print(f"wrote {audio_out}")
+    else:
+        subprocess.run([*ff, "-i", str(webm), "-itsoffset", f"{offset:.3f}", "-i", str(wav),
+                        "-map", "0:v", "-map", "1:a", *h264, "-c:a", "aac", "-b:a", "160k", str(out)],
+                       check=True)
     if args.keep_webm:
         shutil.copy(webm, out.with_suffix(".webm"))
     shutil.rmtree(tmp, ignore_errors=True)  # also the lead-in copy

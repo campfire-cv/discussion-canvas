@@ -36,7 +36,8 @@ opened the mic. Writes `<wav>.mp4` and prints the canvas URL.
 Options: `-o out.mp4`, `--lead-in 20` (silence first, so the speech starts
 20 s into the video), `--tail 60` (seconds to keep recording after the audio
 so the last drawings land; default 45), `--size 1920x1080` (default 1440x900),
-`--headless`, `--url` (another canvas), `--keep-webm`. First run downloads
+`--headless`, `--url` (another canvas), `--keep-webm`, `--separate-audio` (a
+video-only MP4 plus `<out>.wav`, padded so both start at 0:00 for editing). First run downloads
 Playwright's small ffmpeg (~1.4 MB) for video capture.
 
 ## Play it into the live canvas through a virtual mic
