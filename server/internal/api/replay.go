@@ -17,15 +17,6 @@ const (
 	codeReplayFailed  = "replay_failed"
 )
 
-// A line without a [+Ns] delay waits replayWordTime per word, at least replayMinDelay:
-// about twice speaking speed (300 words a minute), quick to replay yet close enough to
-// a real talk for the agent, which paces itself by the transcript clock. A flat delay
-// played a pasted speech dozens of times faster than anyone talks.
-const (
-	replayWordTime = 200 * time.Millisecond
-	replayMinDelay = time.Second
-)
-
 var (
 	replayDelay   = regexp.MustCompile(`^\[\+(\d+(?:\.\d+)?s)\]`)
 	replaySpeaker = regexp.MustCompile(`^([A-Za-z0-9_-]+):(?:\s+|$)`)
@@ -36,25 +27,40 @@ type replayLine struct {
 	segment speech.Segment
 }
 
+// parseReplay turns a pasted script into the segments to commit and when.
+//
+// A line stamped `[+1.5s]` is committed exactly as written, that long after the
+// one before it: a timed script is someone's deliberate staging and nothing here
+// second-guesses it. A line without a stamp is treated as speech instead —
+// broken into utterance-sized pieces and paced at a speaking rate (see
+// `replay_pace.go`), so a pasted conversation plays at about the speed it was
+// held at and each piece is on screen as a subtitle for as long as its words
+// would take to say.
 func parseReplay(script string) ([]replayLine, error) {
 	var lines []replayLine
-	var elapsed time.Duration
+	// Where the last piece was committed, how long it takes to say, and the
+	// beat owed before the next untimed piece — a breath inside a line, a
+	// longer gap between lines, and the opening pause before the first.
+	var elapsed, spoken time.Duration
+	pause := openingPause
 	for i, raw := range strings.Split(script, "\n") {
 		line := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(raw), `\`))
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		delay := time.Duration(-1)
+		var stamp time.Duration
+		timed := false
 		if strings.HasPrefix(line, "[+") {
 			match := replayDelay.FindStringSubmatch(line)
 			if match == nil {
 				return nil, fmt.Errorf("line %d: use a delay like [+1.5s]", i+1)
 			}
 			var err error
-			delay, err = time.ParseDuration(match[1])
+			stamp, err = time.ParseDuration(match[1])
 			if err != nil {
 				return nil, fmt.Errorf("line %d: delay is too large", i+1)
 			}
+			timed = true
 			line = strings.TrimSpace(line[len(match[0]):])
 		}
 		var speaker *string
@@ -65,24 +71,33 @@ func parseReplay(script string) ([]replayLine, error) {
 		if line == "" {
 			return nil, fmt.Errorf("line %d: missing transcript text", i+1)
 		}
-		if delay < 0 {
-			delay = speakingTime(line)
+		pieces := []string{line}
+		if !timed {
+			pieces = splitSpoken(line)
 		}
-		if elapsed+delay < elapsed {
-			return nil, fmt.Errorf("line %d: delay is too large", i+1)
+		for n, piece := range pieces {
+			// A stamped line waits what it says. An untimed piece waits for the
+			// one before it to be said, plus a beat.
+			step := stamp
+			if !timed {
+				step = spoken + pause
+				if n > 0 {
+					step = spoken + piecePause
+				}
+			}
+			if elapsed+step < elapsed {
+				return nil, fmt.Errorf("line %d: delay is too large", i+1)
+			}
+			elapsed += step
+			spoken = speechTime(piece)
+			lines = append(lines, replayLine{at: elapsed, segment: speech.Segment{Text: piece, Speaker: speaker, Final: true}})
 		}
-		elapsed += delay
-		lines = append(lines, replayLine{at: elapsed, segment: speech.Segment{Text: line, Speaker: speaker, Final: true}})
+		pause = linePause
 	}
 	if len(lines) == 0 {
 		return nil, fmt.Errorf("paste at least one transcript line")
 	}
 	return lines, nil
-}
-
-// speakingTime is how long a replayed line takes: replayWordTime per word.
-func speakingTime(line string) time.Duration {
-	return max(replayMinDelay, time.Duration(len(strings.Fields(line)))*replayWordTime)
 }
 
 type transcriptReplay struct {

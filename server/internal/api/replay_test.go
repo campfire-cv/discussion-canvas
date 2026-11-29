@@ -67,9 +67,11 @@ func TestParseReplayPacesUntimedLinesBySpeech(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Ten words at 300 wpm take 2 s; a one-word line still waits a second; an
-	// explicit delay is kept as written.
-	for i, want := range []time.Duration{2 * time.Second, 3 * time.Second, 3500 * time.Millisecond} {
+	// The first line waits only the opening pause. Then each line waits for the
+	// one before it to be said — ten words at 450 ms, then the beat between
+	// lines — and "Ok." is floored at 1.5 s rather than being over in 450 ms.
+	// An explicit delay is still kept exactly as written.
+	for i, want := range []time.Duration{600 * time.Millisecond, 5900 * time.Millisecond, 6400 * time.Millisecond} {
 		if lines[i].at != want {
 			t.Fatalf("line %d at %v, want %v", i, lines[i].at, want)
 		}

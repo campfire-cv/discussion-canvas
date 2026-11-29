@@ -62,7 +62,7 @@ on a jump, send `{"type":"snapshot.request"}`. After a disconnect, reconnect wit
 | `{"type":"audio.start","sample_rate":24000,"encoding":"pcm16le","channels":1,"language":"en","mic_id":"m_…"}` | Mic on. One mic per session; others get `audio_busy`. Same `mic_id` after a reconnect = take the mic back. |
 | binary frames | Mic audio between start and stop (below). |
 | `{"type":"audio.stop"}` | Mic off / mute. Last transcript lines still arrive after it. |
-| `{"type":"transcript.replay.start","script":"[+0.5s] A: Hello\n[+1.5s] B: Hi"}` | Play the script in this session. Delays are relative to the previous line; a line without one waits as long as it takes to say (0.2 s per word, about twice speaking speed; at least 1 s). |
+| `{"type":"transcript.replay.start","script":"[+0.5s] A: Hello\n[+1.5s] B: Hi"}` | Play the script in this session. A `[+Xs]` delay is relative to the previous line and commits the line as written; a line without one is paced as speech — split into ≤ 15-word pieces, each held for as long as it takes to say (0.45 s per word, at least 1.5 s). |
 | `{"type":"transcript.replay.stop"}` | Stop pending lines in the replay started by this connection. |
 | `{"type":"user.focus","viz_id":"v_…"}` (or `null`) | User is looking at a viz. |
 | `{"type":"layout.update","reason":"auto"\|"user","placements":[{viz_id,x,y,w,h,z?,collapsed?}],"client_id":"…"}` | After auto-placing, and on drag/resize end (≤ 1 per 250 ms). |

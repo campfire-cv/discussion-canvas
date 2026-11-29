@@ -303,6 +303,18 @@ and must be ignored for gap detection.
 - React **Replay** (`/?replay=1`) opens a canvas with the mic off. Timed scripts run on the live
   server and append final segments through `Loop.AddSegment`. Replay and audio share a session input
   slot. Stopping or disconnecting cancels future lines. Progress replies are private and ephemeral.
+  While a script plays, each committed line goes up as a subtitle across the foot of the canvas
+  (`ui/ReplaySubtitles.tsx`, fed by the session's own `transcript` events) and the replay panel
+  collapses out of its way; the band is reserved from the camera through `cameraBottomInsetAtom`,
+  which shortens the view every fit and flight works in, so a focused slide is framed above the
+  words rather than behind them. Nothing reserves it on the live canvas.
+  A `[+1.5s]`-stamped line is committed exactly as written; an unstamped one is paced as speech
+  (`api/replay_pace.go`): split at sentence, then clause, then word boundaries into pieces of
+  ≤ 15 words / 90 chars, each committed as its own final segment and each given the time it takes
+  to say (`speechWordTime`, 0.45 s a word — the knob for how fast replay reads, floored at 1.5 s
+  a piece). So a pasted conversation plays at about its original speed, every piece is a
+  readable subtitle, and the agent sees utterance-sized segments like the live transcriber's
+  instead of one paragraph.
 
 ### Focus — which viz the camera is on
 

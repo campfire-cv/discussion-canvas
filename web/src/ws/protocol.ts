@@ -205,6 +205,21 @@ export type CanvasSnapshot = {
   agent_status: string
 }
 
+/**
+ * `TranscriptSegment` in `api/openapi.yaml`, the payload of a `transcript`
+ * event. A partial arrives with `final: false` and `ephemeral: true` on the
+ * envelope, one per word, and is replaced by the final with the same `id`.
+ */
+export type TranscriptSegment = {
+  id: string
+  seq?: number
+  speaker?: string | null
+  text: string
+  start_ms: number
+  end_ms: number
+  final: boolean
+}
+
 export type TopicSetPayload = { topic: Topic; previous_topic_id: string | null }
 export type VizCreatedPayload = { viz: Viz; near_viz_id?: string }
 export type VizUpdatedPayload = { viz: Viz }

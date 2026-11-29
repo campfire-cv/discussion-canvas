@@ -1392,11 +1392,16 @@ components:
     TranscriptReplayStartMessage:
       type: object
       description: >-
-        Play one final transcript segment per line through the session agent. An optional
-        `[+1.5s]` prefix delays the line relative to the preceding line (or playback start).
-        Lines without a delay wait as long as they take to say (0.2 s per word, about twice speaking speed; at least 1 s). An optional `A:` prefix identifies the speaker.
-        Only one transcript replay or audio stream may run per session. Playback stops when
-        the initiating connection closes.
+        Play a pasted conversation through the session agent as final transcript segments. An
+        optional `[+1.5s]` prefix delays the line relative to the preceding line (or playback
+        start) and commits it exactly as written. A line without a prefix is treated as speech
+        instead: it is broken at sentence and clause boundaries into pieces of at most ~15
+        words, each committed as its own segment and each given the time it would take to say
+        (0.45 s per word, at least 1.5 s), so a paste plays at about the pace it was spoken
+        at and each piece can be read as a subtitle. An optional `A:` prefix identifies the
+        speaker and is carried by every piece of its line. Only one transcript replay or
+        audio stream may run per session. Playback stops when the initiating connection
+        closes.
       required: [type, script]
       properties:
         type: { type: string, const: transcript.replay.start }

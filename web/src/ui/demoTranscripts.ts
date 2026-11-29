@@ -1,5 +1,6 @@
-// Demo conversations for the replay panel. Each line plays after its delay;
-// untimed lines wait 1.5 seconds.
+// Demo conversations for the replay panel. Each line plays after its delay, and
+// is committed exactly as written. (A line with no delay is paced as speech
+// instead, and split if it is long — see `parseReplay` on the server.)
 export type DemoTranscript = { name: string; script: string }
 
 export const demoTranscripts: DemoTranscript[] = [

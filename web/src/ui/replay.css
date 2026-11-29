@@ -38,6 +38,20 @@
   resize: vertical;
 }
 
+.replay-panel .replay-format {
+  margin: 0;
+  opacity: 0.7;
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+
+.replay-panel .replay-format code {
+  padding: 0 0.15rem;
+  border-radius: 0.2rem;
+  background: var(--btn-bg-hover);
+  font-size: 0.95em;
+}
+
 .replay-demos { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .replay-actions { display: flex; align-items: center; flex-direction: row-reverse; flex-wrap: wrap; gap: 0.5rem; }
 .replay-demos button,
@@ -55,6 +69,62 @@
 
 .replay-entry:has(+ .replay-panel) { top: 1rem; bottom: auto; }
 
+/* Subtitles: the replayed line the agent has just been given, centred across
+   the foot of the canvas like film subtitles, one line at a time. Click-through
+   — it sits over the canvas, which is still pannable underneath — and under the
+   replay panel's z-index, so the two never argue over the same pixels when the
+   panel is open on a narrow window.
+
+   The camera keeps this band clear while replay mode is on; the reserve is the
+   number in `ReplaySubtitles.tsx`, so this rule and that constant move
+   together. */
+.replay-subtitles {
+  position: absolute;
+  left: 50%;
+  bottom: 2rem;
+  z-index: 11;
+  width: min(44rem, calc(100% - 4rem));
+  transform: translateX(-50%);
+  pointer-events: none;
+  text-align: center;
+}
+
+.replay-subtitle {
+  display: inline-block;
+  max-width: 100%;
+  margin: 0;
+  padding: 0.5rem 1rem;
+  border-radius: 0.6rem;
+  /* A scrim rather than the panel's solid fill: the words have to read over
+     whatever drew behind them without boxing off that part of the canvas. */
+  background: color-mix(in srgb, var(--canvas-bg) 88%, transparent);
+  color: var(--btn-fg);
+  font-size: clamp(1rem, 1.5vw, 1.35rem);
+  font-weight: 500;
+  line-height: 1.4;
+  text-wrap: pretty;
+  animation: replay-subtitle-in 160ms ease-out both;
+}
+
+/* The speaker label, when the line carries one. Dimmed and set apart, so the
+   eye takes the words first and the attribution second. */
+.replay-subtitle-speaker {
+  margin-right: 0.5rem;
+  opacity: 0.5;
+  font-weight: 600;
+}
+
+.replay-subtitle-speaker::after { content: ':'; }
+
+@keyframes replay-subtitle-in {
+  from { opacity: 0; transform: translateY(0.35rem); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .replay-subtitle { animation: none; }
+}
+
 /* The way into replay mode on the live canvas: a debug door, so it is plain
    text rather than a button, and nothing at all until the mic corner
    (`.mic-corner`, see indicator.css) is hovered. Hidden it is also
@@ -63,9 +133,9 @@
 .replay-hint {
   padding: 0 0.5rem;
   color: var(--btn-fg);
-  font-size: 0.75rem;
+  font-size: 0.8rem;
   font-weight: 500;
-  text-decoration: none;
+  
   white-space: nowrap;
   opacity: 0;
   pointer-events: none;

@@ -14,6 +14,7 @@ import { useSession } from './session/useSession'
 import { CanvasHeading } from './ui/CanvasHeading'
 import { FileDropOverlay } from './ui/FileDropOverlay'
 import { ListeningIndicator } from './ui/ListeningIndicator'
+import { ReplaySubtitles } from './ui/ReplaySubtitles'
 import { SessionRail } from './ui/SessionRail'
 import { useTitleMoment } from './ui/titleMoment'
 import { TranscriptReplay } from './ui/TranscriptReplay'
@@ -92,14 +93,22 @@ function App() {
           reports them. */}
       <FileDropOverlay sessionId={session?.id ?? null} />
       <UploadStatus />
-      {replayMode ? <TranscriptReplay socket={socket} /> : (
+      {replayMode ? (
+        <>
+          {/* Each line as it reaches the agent, centred at the foot of the
+              canvas. Its band is also kept clear of the slides the camera
+              flies to, for as long as replay mode is on. */}
+          <ReplaySubtitles socket={socket} />
+          <TranscriptReplay socket={socket} />
+        </>
+      ) : (
         <>
           {/* One hover area in the corner: the mic switch, and the debug door
               into replay mode as plain text beside it. They share a parent so
               the pointer can travel from the light to the text without the
               hover lapsing in between. */}
           <div className='mic-corner'>
-            <a className='replay-hint' href='/?replay=1'>Replay</a>
+            <a className='replay-hint hover:underline underline-offset-2' href='/?replay=1'>Replay mode</a>
             <ListeningIndicator status={micStatus} onToggle={() => setMicOn((on) => !on)} />
           </div>
           {/* Fills the blank page until the conversation has a subject to
