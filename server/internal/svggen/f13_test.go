@@ -490,7 +490,7 @@ func TestF13CallerCancellation(t *testing.T) {
 	}
 }
 
-func TestF13LimitsConcurrencyAndStartsHeroFirst(t *testing.T) {
+func TestF13LimitsConcurrencyAndQueuesFIFO(t *testing.T) {
 	var (
 		mu       sync.Mutex
 		order    []string
@@ -526,9 +526,9 @@ func TestF13LimitsConcurrencyAndStartsHeroFirst(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	var wg sync.WaitGroup
-	start := func(name string, priority int) {
+	start := func(name string) {
 		wg.Go(func() {
-			if _, err := f.Generate(ctx, Request{Title: name, Prompt: name, Priority: priority}); err != nil {
+			if _, err := f.Generate(ctx, Request{Title: name, Prompt: name}); err != nil {
 				t.Errorf("%s: %v", name, err)
 			}
 		})
@@ -548,15 +548,15 @@ func TestF13LimitsConcurrencyAndStartsHeroFirst(t *testing.T) {
 	}
 
 	// Two requests fill both slots; two item drawings and then a hero queue behind them.
-	start("first", 0)
-	start("second", 0)
+	start("first")
+	start("second")
 	<-arrived
 	<-arrived
-	start("itemA", 0)
+	start("itemA")
 	waiting(1)
-	start("itemB", 0)
+	start("itemB")
 	waiting(2)
-	start("hero", PriorityHero)
+	start("hero")
 	waiting(3)
 
 	for range 5 {
@@ -569,7 +569,7 @@ func TestF13LimitsConcurrencyAndStartsHeroFirst(t *testing.T) {
 	if peak != 2 {
 		t.Errorf("peak requests in flight = %d, want 2", peak)
 	}
-	if got := strings.Join(order[2:], ","); got != "hero,itemA,itemB" {
-		t.Errorf("queued requests started in order %s, want hero,itemA,itemB", got)
+	if got := strings.Join(order[2:], ","); got != "itemA,itemB,hero" {
+		t.Errorf("queued requests started in order %s, want itemA,itemB,hero", got)
 	}
 }

@@ -628,7 +628,6 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 					Height:      in.Height,
 					Edit:        in.Edit,
 					Previous:    previous,
-					Priority:    svggen.PriorityHero, // the drawing is the whole visualization
 				},
 			}
 

@@ -37,8 +37,7 @@ type drawnImage struct {
 }
 
 // drawInfographicImage generates and stores one illustration into its pre-allocated slot.
-// A hero takes the next free F13 slot ahead of queued item drawings.
-func (d Deps) drawInfographicImage(ctx context.Context, req infographic.Request, spec htmlgen.ImageState, hero bool) drawnImage {
+func (d Deps) drawInfographicImage(ctx context.Context, req infographic.Request, spec htmlgen.ImageState) drawnImage {
 	if err := ctx.Err(); err != nil {
 		return drawnImage{err: err}
 	}
@@ -48,9 +47,6 @@ func (d Deps) drawInfographicImage(ctx context.Context, req infographic.Request,
 		Title:     spec.Alt,
 		Prompt:    htmlgen.F13Prompt(spec.Prompt, spec.Format),
 		Style:     svggen.StyleCard,
-	}
-	if hero {
-		f13Req.Priority = svggen.PriorityHero
 	}
 	res, err := d.imageGenerator().Generate(ctx, f13Req)
 	if err != nil {
@@ -109,7 +105,7 @@ func (d Deps) announceInfographic(ctx context.Context, eng *canvas.Engine, sessi
 			go func() {
 				drawCtx, cancel := context.WithTimeout(bg, infographicGenerationTimeout)
 				defer cancel()
-				a.result <- d.drawInfographicImage(drawCtx, req, st, true)
+				a.result <- d.drawInfographicImage(drawCtx, req, st)
 			}()
 		}
 	}
@@ -178,7 +174,7 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 	defer cancelGen(nil)
 
 	draw := func(spec htmlgen.ImageState, hero bool) drawnImage {
-		return d.drawInfographicImage(genCtx, job.req, spec, hero)
+		return d.drawInfographicImage(genCtx, job.req, spec)
 	}
 	newSlot := func(spec htmlgen.ImageSpec) (htmlgen.ImageState, error) {
 		return d.newImageSlot(ctx, job.req.SessionID, spec)

@@ -174,6 +174,8 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 	maxAsset := f.maxAssetBytes()
 	maxHTTPBody := maxAsset*2 + 64*1024
 
+	// One place in the queue for the whole call: a retry waits at the front, not the back.
+	ticket := f.takeTicket()
 	maxRetries := f.maxRetries()
 	var (
 		rawBody    []byte
@@ -187,7 +189,7 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 
 		var retryAfterHdr string
 		var attemptErr error
-		statusCode, retryAfterHdr, rawBody, elapsed, attemptErr = f.doAttempt(reqCtx, req.Priority, endpoint, bodyBytes, maxHTTPBody)
+		statusCode, retryAfterHdr, rawBody, elapsed, attemptErr = f.doAttempt(reqCtx, ticket, endpoint, bodyBytes, maxHTTPBody)
 		if attemptErr != nil {
 			if ctx.Err() != nil {
 				return Result{}, fmt.Errorf("svggen: %w", ctx.Err())
@@ -291,7 +293,7 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 	return buildResult(req, userPrompt, sanitized, info), nil
 }
 
-func (f *F13) doAttempt(ctx context.Context, priority int, endpoint string, bodyBytes []byte, maxHTTPBody int64) (status int, retryAfter string, rawBody []byte, elapsed time.Duration, err error) {
+func (f *F13) doAttempt(ctx context.Context, ticket uint64, endpoint string, bodyBytes []byte, maxHTTPBody int64) (status int, retryAfter string, rawBody []byte, elapsed time.Duration, err error) {
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return 0, "", nil, 0, fmt.Errorf("svggen: build request: %w", err)
@@ -299,7 +301,7 @@ func (f *F13) doAttempt(ctx context.Context, priority int, endpoint string, body
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+f.APIKey)
 
-	if err := f.acquireSlot(ctx, priority); err != nil {
+	if err := f.acquireSlot(ctx, ticket); err != nil {
 		return 0, "", nil, 0, fmt.Errorf("svggen: wait to start Espresso request: %w", err)
 	}
 	defer f.releaseSlot()
@@ -322,24 +324,29 @@ func (f *F13) doAttempt(ctx context.Context, priority int, endpoint string, body
 
 // f13Waiter is one request waiting for a provider slot.
 type f13Waiter struct {
-	priority int
-	seq      uint64
-	granted  chan struct{}
+	ticket  uint64
+	granted chan struct{}
+}
+
+// takeTicket returns the caller's place in the request queue (FIFO by Generate call).
+func (f *F13) takeTicket() uint64 {
+	f.startMu.Lock()
+	defer f.startMu.Unlock()
+	f.waitSeq++
+	return f.waitSeq
 }
 
 // acquireSlot waits for a request slot: at most maxConcurrent requests are in flight,
-// their starts are f13RequestSpacing apart, and among the waiting requests the highest
-// priority goes first (arrival order within a priority). Espresso slows every drawing
-// down when many run at once, so item drawings queue here and a hero jumps the queue.
+// their starts are f13RequestSpacing apart, and waiting requests start first in, first
+// out by ticket (takeTicket, once per Generate, so a retry keeps its place). Espresso
+// slows every drawing down when many run at once, so drawings queue here.
 // The caller must releaseSlot once the request has finished.
-func (f *F13) acquireSlot(ctx context.Context, priority int) error {
+func (f *F13) acquireSlot(ctx context.Context, ticket uint64) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	w := &f13Waiter{priority: priority, granted: make(chan struct{})}
+	w := &f13Waiter{ticket: ticket, granted: make(chan struct{})}
 	f.startMu.Lock()
-	f.waitSeq++
-	w.seq = f.waitSeq
 	f.waiting = append(f.waiting, w)
 	f.dispatchLocked()
 	f.startMu.Unlock()
@@ -386,7 +393,7 @@ func (f *F13) dispatchLocked() {
 		}
 		best := 0
 		for i, w := range f.waiting {
-			if b := f.waiting[best]; w.priority > b.priority || (w.priority == b.priority && w.seq < b.seq) {
+			if w.ticket < f.waiting[best].ticket {
 				best = i
 			}
 		}
