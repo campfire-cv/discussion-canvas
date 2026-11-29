@@ -490,7 +490,7 @@ func TestF13CallerCancellation(t *testing.T) {
 	}
 }
 
-func TestF13LimitsConcurrencyAndQueuesFIFO(t *testing.T) {
+func TestF13LimitsConcurrencyAndStartsHeroFirst(t *testing.T) {
 	var (
 		mu       sync.Mutex
 		order    []string
@@ -526,6 +526,92 @@ func TestF13LimitsConcurrencyAndQueuesFIFO(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	var wg sync.WaitGroup
+	start := func(name string, priority int) {
+		wg.Go(func() {
+			if _, err := f.Generate(ctx, Request{Title: name, Prompt: name, Priority: priority}); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		})
+	}
+	waiting := func(n int) {
+		t.Helper()
+		for ctx.Err() == nil {
+			f.startMu.Lock()
+			got := len(f.waiting)
+			f.startMu.Unlock()
+			if got == n {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("never saw %d waiting requests", n)
+	}
+
+	// Two requests fill both slots; two item drawings and then a hero queue behind them.
+	start("first", 0)
+	start("second", 0)
+	<-arrived
+	<-arrived
+	start("itemA", 0)
+	waiting(1)
+	start("itemB", 0)
+	waiting(2)
+	start("hero", PriorityHero)
+	waiting(3)
+
+	for range 5 {
+		release <- struct{}{}
+	}
+	wg.Wait()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if peak != 2 {
+		t.Errorf("peak requests in flight = %d, want 2", peak)
+	}
+	if got := strings.Join(order[2:], ","); got != "hero,itemA,itemB" {
+		t.Errorf("queued requests started in order %s, want hero,itemA,itemB", got)
+	}
+}
+
+func TestF13RetryKeepsItsPlaceInQueue(t *testing.T) {
+	var (
+		mu    sync.Mutex
+		order []string
+		failA = true
+	)
+	arrived := make(chan string, 8)
+	release := make(chan struct{}, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body f13Request
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		name := "?"
+		for _, n := range []string{"reqA", "reqB", "reqC"} {
+			if strings.Contains(body.Messages[0].Content, n) {
+				name = n
+			}
+		}
+		mu.Lock()
+		order = append(order, name)
+		fail := name == "reqA" && failA
+		if fail {
+			failA = false
+		}
+		mu.Unlock()
+		arrived <- name
+		<-release
+		if fail {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": sampleEspressoSVG}}}})
+	}))
+	defer srv.Close()
+
+	f := &F13{APIKey: "k", BaseURL: srv.URL, MaxConcurrent: 1, BaseBackoff: 50 * time.Millisecond}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
 	start := func(name string) {
 		wg.Go(func() {
 			if _, err := f.Generate(ctx, Request{Title: name, Prompt: name}); err != nil {
@@ -547,29 +633,26 @@ func TestF13LimitsConcurrencyAndQueuesFIFO(t *testing.T) {
 		t.Fatalf("never saw %d waiting requests", n)
 	}
 
-	// Two requests fill both slots; two item drawings and then a hero queue behind them.
-	start("first")
-	start("second")
+	// A holds the only slot; B and C queue behind it. A fails once: its retry (back
+	// within the 550 ms start spacing) goes ahead of B and C instead of behind them.
+	start("reqA")
 	<-arrived
-	<-arrived
-	start("itemA")
+	start("reqB")
 	waiting(1)
-	start("itemB")
+	start("reqC")
 	waiting(2)
-	start("hero")
-	waiting(3)
-
-	for range 5 {
+	release <- struct{}{} // A's first attempt fails
+	if got := <-arrived; got != "reqA" {
+		t.Errorf("after A failed, %s started; want A's retry", got)
+	}
+	for range 3 {
 		release <- struct{}{}
 	}
 	wg.Wait()
 
 	mu.Lock()
 	defer mu.Unlock()
-	if peak != 2 {
-		t.Errorf("peak requests in flight = %d, want 2", peak)
-	}
-	if got := strings.Join(order[2:], ","); got != "itemA,itemB,hero" {
-		t.Errorf("queued requests started in order %s, want itemA,itemB,hero", got)
+	if got := strings.Join(order, ","); got != "reqA,reqA,reqB,reqC" {
+		t.Errorf("requests started in order %s, want reqA,reqA,reqB,reqC", got)
 	}
 }

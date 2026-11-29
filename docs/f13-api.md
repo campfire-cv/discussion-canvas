@@ -94,8 +94,10 @@ drawing exist. The planner is told about it and plans only the remaining illustr
 
 Espresso slows every drawing down when many run at once: one alone took 9–10 s, six at once
 12–23 s each, a dozen or more 28–99 s each. So the client (`svggen.F13`) keeps at most
-`F13_MAX_CONCURRENT` requests in flight (default 6) and queues the rest first in, first out by
-`Generate` call; a retry keeps its place at the front instead of rejoining the back. An infographic starts at most
+`F13_MAX_CONCURRENT` requests in flight (default 6) and queues the rest. A hero
+(`svggen.Request.Priority = PriorityHero`, also used for a standalone `generate_svg` drawing)
+takes the next free slot ahead of queued item drawings; otherwise requests start first in, first
+out by `Generate` call, and a retry keeps its place instead of rejoining the back. An infographic starts at most
 `infographic.MaxDrawnIllustrations` (5) new drawings, hero included; over that it keeps the hero
 and shows its items without drawings (`Plan.CapIllustrations`). Drawings reused by an edit are free.
 
