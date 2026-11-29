@@ -2,9 +2,11 @@
 [+5.3s] B: Amazing. So who's making the slides?
 [+2.8s] A: Oh no.
 [+1.2s] A: Here's our 36 hours: 32 hours building, and the last 4 making slides about it.
-[+8.3s] A: And it's not just hackathons. Office workers lose six and a half hours a week to presentations.
+[+4.8s] B: And those four hours are always the worst.
+[+3.5s] A: And it's not just hackathons. Office workers lose six and a half hours a week to presentations.
 [+6.8s] B: That's almost a full working day, every single week.
-[+6.1s] A: So here's the twist: there are no slides in this pitch. Campfire listens and draws while we talk.
+[+3.6s] A: Hours spent on decks instead of the actual work.
+[+2.5s] A: So here's the twist: there are no slides in this pitch. Campfire listens and draws while we talk.
 [+7.5s] B: Au fait : où est-ce que je trouve un croissant vegan à Paris ? Je prends l'ICE vendredi.
 [+5.0s] B: Is there one near Gare de l'Est? That's where our train from Berlin arrives.
 [+3.3s] A: Not now!
