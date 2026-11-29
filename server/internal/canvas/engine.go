@@ -170,6 +170,14 @@ const UntitledSession = "Untitled discussion"
 
 // CreateSession creates a new session in Store and returns its Engine.
 func CreateSession(ctx context.Context, st Store, title string, seed *SessionContext) (*Engine, error) {
+	return CreateOwnedSession(ctx, st, "", title, seed)
+}
+
+// CreateOwnedSession is CreateSession for a session bound to the caller
+// identified by ownerHash (a digest of the caller's secret, never the secret
+// itself). A session with an empty ownerHash belongs to nobody and cannot be
+// reached through the authenticated session API.
+func CreateOwnedSession(ctx context.Context, st Store, ownerHash, title string, seed *SessionContext) (*Engine, error) {
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	sid := ids.NewSession()
 	if strings.TrimSpace(title) == "" {
@@ -191,6 +199,7 @@ func CreateSession(ctx context.Context, st Store, title string, seed *SessionCon
 		UpdatedAt: now,
 		Context:   ctxEntries,
 		WSURL:     "/ws/sessions/" + sid,
+		OwnerHash: ownerHash,
 	}
 	if err := st.CreateSession(ctx, sess); err != nil {
 		return nil, fmt.Errorf("canvas create session: %w", err)

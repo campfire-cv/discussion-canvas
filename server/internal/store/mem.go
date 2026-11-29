@@ -100,6 +100,9 @@ func (m *Mem) ListSessions(ctx context.Context, q SessionList) ([]canvas.Session
 		if q.NonEmpty && s.TopicCount == 0 && s.VizCount == 0 {
 			continue
 		}
+		if q.OwnerHash != "" && s.OwnerHash != q.OwnerHash {
+			continue
+		}
 		all = append(all, cloneSession(s))
 	}
 	m.mu.RUnlock()

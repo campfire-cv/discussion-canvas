@@ -169,6 +169,9 @@ func (m *Mongo) ListSessions(ctx context.Context, q SessionList) ([]canvas.Sessi
 			bson.D{{Key: "created_at", Value: ts}, {Key: "id", Value: bson.D{{Key: "$lt", Value: id}}}},
 		}}})
 	}
+	if q.OwnerHash != "" {
+		terms = append(terms, bson.D{{Key: "owner_hash", Value: q.OwnerHash}})
+	}
 	if q.NonEmpty {
 		terms = append(terms, bson.D{{Key: "$or", Value: bson.A{
 			bson.D{{Key: "topic_count", Value: bson.D{{Key: "$gt", Value: 0}}}},

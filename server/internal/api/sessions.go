@@ -94,7 +94,13 @@ func (h *sessionHandlers) create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", msg)
 		return
 	}
-	eng, err := canvas.CreateSession(r.Context(), h.st, strings.TrimSpace(req.Title), req.Context)
+	owner, err := ensureOwner(w, r)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "issue session owner", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not create the session")
+		return
+	}
+	eng, err := canvas.CreateOwnedSession(r.Context(), h.st, owner, strings.TrimSpace(req.Title), req.Context)
 	if err != nil {
 		writeReadError(w, r, err)
 		return
@@ -130,6 +136,11 @@ func validateCreate(req createSessionRequest) string {
 }
 
 func (h *sessionHandlers) list(w http.ResponseWriter, r *http.Request) {
+	owner := requestOwner(r)
+	if owner == "" { // no identity, so no sessions to list
+		writeJSON(w, http.StatusOK, map[string]any{"items": []canvas.SessionSummary{}, "next_cursor": (*string)(nil)})
+		return
+	}
 	limit := 20
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
@@ -142,6 +153,8 @@ func (h *sessionHandlers) list(w http.ResponseWriter, r *http.Request) {
 	sessions, next, err := h.st.ListSessions(r.Context(), store.SessionList{
 		Limit:  limit,
 		Cursor: r.URL.Query().Get("cursor"),
+		// Only the caller's own canvases are listed.
+		OwnerHash: owner,
 		// Every load of a blank canvas leaves a session behind, so a picker
 		// asks for the ones with something on them.
 		NonEmpty: r.URL.Query().Get("nonempty") == "true" || r.URL.Query().Get("nonempty") == "1",
@@ -171,6 +184,10 @@ func (h *sessionHandlers) get(w http.ResponseWriter, r *http.Request) {
 		writeReadError(w, r, err)
 		return
 	}
+	if !ownsSession(r, eng.Session()) {
+		writeSessionNotFound(w)
+		return
+	}
 	writeJSON(w, http.StatusOK, withCounts(eng))
 }
 
@@ -178,6 +195,10 @@ func (h *sessionHandlers) canvas(w http.ResponseWriter, r *http.Request) {
 	eng, err := h.engines.Get(r.Context(), r.PathValue("sessionId"))
 	if err != nil {
 		writeReadError(w, r, err)
+		return
+	}
+	if !ownsSession(r, eng.Session()) {
+		writeSessionNotFound(w)
 		return
 	}
 	writeJSON(w, http.StatusOK, eng.Snapshot())
@@ -196,8 +217,11 @@ func (h *sessionHandlers) canvas(w http.ResponseWriter, r *http.Request) {
 // behind. The client may miss the answer; the deletion still finishes.
 func (h *sessionHandlers) delete(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("sessionId")
-	if _, err := h.st.GetSession(r.Context(), id); err != nil {
+	if sess, err := h.st.GetSession(r.Context(), id); err != nil {
 		writeReadError(w, r, err)
+		return
+	} else if !ownsSession(r, *sess) {
+		writeSessionNotFound(w)
 		return
 	}
 

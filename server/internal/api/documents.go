@@ -117,6 +117,10 @@ func (h *documentHandlers) upload(w http.ResponseWriter, r *http.Request) {
 		writeReadError(w, r, err)
 		return
 	}
+	if !ownsSession(r, eng.Session()) {
+		writeSessionNotFound(w)
+		return
+	}
 	if eng.Session().Status == canvas.SessionEnded {
 		writeError(w, http.StatusConflict, "session_ended", "session has ended")
 		return
@@ -272,6 +276,10 @@ func (h *documentHandlers) list(w http.ResponseWriter, r *http.Request) {
 	eng, err := h.engines.Get(r.Context(), r.PathValue("sessionId"))
 	if err != nil {
 		writeReadError(w, r, err)
+		return
+	}
+	if !ownsSession(r, eng.Session()) {
+		writeSessionNotFound(w)
 		return
 	}
 	docs := eng.Documents()
