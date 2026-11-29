@@ -75,10 +75,31 @@ type createSessionRequest struct {
 	Context *canvas.SessionContext `json:"context"`
 }
 
+// Whole-body read deadlines. http.MaxBytesReader caps size only, so a client
+// sending one byte at a time could hold a connection indefinitely; these
+// bound the elapsed time for reading a request body.
+const (
+	sessionBodyTimeout  = 10 * time.Second
+	documentBodyTimeout = 3 * time.Minute // maxDocumentBytes at roughly 0.7 Mbit/s
+)
+
+// limitBodyReadTime sets an absolute deadline for reading the rest of the
+// request from its connection. The server resets it when the next request on
+// the connection starts. Writers that do not support deadlines are ignored.
+func limitBodyReadTime(w http.ResponseWriter, d time.Duration) {
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(d))
+}
+
 func (h *sessionHandlers) create(w http.ResponseWriter, r *http.Request) {
 	var req createSessionRequest
+	limitBodyReadTime(w, sessionBodyTimeout)
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSessionBody))
 	if err != nil {
+		var tooBig *http.MaxBytesError
+		if !errors.As(err, &tooBig) {
+			writeError(w, http.StatusRequestTimeout, "invalid_request", "could not read the request body in time")
+			return
+		}
 		writeError(w, http.StatusRequestEntityTooLarge, "invalid_request", "request body too large")
 		return
 	}
