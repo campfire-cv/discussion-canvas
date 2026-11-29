@@ -4,6 +4,8 @@ Campfire listens to a live discussion and builds a shared visual canvas as the c
 develops. It can research questions, draw illustrated comparisons, charts and maps, and revisit
 or revise a slide when the conversation returns to it.
 
+Watch the [demo recording](demo/DEMO.mp4) to see a conversation drawn live.
+
 ## Run locally
 
 Install Docker with Compose. From the repo root, create `.env` if you don't already have one,
@@ -42,9 +44,12 @@ WebSocket. MongoDB and local image assets persist in named Docker volumes.
 - **Speak live.** Allow microphone access and start talking. The upper-right control pauses
   and resumes listening. The lower-right overview opens any slide, and the left edge opens
   recent canvases from the same browser profile and host.
-- **Replay a transcript.** Open [Replay mode](http://localhost:5173/?replay=1), choose a preset
-  or paste a script such as the [Campfire pitch transcript](transcripts/campfire-pitch.txt), and
-  play it. The mic stays off and the transcript appears as subtitles while the agent works.
+- **Replay a transcript.** Open [Replay mode](http://localhost:5173/?replay=1) and play the demo
+  conversation, or paste a script from [transcripts/](transcripts/) such as the
+  [Campfire demo transcript](transcripts/campfire-demo-transcript.txt). The dialog closes once
+  playback starts; reload the page to replay again. The mic stays off and each line appears as a
+  subtitle while the agent works. Lines stamped `[+1.5s]` play at that time; unstamped text is
+  paced at speaking speed.
 - **Drop a document.** Drop a PDF, Word document, image, or [supported text file](docs/frontend-integration.md#rest)
   anywhere on the canvas. The agent prepares 2–8 opening slides and saves a summary as session
   context. Supported pictures extracted from the file can appear on the slides.
@@ -74,6 +79,25 @@ Vite proxies `/api` and `/ws` to `http://localhost:8080` by default. If the Go s
 elsewhere, set `VITE_PROXY_TARGET` in the Vite terminal. If Vite uses a different port, add
 its host and port to `WS_ORIGINS` in the server environment.
 
+### Agent timing
+
+The agent acts about 1.2 s after speech pauses, or after 25 new words that end a sentence. It
+doesn't wait for a speaker to finish: a turn that starts mid-sentence works from the live
+partial, and a person talking for 6 s without a pause starts an early turn. Tune this with the
+`AGENT_*` settings in [.env.example](.env.example). Set `AGENT_WAIT_FOR_SPEAKER=1` to hold
+drawing until the sentence ends.
+
+### Record a demo
+
+[tools/voice](tools/voice/README.md) voices a replay transcript with Gradium TTS (one voice
+per speaker) and plays the result into a live canvas through Chrome's fake microphone while
+recording the screen. It needs `GRADIUM_API_KEY` and the local stack.
+
+```bash
+tools/voice/run.sh transcripts/campfire-demo-transcript.txt -o tools/voice/out/demo.wav
+tools/voice/run.sh record tools/voice/out/demo.wav
+```
+
 ## How it works
 
 1. The React client creates or reopens a session and connects to its WebSocket. Live audio goes
@@ -92,6 +116,11 @@ npm --prefix web run build
 ```
 
 Set `MONGO_TEST_URI` when running the Go tests to include the MongoDB store tests.
+
+- `(cd server && go run ./cmd/stt -o talk.txt talk.wav)` turns an audio file into a replay
+  transcript with Gradium.
+- [localhost:8080/dev/mic](http://localhost:8080/dev/mic) streams your microphone straight into
+  a running server (`DEV_PAGES=false` turns the dev pages off).
 
 - [Frontend integration](docs/frontend-integration.md) covers session, upload, audio, replay,
   and visualization events in the running app.
