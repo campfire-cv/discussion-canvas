@@ -4,7 +4,9 @@ Campfire listens to a live discussion and builds a shared visual canvas as the c
 develops. It can research questions, draw illustrated comparisons, charts and maps, and revisit
 or revise a slide when the conversation returns to it.
 
-**▶ [Watch the demo video](demo/DEMO.mp4)**: a conversation drawn live on the canvas.
+[![Campfire demo: a conversation drawn live on the canvas (8× speed)](demo/demo-preview.gif)](demo/DEMO.mp4)
+
+**▶ [Watch the full demo video with sound](demo/DEMO.mp4)** (2 min). The preview above runs at 8× speed.
 
 ## Run locally
 
