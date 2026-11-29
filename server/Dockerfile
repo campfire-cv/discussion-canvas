@@ -14,4 +14,5 @@ COPY --from=build /out/server /server
 # Pre-create the assets dir owned by nonroot so the named volume inherits writable perms.
 COPY --from=build --chown=65532:65532 /out/data /data
 EXPOSE 8080
+USER 65532
 ENTRYPOINT ["/server"]

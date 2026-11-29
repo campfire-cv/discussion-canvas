@@ -28,6 +28,9 @@ RUN npm ci || npm install
 
 COPY . .
 
+RUN chown -R 1000:1000 /app
+USER 1000
+
 # Vite's default port. --host binds 0.0.0.0 instead of localhost, without
 # which the dev server is unreachable from outside the container and the
 # compose port mapping would just hang.
