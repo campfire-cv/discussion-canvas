@@ -174,9 +174,9 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 	maxAsset := f.maxAssetBytes()
 	maxHTTPBody := maxAsset*2 + 64*1024
 
-	// One place in the queue for the whole call: a retry waits at the front of its
-	// priority, not the back.
-	ticket := f.takeTicket()
+	// One ticket for the whole call: it dates the request (and so its slide), and a
+	// retry is queued by it.
+	place := f13Place{priority: req.Priority, ticket: f.takeTicket()}
 	maxRetries := f.maxRetries()
 	var (
 		rawBody    []byte
@@ -187,10 +187,11 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 		if err := ctx.Err(); err != nil {
 			return Result{}, fmt.Errorf("svggen: %w", err)
 		}
+		place.retry = attempt > 0
 
 		var retryAfterHdr string
 		var attemptErr error
-		statusCode, retryAfterHdr, rawBody, elapsed, attemptErr = f.doAttempt(reqCtx, req.Priority, ticket, endpoint, bodyBytes, maxHTTPBody)
+		statusCode, retryAfterHdr, rawBody, elapsed, attemptErr = f.doAttempt(reqCtx, place, endpoint, bodyBytes, maxHTTPBody)
 		if attemptErr != nil {
 			if ctx.Err() != nil {
 				return Result{}, fmt.Errorf("svggen: %w", ctx.Err())
@@ -294,7 +295,7 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 	return buildResult(req, userPrompt, sanitized, info), nil
 }
 
-func (f *F13) doAttempt(ctx context.Context, priority int, ticket uint64, endpoint string, bodyBytes []byte, maxHTTPBody int64) (status int, retryAfter string, rawBody []byte, elapsed time.Duration, err error) {
+func (f *F13) doAttempt(ctx context.Context, place f13Place, endpoint string, bodyBytes []byte, maxHTTPBody int64) (status int, retryAfter string, rawBody []byte, elapsed time.Duration, err error) {
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return 0, "", nil, 0, fmt.Errorf("svggen: build request: %w", err)
@@ -302,7 +303,7 @@ func (f *F13) doAttempt(ctx context.Context, priority int, ticket uint64, endpoi
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+f.APIKey)
 
-	if err := f.acquireSlot(ctx, priority, ticket); err != nil {
+	if err := f.acquireSlot(ctx, place); err != nil {
 		return 0, "", nil, 0, fmt.Errorf("svggen: wait to start Espresso request: %w", err)
 	}
 	defer f.releaseSlot()
@@ -323,11 +324,30 @@ func (f *F13) doAttempt(ctx context.Context, priority int, ticket uint64, endpoi
 	return resp.StatusCode, resp.Header.Get("Retry-After"), rawBody, elapsed, nil
 }
 
+// f13Place is a request's standing in the queue for a provider slot.
+type f13Place struct {
+	priority int    // Request.Priority
+	ticket   uint64 // takeTicket, once per Generate call: lower = older request, older slide
+	retry    bool   // a later attempt after a failed one
+}
+
+// before reports whether p starts ahead of q: retries first, oldest slide first (they
+// have waited once already, and their slide is already on the canvas without the
+// drawing); then higher priority; then first in, first out.
+func (p f13Place) before(q f13Place) bool {
+	if p.retry != q.retry {
+		return p.retry
+	}
+	if !p.retry && p.priority != q.priority {
+		return p.priority > q.priority
+	}
+	return p.ticket < q.ticket
+}
+
 // f13Waiter is one request waiting for a provider slot.
 type f13Waiter struct {
-	priority int
-	seq      uint64
-	granted  chan struct{}
+	place   f13Place
+	granted chan struct{}
 }
 
 // takeTicket returns the caller's place in the request queue, once per Generate call.
@@ -339,15 +359,15 @@ func (f *F13) takeTicket() uint64 {
 }
 
 // acquireSlot waits for a request slot: at most maxConcurrent requests are in flight,
-// their starts are f13RequestSpacing apart, and among the waiting requests the highest
-// priority goes first (ticket order within a priority, so a retry keeps its place). Espresso slows every drawing
-// down when many run at once, so item drawings queue here and a hero jumps the queue.
+// their starts are f13RequestSpacing apart, and waiting requests start in
+// f13Place.before order. Espresso slows every drawing down when many run at once, so
+// item drawings queue here, a hero jumps the queue, and a retry jumps the hero.
 // The caller must releaseSlot once the request has finished.
-func (f *F13) acquireSlot(ctx context.Context, priority int, ticket uint64) error {
+func (f *F13) acquireSlot(ctx context.Context, place f13Place) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	w := &f13Waiter{priority: priority, seq: ticket, granted: make(chan struct{})}
+	w := &f13Waiter{place: place, granted: make(chan struct{})}
 	f.startMu.Lock()
 	f.waiting = append(f.waiting, w)
 	f.dispatchLocked()
@@ -395,7 +415,7 @@ func (f *F13) dispatchLocked() {
 		}
 		best := 0
 		for i, w := range f.waiting {
-			if b := f.waiting[best]; w.priority > b.priority || (w.priority == b.priority && w.seq < b.seq) {
+			if w.place.before(f.waiting[best].place) {
 				best = i
 			}
 		}

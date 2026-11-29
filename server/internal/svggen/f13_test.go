@@ -656,3 +656,30 @@ func TestF13RetryKeepsItsPlaceInQueue(t *testing.T) {
 		t.Errorf("requests started in order %s, want reqA,reqA,reqB,reqC", got)
 	}
 }
+
+func TestF13PlaceOrder(t *testing.T) {
+	item := func(ticket uint64) f13Place { return f13Place{ticket: ticket} }
+	hero := func(ticket uint64) f13Place { return f13Place{priority: PriorityHero, ticket: ticket} }
+	retry := func(p f13Place) f13Place { p.retry = true; return p }
+	tests := []struct {
+		name string
+		p, q f13Place
+		want bool
+	}{
+		{"older item before newer item", item(1), item(2), true},
+		{"newer item after older item", item(2), item(1), false},
+		{"hero before older item", hero(5), item(1), true},
+		{"older hero before newer hero", hero(1), hero(2), true},
+		{"retry before hero", retry(item(9)), hero(1), true},
+		{"retry before older fresh item", retry(item(9)), item(1), true},
+		{"older slide's retry before newer slide's retry", retry(item(1)), retry(item(2)), true},
+		{"hero retry does not beat older item retry", retry(hero(2)), retry(item(1)), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.p.before(tt.q); got != tt.want {
+				t.Errorf("before = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

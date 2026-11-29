@@ -97,7 +97,10 @@ Espresso slows every drawing down when many run at once: one alone took 9–10 s
 `F13_MAX_CONCURRENT` requests in flight (default 6) and queues the rest. A hero
 (`svggen.Request.Priority = PriorityHero`, also used for a standalone `generate_svg` drawing)
 takes the next free slot ahead of queued item drawings; otherwise requests start first in, first
-out by `Generate` call, and a retry keeps its place instead of rejoining the back. An infographic starts at most
+out by `Generate` call. A retry goes ahead of every fresh request, hero included: its slide is
+already on the canvas waiting for it. Retries go oldest first, by the ticket their `Generate`
+call took (drawings are requested when their slide is made, so that is the oldest slide first).
+An infographic starts at most
 `infographic.MaxDrawnIllustrations` (5) new drawings, hero included; over that it keeps the hero
 and shows its items without drawings (`Plan.CapIllustrations`). Drawings reused by an edit are free.
 
