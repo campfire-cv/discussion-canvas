@@ -94,13 +94,14 @@ var _ Generator = (*F13)(nil)
 
 // New selects F13 when credentials are configured, or Mock otherwise.
 func New(cfg config.Config) Generator {
-	if !cfg.HasF13APIKey() {
-		slog.Warn("F13_API_KEYS and F13_API_KEY are unset; svggen will use mock generator")
+	keys := cfg.F13Keys()
+	if len(keys) == 0 {
+		slog.Warn("F13_API_KEY is unset; svggen will use mock generator")
 		return NewMock()
 	}
 	return &F13{
-		APIKey:        strings.TrimSpace(cfg.F13APIKey),
-		apiKeys:       slices.Clone(cfg.F13APIKeys),
+		APIKey:        keys[0],
+		apiKeys:       keys,
 		BaseURL:       cfg.F13BaseURL,
 		MaxAssetBytes: cfg.AssetMaxBytes,
 		MaxConcurrent: cfg.F13MaxConcurrent,
@@ -713,7 +714,7 @@ func classifyF13Error(status int, retryAfterHdr string, body []byte, now time.Ti
 	case http.StatusBadRequest:
 		action = "fix the request or adapter encoding"
 	case http.StatusUnauthorized:
-		action = "replace the invalid or expired key in F13_API_KEYS or F13_API_KEY"
+		action = "replace the invalid or expired key in F13_API_KEY"
 	case http.StatusNotFound:
 		action = "check the espresso model name and F13_BASE_URL"
 	case http.StatusRequestEntityTooLarge:

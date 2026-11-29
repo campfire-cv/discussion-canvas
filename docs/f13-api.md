@@ -18,10 +18,10 @@ Provider reference is the supplied *F13 Espresso API* guide (`f13-espresso-api.p
 | Content type | `application/json` |
 | `model` | `espresso`, the model supported by this endpoint |
 
-Set `F13_API_KEYS` to a comma-separated list to rotate credentials in request start order, including
-retries. Whitespace around entries and empty entries are ignored. When the list is empty, the server
-uses `F13_API_KEY` if set and `svggen.Mock` otherwise. Calls originate on the server. The guide gives
-keys a 48-hour lifetime and documents a limit of two requests per second shared by keys for the same
+Set `F13_API_KEY` to one key or a comma-separated list. Multiple keys rotate in request start
+order, including retries. Whitespace around entries and empty entries are ignored. When there are
+no keys, the server uses `svggen.Mock`. Calls originate on the server. The guide gives keys a
+48-hour lifetime and documents a limit of two requests per second shared by keys for the same
 email. The 550 ms request spacing and `F13_MAX_CONCURRENT` apply across all configured keys.
 
 Send one `user` message with string content. Espresso uses only the last `user` message, with a
@@ -59,7 +59,7 @@ stays even rather than bursting). The renderer embeds the icons and places the f
 `viz.replaced` with `status: "ready"` when the SVG is stored (or `viz.updated` with `status: "failed"`
 and `status_detail` on error).
 
-The transcript simulator enables the composer with `GEMINI_API_KEY` and either F13 key setting, using
+The transcript simulator enables the composer with `GEMINI_API_KEY` and `F13_API_KEY`, using
 `gemini-3.6-flash` for composition. Explicit charts and diagrams with structured data continue to
 use the single-request path.
 

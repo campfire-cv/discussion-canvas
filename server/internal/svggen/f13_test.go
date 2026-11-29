@@ -611,8 +611,7 @@ func TestF13RetryKeepsItsPlaceInQueue(t *testing.T) {
 	defer srv.Close()
 
 	g := New(config.Config{
-		F13APIKey:        "fallback-key",
-		F13APIKeys:       []string{"first-key", "second-key"},
+		F13APIKey:        "first-key,second-key",
 		F13BaseURL:       srv.URL,
 		F13MaxConcurrent: 1,
 	})

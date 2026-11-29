@@ -38,7 +38,7 @@ Backends are picked per key; anything unset falls back to an offline fake, so it
 | Env var | Set | Unset |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | Gemini (`AGENT_MODEL`, default `gemini-3.8-flash`) | offline scripted model (reacts to the *Dogs* script) |
-| `F13_API_KEYS` or `F13_API_KEY` | real SVGs (+ Gemini planner for comparisons) | `svggen.Mock` placeholder SVGs |
+| `F13_API_KEY` | real SVGs (+ Gemini planner for comparisons), accepts comma-separated keys | `svggen.Mock` placeholder SVGs |
 | `TAVILY_API_KEY` | Tavily search | `research.Mock` (example.org results) |
 | `MONGO_URI` | MongoDB | in-memory store |
 

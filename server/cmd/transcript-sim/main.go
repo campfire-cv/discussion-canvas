@@ -253,7 +253,7 @@ type simDeps struct {
 }
 
 // newDeps picks real backends when their env vars are set (MONGO_URI, TAVILY_API_KEY,
-// GEMINI_API_KEY, F13_API_KEYS or F13_API_KEY) and offline fakes otherwise.
+// GEMINI_API_KEY, F13_API_KEY) and offline fakes otherwise.
 func newDeps(ctx context.Context, cfg config.Config, logger *slog.Logger) (*simDeps, error) {
 	d := &simDeps{close: func() {}}
 	if mongoURI := strings.TrimSpace(os.Getenv("MONGO_URI")); mongoURI != "" {

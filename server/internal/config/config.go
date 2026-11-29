@@ -20,8 +20,7 @@ type Config struct {
 	TavilyAPIKey  string
 	// GeocoderURL is the Nominatim server for map addresses; "off" disables geocoding.
 	GeocoderURL string
-	F13APIKey   string   // fallback when F13APIKeys is empty
-	F13APIKeys  []string // comma-separated F13_API_KEYS, in rotation order
+	F13APIKey   string // one key or a comma-separated list
 	F13BaseURL  string
 	// F13MaxConcurrent bounds F13 requests in flight (F13_MAX_CONCURRENT; 0 = svggen's default).
 	F13MaxConcurrent int
@@ -62,7 +61,6 @@ func Load() (Config, error) {
 		TavilyAPIKey:      envOr("TAVILY_API_KEY", ""),
 		GeocoderURL:       envOr("GEOCODER_URL", "https://nominatim.openstreetmap.org"),
 		F13APIKey:         envOr("F13_API_KEY", ""),
-		F13APIKeys:        splitList(os.Getenv("F13_API_KEYS")),
 		F13BaseURL:        envOr("F13_BASE_URL", "https://ls-espresso-openai-yezmxbhcwq-ew.a.run.app/v1"),
 		F13MaxConcurrent:  envInt("F13_MAX_CONCURRENT", 0),
 		GradiumAPIKey:     envOr("GRADIUM_API_KEY", ""),
@@ -114,9 +112,14 @@ func Load() (Config, error) {
 	return cfg, nil
 }
 
-// HasF13APIKey reports whether the rotation list or single-key fallback is configured.
+// F13Keys returns the configured F13 keys in rotation order.
+func (c Config) F13Keys() []string {
+	return splitList(c.F13APIKey)
+}
+
+// HasF13APIKey reports whether any F13 keys are configured.
 func (c Config) HasF13APIKey() bool {
-	return len(c.F13APIKeys) > 0 || strings.TrimSpace(c.F13APIKey) != ""
+	return len(c.F13Keys()) > 0
 }
 
 // Validate returns human-readable warnings for missing optional credentials or
@@ -130,7 +133,7 @@ func (c Config) Validate() []string {
 		warnings = append(warnings, "TAVILY_API_KEY is unset; research will use mock fixtures")
 	}
 	if !c.HasF13APIKey() {
-		warnings = append(warnings, "F13_API_KEYS and F13_API_KEY are unset; svggen will use mock generator")
+		warnings = append(warnings, "F13_API_KEY is unset; svggen will use mock generator")
 	}
 	switch {
 	case c.STTDriver == "gradium" && c.GradiumAPIKey == "":
