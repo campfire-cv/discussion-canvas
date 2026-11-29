@@ -19,7 +19,7 @@ Pictures from the document, saved as session assets{{if .Text}} (attached to thi
 {{if .Context}}{{.Context}}{{else}}(none — blank canvas){{end}}
 
 ## Canvas state
-Active topic: {{if .ActiveTopic}}{{.ActiveTopic}}{{else}}(none){{end}}
+Active topic: {{if .ActiveTopic}}{{.ActiveTopic}}{{else}}(none) — name one now if the lines below say what the conversation is about (see "Name the topic early"){{end}}
 {{if .Topics}}Topics:
 {{range .Topics}}- {{.ID}} "{{.Title}}" ({{.Status}}){{if .VizIDs}} viz: {{join .VizIDs ", "}}{{end}}
 {{end}}{{else}}Topics: (none)
