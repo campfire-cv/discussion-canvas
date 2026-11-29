@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/yoavschneider/discussion-canvas/server/internal/htmlsafe"
 	"github.com/yoavschneider/discussion-canvas/server/internal/infographic"
 )
 
@@ -73,6 +74,43 @@ func validateHTMLData(data json.RawMessage) error {
 		return fmt.Errorf("html data requires non-empty \"html\" string")
 	}
 	return nil
+}
+
+// SanitizeGenericVizData prepares data supplied through the generic create/update/replace
+// mutations for storage. Only kind html needs it: its markup is inserted into the DOM by
+// HTML-capable clients, so it must pass the same allowlist sanitizer (htmlsafe) as the
+// generate_html pipeline before it is persisted or broadcast. Generic callers have no
+// pre-allocated image slots, so <img> elements are dropped. Other kinds are returned as is.
+func SanitizeGenericVizData(kind string, data json.RawMessage) (json.RawMessage, error) {
+	if kind != KindHTML {
+		return data, nil
+	}
+	if err := ValidateVizData(kind, data); err != nil {
+		return nil, err
+	}
+	var spec struct {
+		HTML   string `json:"html"`
+		Layout string `json:"layout"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(data), &spec); err != nil {
+		return nil, fmt.Errorf("invalid html data: %w", err)
+	}
+	clean, _, err := htmlsafe.SanitizeAndBind(spec.HTML, nil)
+	if err != nil {
+		return nil, fmt.Errorf("html data rejected by sanitizer: %w", err)
+	}
+	out := map[string]any{
+		"html":   clean,
+		"images": []any{},
+	}
+	if strings.TrimSpace(spec.Layout) != "" {
+		out["layout"] = spec.Layout
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return nil, fmt.Errorf("encode html data: %w", err)
+	}
+	return b, nil
 }
 
 func validateInfographicData(data json.RawMessage) error {

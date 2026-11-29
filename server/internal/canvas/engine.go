@@ -520,6 +520,10 @@ func (e *Engine) CreateViz(ctx context.Context, topicID, kind, title, subtitle s
 	if err := ValidateVizData(kind, data); err != nil {
 		return Viz{}, err
 	}
+	data, err := SanitizeGenericVizData(kind, data)
+	if err != nil {
+		return Viz{}, err
+	}
 	return e.createViz(ctx, topicID, kind, title, subtitle, data, options, sources, "")
 }
 
@@ -727,7 +731,11 @@ func (e *Engine) UpdateViz(ctx context.Context, vizID string, title, subtitle *s
 		if err := ValidateVizData(v.Kind, data); err != nil {
 			return Viz{}, err
 		}
-		v.Data = slices.Clone(data)
+		clean, err := SanitizeGenericVizData(v.Kind, data)
+		if err != nil {
+			return Viz{}, err
+		}
+		v.Data = slices.Clone(clean)
 	}
 	if len(options) > 0 {
 		v.Options = slices.Clone(options)
@@ -756,6 +764,13 @@ func (e *Engine) UpdateViz(ctx context.Context, vizID string, title, subtitle *s
 
 // ReplaceViz replaces a visualization's kind and data in place, preserving ID and slot.
 func (e *Engine) ReplaceViz(ctx context.Context, vizID, kind, title, subtitle string, data, options json.RawMessage, sources []Source) (Viz, error) {
+	if err := ValidateVizData(kind, data); err != nil {
+		return Viz{}, err
+	}
+	data, err := SanitizeGenericVizData(kind, data)
+	if err != nil {
+		return Viz{}, err
+	}
 	return e.replaceViz(ctx, vizID, 0, kind, title, subtitle, data, options, sources)
 }
 
