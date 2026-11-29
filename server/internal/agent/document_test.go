@@ -132,3 +132,31 @@ func TestDocumentSummaryReachesLaterTurns(t *testing.T) {
 		t.Fatalf("speech turn context lacks the document's pictures:\n%s", last)
 	}
 }
+
+// preparingModel records PrepareAttachments calls.
+type preparingModel struct {
+	*agent.Scripted
+	prepared chan []agent.Attachment
+}
+
+func (m preparingModel) PrepareAttachments(_ context.Context, atts []agent.Attachment) { m.prepared <- atts }
+
+func TestReadDocumentStartsUploadsAtOnce(t *testing.T) {
+	model := preparingModel{Scripted: agent.NewScripted(), prepared: make(chan []agent.Attachment, 1)}
+	eng, loop, _, _ := setupHarness(t, model, agent.RealClock())
+	if _, err := eng.AddDocument(context.Background(), canvas.DocumentRef{ID: "d_p", Name: "r.pdf", MimeType: "application/pdf", SizeBytes: 3}); err != nil {
+		t.Fatal(err)
+	}
+	pic := []byte("png-bytes")
+	done := loop.ReadDocument(agent.Document{ID: "d_p", Name: "r.pdf", MIMEType: "application/pdf", Data: []byte("%PDF"),
+		Images: []agent.DocumentImage{{AssetID: "a_1", MIMEType: "image/png", Data: pic, Seen: true}}})
+	select {
+	case atts := <-model.prepared:
+		if len(atts) != 2 || atts[0].MIMEType != "application/pdf" || atts[1].MIMEType != "image/png" {
+			t.Errorf("prepared %+v, want the PDF and its picture", atts)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("uploads were not started")
+	}
+	<-done
+}

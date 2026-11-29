@@ -100,6 +100,11 @@ func (l *Loop) ReadDocument(doc Document) <-chan struct{} {
 	}
 	l.docs = append(l.docs, queuedDocument{doc: doc, done: done})
 	l.cond.Broadcast()
+	// Large files take seconds to upload: start now, while the turn is queued
+	// and the summary call starts, so neither waits for them in turn.
+	if p, ok := l.model.(AttachmentPreparer); ok {
+		go p.PrepareAttachments(l.ctx, doc.attachments())
+	}
 	return done
 }
 
