@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/yoavschneider/discussion-canvas/server/internal/agent"
 	"github.com/yoavschneider/discussion-canvas/server/internal/canvas"
@@ -59,4 +60,18 @@ func TestTranscriptReplayStopsPendingLines(t *testing.T) {
 	other.sendJSON(`{"type":"audio.start"}`)
 	other.sendAudio(make([]byte, 3840))
 	other.until(ofType(canvas.EventTranscript)) // audio slot becomes available again
+}
+
+func TestParseReplayPacesUntimedLinesBySpeech(t *testing.T) {
+	lines, err := parseReplay("A: one two three four five six seven eight nine ten\nOk.\n[+0.5s] B: timed line")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Ten words at 300 wpm take 2 s; a one-word line still waits a second; an
+	// explicit delay is kept as written.
+	for i, want := range []time.Duration{2 * time.Second, 3 * time.Second, 3500 * time.Millisecond} {
+		if lines[i].at != want {
+			t.Fatalf("line %d at %v, want %v", i, lines[i].at, want)
+		}
+	}
 }

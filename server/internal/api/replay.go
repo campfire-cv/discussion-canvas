@@ -17,6 +17,15 @@ const (
 	codeReplayFailed  = "replay_failed"
 )
 
+// A line without a [+Ns] delay waits replayWordTime per word, at least replayMinDelay:
+// about twice speaking speed (300 words a minute), quick to replay yet close enough to
+// a real talk for the agent, which paces itself by the transcript clock. A flat delay
+// played a pasted speech dozens of times faster than anyone talks.
+const (
+	replayWordTime = 200 * time.Millisecond
+	replayMinDelay = time.Second
+)
+
 var (
 	replayDelay   = regexp.MustCompile(`^\[\+(\d+(?:\.\d+)?s)\]`)
 	replaySpeaker = regexp.MustCompile(`^([A-Za-z0-9_-]+):(?:\s+|$)`)
@@ -35,7 +44,7 @@ func parseReplay(script string) ([]replayLine, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		delay := 1500 * time.Millisecond
+		delay := time.Duration(-1)
 		if strings.HasPrefix(line, "[+") {
 			match := replayDelay.FindStringSubmatch(line)
 			if match == nil {
@@ -56,6 +65,9 @@ func parseReplay(script string) ([]replayLine, error) {
 		if line == "" {
 			return nil, fmt.Errorf("line %d: missing transcript text", i+1)
 		}
+		if delay < 0 {
+			delay = speakingTime(line)
+		}
 		if elapsed+delay < elapsed {
 			return nil, fmt.Errorf("line %d: delay is too large", i+1)
 		}
@@ -66,6 +78,11 @@ func parseReplay(script string) ([]replayLine, error) {
 		return nil, fmt.Errorf("paste at least one transcript line")
 	}
 	return lines, nil
+}
+
+// speakingTime is how long a replayed line takes: replayWordTime per word.
+func speakingTime(line string) time.Duration {
+	return max(replayMinDelay, time.Duration(len(strings.Fields(line)))*replayWordTime)
 }
 
 type transcriptReplay struct {

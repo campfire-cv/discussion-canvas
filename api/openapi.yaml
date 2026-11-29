@@ -1394,7 +1394,7 @@ components:
       description: >-
         Play one final transcript segment per line through the session agent. An optional
         `[+1.5s]` prefix delays the line relative to the preceding line (or playback start).
-        Lines without a delay use 1.5 seconds. An optional `A:` prefix identifies the speaker.
+        Lines without a delay wait as long as they take to say (0.2 s per word, about twice speaking speed; at least 1 s). An optional `A:` prefix identifies the speaker.
         Only one transcript replay or audio stream may run per session. Playback stops when
         the initiating connection closes.
       required: [type, script]
