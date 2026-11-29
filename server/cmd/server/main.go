@@ -39,7 +39,10 @@ func main() {
 	for _, w := range cfg.Validate() {
 		logger.Warn("config warning", "detail", w)
 	}
-	logger.Info("starting server", "cfg", cfg)
+	// Log only the redacted view (no API keys, MongoDB URI or R2 credentials),
+	// never the raw Config struct, so the record stays safe even if the
+	// slog.LogValuer implementation is not resolved by the handler.
+	logger.Info("starting server", "cfg", cfg.LogValue())
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
