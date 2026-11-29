@@ -6,9 +6,9 @@
 [+6.8s] B: That's almost a full working day, every single week.
 [+6.1s] A: So here's the twist: there are no slides in this pitch. Campfire listens and draws while we talk.
 [+7.5s] B: Au fait : où est-ce que je trouve un croissant vegan à Paris ? Je prends l'ICE vendredi.
-[+7.3s] A: Not now!
-[+1.7s] A: Okay, fine. I want one too.
 [+5.0s] B: Is there one near Gare de l'Est? That's where our train from Berlin arrives.
+[+3.3s] A: Not now!
+[+1.7s] A: Okay, fine. I want one too.
 [+5.7s] A: Perfect. Croissant first, then sightseeing.
 [+4.6s] A: Under the hood: our browser streams audio to a Go server, and Gradium transcribes it word by word, in English, French or Spanish. a Gemini agent decides what to show next.
 [+14.1s] B: Tavily does the research, OpenStreetMap places the pins, and F13 draws the illustrations. Every page lives in MongoDB with its own id, so you can change it just by talking.
