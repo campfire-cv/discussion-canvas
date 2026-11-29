@@ -18,11 +18,12 @@ Provider reference is the supplied *F13 Espresso API* guide (`f13-espresso-api.p
 | Content type | `application/json` |
 | `model` | `espresso`, the model supported by this endpoint |
 
-Set `F13_API_KEY` to one key or a comma-separated list. Multiple keys rotate in request start
-order, including retries. Whitespace around entries and empty entries are ignored. When there are
-no keys, the server uses `svggen.Mock`. Calls originate on the server. The guide gives keys a
-48-hour lifetime and documents a limit of two requests per second shared by keys for the same
-email. The 550 ms request spacing and `F13_MAX_CONCURRENT` apply across all configured keys.
+Set `F13_API_KEY` to one key or a comma-separated list. Requests and retries are assigned to
+distinct keys in round-robin order. Whitespace around entries, empty entries, and duplicates are
+ignored. When there are no keys, the server uses `svggen.Mock`. Calls originate on the server.
+Each key has its own queue, 550 ms request spacing, and `F13_MAX_CONCURRENT` limit. The provider
+guide gives keys a 48-hour lifetime and documents a limit of two requests per second shared by
+keys for the same email.
 
 Send one `user` message with string content. Espresso uses only the last `user` message, with a
 limit of 8,000 characters. Requests are stateless. Type of illustration is conveyed in the text.
@@ -50,9 +51,8 @@ a volcano,” and “map of Iceland with Reykjavík marked” (pp. 7–11).
 Send the subjects, traits, and request for illustrations in `generate_svg.prompt`, with `style`
 omitted. Gemini selects an illustrated table and supplies its columns, ordered rows, and individual
 drawing prompts. It can choose a table, row, 2×2 grid, circle, or triangle and can omit the visible
-heading. The composer runs the row requests concurrently, spacing their starts 550 ms apart to
-respect Espresso's request rate (two simultaneous starts drew `429`s in testing, so the spacing
-stays even rather than bursting). The renderer embeds the icons and places the facts as SVG text.
+heading. The composer runs the row requests concurrently. The F13 client spaces starts on each key
+550 ms apart. The renderer embeds the icons and places the facts as SVG text.
 
 `generate_svg` runs in the background: it creates (or marks) the visualization with
 `status: "generating"`, returns `{viz_id, version, status: "generating"}` immediately, and emits
@@ -95,12 +95,12 @@ drawing exist. The planner is told about it and plans only the remaining illustr
 
 Espresso slows every drawing down when many run at once: one alone took 9–10 s, six at once
 12–23 s each, a dozen or more 28–99 s each. So the client (`svggen.F13`) keeps at most
-`F13_MAX_CONCURRENT` requests in flight (default 6) and queues the rest. A hero
+`F13_MAX_CONCURRENT` requests in flight per key (default 6) and queues the rest. A hero
 (`svggen.Request.Priority = PriorityHero`, also used for a standalone `generate_svg` drawing)
-takes the next free slot ahead of queued item drawings; otherwise requests start first in, first
-out by `Generate` call. A retry goes ahead of every fresh request, hero included: its slide is
-already on the canvas waiting for it. Retries go oldest first, by the ticket their `Generate`
-call took (drawings are requested when their slide is made, so that is the oldest slide first).
+takes the next free slot on its key ahead of queued item drawings. Within a key's queue, requests
+with the same priority start first in, first out by `Generate` call. A retry goes ahead of every
+fresh request on its key, including heroes, because its slide is already waiting for it. Retries
+go oldest first by the ticket their `Generate` call took.
 An infographic starts at most
 `infographic.MaxDrawnIllustrations` (5) new drawings, hero included; over that it keeps the hero
 and shows its items without drawings (`Plan.CapIllustrations`). Drawings reused by an edit are free.

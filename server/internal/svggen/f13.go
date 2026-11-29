@@ -26,7 +26,7 @@ const (
 	DefaultF13Model   = "espresso"
 	DefaultF13Timeout = 300 * time.Second
 	MaxF13PromptChars = 8000
-	f13RequestSpacing = 550 * time.Millisecond // Espresso permits two request starts per second; simultaneous pairs still drew 429s, so starts stay evenly spaced.
+	f13RequestSpacing = 550 * time.Millisecond // minimum between request starts on a key
 	// DefaultF13MaxConcurrent is how many Espresso requests run at once. One drawing alone
 	// took 9–10 s, six at once 12–23 s each, a dozen or more 28–99 s each.
 	DefaultF13MaxConcurrent = 6
@@ -77,17 +77,13 @@ type F13 struct {
 	Fallback      Generator        // defaults to NewMock()
 	Logger        *slog.Logger
 
-	// MaxConcurrent bounds the requests in flight; 0 = DefaultF13MaxConcurrent.
+	// MaxConcurrent bounds the requests in flight per key; 0 = DefaultF13MaxConcurrent.
 	MaxConcurrent int
 
-	apiKeys       []string   // overrides APIKey when set
-	startMu       sync.Mutex // guards the request scheduler below
-	nextKey       int
-	nextStart     time.Time
-	inFlight      int
-	waiting       []*f13Waiter
-	waitSeq       uint64
-	dispatchArmed bool
+	startMu sync.Mutex // guards queue rotation and scheduling
+	queues  []f13Queue
+	nextKey int
+	waitSeq uint64
 }
 
 var _ Generator = (*F13)(nil)
@@ -99,9 +95,13 @@ func New(cfg config.Config) Generator {
 		slog.Warn("F13_API_KEY is unset; svggen will use mock generator")
 		return NewMock()
 	}
+	queues := make([]f13Queue, len(keys))
+	for i, key := range keys {
+		queues[i].apiKey = key
+	}
 	return &F13{
 		APIKey:        keys[0],
-		apiKeys:       keys,
+		queues:        queues,
 		BaseURL:       cfg.F13BaseURL,
 		MaxAssetBytes: cfg.AssetMaxBytes,
 		MaxConcurrent: cfg.F13MaxConcurrent,
@@ -306,12 +306,12 @@ func (f *F13) doAttempt(ctx context.Context, place f13Place, endpoint string, bo
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 
-	apiKey, err := f.acquireSlot(ctx, place)
+	queue, err := f.acquireSlot(ctx, place)
 	if err != nil {
 		return 0, "", nil, 0, fmt.Errorf("svggen: wait to start Espresso request: %w", err)
 	}
-	defer f.releaseSlot()
-	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
+	defer f.releaseSlot(queue)
+	httpReq.Header.Set("Authorization", "Bearer "+queue.apiKey)
 	start := time.Now()
 	resp, err := f.httpClient().Do(httpReq)
 	elapsed = time.Since(start)
@@ -353,7 +353,15 @@ func (p f13Place) before(q f13Place) bool {
 type f13Waiter struct {
 	place   f13Place
 	granted chan struct{}
-	apiKey  string // assigned before granted is closed
+}
+
+// f13Queue holds the rate and concurrency limits for one credential.
+type f13Queue struct {
+	apiKey        string
+	nextStart     time.Time
+	inFlight      int
+	waiting       []*f13Waiter
+	dispatchArmed bool
 }
 
 // takeTicket returns the caller's place in the request queue, once per Generate call.
@@ -364,76 +372,74 @@ func (f *F13) takeTicket() uint64 {
 	return f.waitSeq
 }
 
-// acquireSlot waits for a request slot and returns its API key. At most maxConcurrent
-// requests are in flight, their starts are f13RequestSpacing apart, and they start in
-// f13Place.before order. Espresso slows every drawing down when many run at once, so
-// item drawings queue here, a hero jumps the queue, and a retry jumps the hero.
-// The caller must releaseSlot once the request has finished.
-func (f *F13) acquireSlot(ctx context.Context, place f13Place) (string, error) {
+// acquireSlot assigns an attempt to the next key in rotation and waits for a slot.
+// Each key has maxConcurrent slots, f13RequestSpacing between starts, and serves
+// its waiters in f13Place.before order. The caller must releaseSlot on that queue.
+func (f *F13) acquireSlot(ctx context.Context, place f13Place) (*f13Queue, error) {
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return nil, err
 	}
 	w := &f13Waiter{place: place, granted: make(chan struct{})}
 	f.startMu.Lock()
-	f.waiting = append(f.waiting, w)
-	f.dispatchLocked()
+	if len(f.queues) == 0 {
+		f.queues = []f13Queue{{apiKey: f.APIKey}}
+	}
+	queue := &f.queues[f.nextKey]
+	f.nextKey = (f.nextKey + 1) % len(f.queues)
+	queue.waiting = append(queue.waiting, w)
+	f.dispatchLocked(queue)
 	f.startMu.Unlock()
 
 	select {
 	case <-w.granted:
-		return w.apiKey, nil
+		return queue, nil
 	case <-ctx.Done():
 	}
 	f.startMu.Lock()
 	defer f.startMu.Unlock()
-	if i := slices.Index(f.waiting, w); i >= 0 {
-		f.waiting = slices.Delete(f.waiting, i, i+1)
-		return "", ctx.Err()
+	if i := slices.Index(queue.waiting, w); i >= 0 {
+		queue.waiting = slices.Delete(queue.waiting, i, i+1)
+		return nil, ctx.Err()
 	}
 	// Granted just as the context ended: hand the slot back.
-	f.inFlight--
-	f.dispatchLocked()
-	return "", ctx.Err()
+	queue.inFlight--
+	f.dispatchLocked(queue)
+	return nil, ctx.Err()
 }
 
-func (f *F13) releaseSlot() {
+func (f *F13) releaseSlot(queue *f13Queue) {
 	f.startMu.Lock()
-	f.inFlight--
-	f.dispatchLocked()
+	queue.inFlight--
+	f.dispatchLocked(queue)
 	f.startMu.Unlock()
 }
 
 // dispatchLocked grants slots to waiting requests while capacity and spacing allow,
 // and arms a timer for the next start otherwise. f.startMu must be held.
-func (f *F13) dispatchLocked() {
-	for len(f.waiting) > 0 && f.inFlight < f.maxConcurrent() {
-		if wait := time.Until(f.nextStart); wait > 0 {
-			if !f.dispatchArmed {
-				f.dispatchArmed = true
+func (f *F13) dispatchLocked(queue *f13Queue) {
+	for len(queue.waiting) > 0 && queue.inFlight < f.maxConcurrent() {
+		if wait := time.Until(queue.nextStart); wait > 0 {
+			if !queue.dispatchArmed {
+				queue.dispatchArmed = true
 				time.AfterFunc(wait, func() {
 					f.startMu.Lock()
-					f.dispatchArmed = false
-					f.dispatchLocked()
+					queue.dispatchArmed = false
+					f.dispatchLocked(queue)
 					f.startMu.Unlock()
 				})
 			}
 			return
 		}
 		best := 0
-		for i, w := range f.waiting {
-			if w.place.before(f.waiting[best].place) {
+		for i, w := range queue.waiting {
+			if w.place.before(queue.waiting[best].place) {
 				best = i
 			}
 		}
-		w := f.waiting[best]
-		f.waiting = slices.Delete(f.waiting, best, best+1)
-		f.inFlight++
-		f.nextStart = time.Now().Add(f13RequestSpacing)
-		w.apiKey = f.APIKey
-		if len(f.apiKeys) > 0 {
-			w.apiKey = f.apiKeys[f.nextKey]
-			f.nextKey = (f.nextKey + 1) % len(f.apiKeys)
-		}
+		w := queue.waiting[best]
+		queue.waiting = slices.Delete(queue.waiting, best, best+1)
+		queue.inFlight++
+		queue.nextStart = time.Now().Add(f13RequestSpacing)
 		close(w.granted)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -28,7 +29,7 @@ type Config struct {
 	GeocoderURL string
 	F13APIKey   string // one key or a comma-separated list
 	F13BaseURL  string
-	// F13MaxConcurrent bounds F13 requests in flight (F13_MAX_CONCURRENT; 0 = svggen's default).
+	// F13MaxConcurrent bounds F13 requests in flight per key (0 = svggen's default).
 	F13MaxConcurrent int
 	GradiumAPIKey    string
 	// STTDriver picks speech-to-text for audio.start: "gradium", "script"
@@ -121,9 +122,15 @@ func Load() (Config, error) {
 	return cfg, nil
 }
 
-// F13Keys returns the configured F13 keys in rotation order.
+// F13Keys returns the distinct configured F13 keys in rotation order.
 func (c Config) F13Keys() []string {
-	return splitList(c.F13APIKey)
+	var keys []string
+	for _, key := range splitList(c.F13APIKey) {
+		if !slices.Contains(keys, key) {
+			keys = append(keys, key)
+		}
+	}
+	return keys
 }
 
 // HasF13APIKey reports whether any F13 keys are configured.

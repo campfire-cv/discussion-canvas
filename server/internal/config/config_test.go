@@ -41,7 +41,7 @@ func TestLoadDefaults(t *testing.T) {
 }
 
 func TestLoadF13Keys(t *testing.T) {
-	t.Setenv("F13_API_KEY", " first, , second ,")
+	t.Setenv("F13_API_KEY", " first, , second , first,")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatal(err)

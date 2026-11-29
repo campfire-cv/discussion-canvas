@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -537,7 +538,7 @@ func TestF13LimitsConcurrencyAndStartsHeroFirst(t *testing.T) {
 		t.Helper()
 		for ctx.Err() == nil {
 			f.startMu.Lock()
-			got := len(f.waiting)
+			got := len(f.queues[0].waiting)
 			f.startMu.Unlock()
 			if got == n {
 				return
@@ -578,7 +579,6 @@ func TestF13RetryKeepsItsPlaceInQueue(t *testing.T) {
 	var (
 		mu    sync.Mutex
 		order []string
-		auth  []string
 		failA = true
 	)
 	arrived := make(chan string, 8)
@@ -594,7 +594,6 @@ func TestF13RetryKeepsItsPlaceInQueue(t *testing.T) {
 		}
 		mu.Lock()
 		order = append(order, name)
-		auth = append(auth, r.Header.Get("Authorization"))
 		fail := name == "reqA" && failA
 		if fail {
 			failA = false
@@ -610,13 +609,7 @@ func TestF13RetryKeepsItsPlaceInQueue(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New(config.Config{
-		F13APIKey:        "first-key,second-key",
-		F13BaseURL:       srv.URL,
-		F13MaxConcurrent: 1,
-	})
-	f := g.(*F13)
-	f.BaseBackoff = 50 * time.Millisecond
+	f := &F13{APIKey: "k", BaseURL: srv.URL, MaxConcurrent: 1, BaseBackoff: 50 * time.Millisecond}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	var wg sync.WaitGroup
@@ -631,7 +624,7 @@ func TestF13RetryKeepsItsPlaceInQueue(t *testing.T) {
 		t.Helper()
 		for ctx.Err() == nil {
 			f.startMu.Lock()
-			got := len(f.waiting)
+			got := len(f.queues[0].waiting)
 			f.startMu.Unlock()
 			if got == n {
 				return
@@ -663,10 +656,68 @@ func TestF13RetryKeepsItsPlaceInQueue(t *testing.T) {
 	if got := strings.Join(order, ","); got != "reqA,reqA,reqB,reqC" {
 		t.Errorf("requests started in order %s, want reqA,reqA,reqB,reqC", got)
 	}
-	wantAuth := "Bearer first-key,Bearer second-key,Bearer first-key,Bearer second-key"
-	if got := strings.Join(auth, ","); got != wantAuth {
-		t.Errorf("authorization order = %q, want %q", got, wantAuth)
-	}
+}
+
+func TestF13KeysHaveIndependentQueues(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := New(config.Config{F13APIKey: "first,second", F13MaxConcurrent: 1}).(*F13)
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		acquire := func() *f13Queue {
+			queue, err := f.acquireSlot(ctx, f13Place{ticket: f.takeTicket()})
+			if err != nil {
+				t.Error(err)
+			}
+			return queue
+		}
+		first := acquire()
+		time.Sleep(f13RequestSpacing / 2)
+		secondStart := time.Now()
+		second := acquire()
+		if first == nil || second == nil || first.apiKey != "first" || second.apiKey != "second" {
+			t.Fatal("expected the first two attempts to acquire distinct keys")
+		}
+		if time.Now() != secondStart {
+			t.Fatal("the second key waited for the first key's spacing or slot")
+		}
+
+		// The next two attempts queue on their respective keys in rotation order.
+		enqueue := func() <-chan *f13Queue {
+			granted := make(chan *f13Queue, 1)
+			go func() { granted <- acquire() }()
+			synctest.Wait()
+			return granted
+		}
+		firstWaiting := enqueue()
+		secondWaiting := enqueue()
+		f.releaseSlot(second)
+		time.Sleep(f13RequestSpacing - time.Nanosecond)
+		synctest.Wait()
+		if len(firstWaiting) != 0 || len(secondWaiting) != 0 {
+			t.Fatal("an attempt started before its key had a free slot and its spacing had elapsed")
+		}
+
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		select {
+		case queue := <-secondWaiting:
+			if queue != second {
+				t.Fatal("expected the second key's queued attempt to start")
+			}
+			f.releaseSlot(queue)
+		default:
+			t.Fatal("the second key's queue did not start at its own spacing deadline")
+		}
+		if len(firstWaiting) != 0 {
+			t.Fatal("the first key's queued attempt started while its slot was held")
+		}
+		f.releaseSlot(first)
+		if queue := <-firstWaiting; queue == first {
+			f.releaseSlot(queue)
+		} else {
+			t.Fatal("expected the first key's queued attempt to start on release")
+		}
+	})
 }
 
 func TestF13PlaceOrder(t *testing.T) {
