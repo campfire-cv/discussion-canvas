@@ -136,6 +136,23 @@ type Loop struct {
 	firstPendingAt time.Time
 	lastSpeechAt   time.Time
 	inputs         map[string]int
+
+	// Batching (see OnSegment): the quiet wait for what is pending (shorter
+	// after a question, longer after an unfinished line), whether everything
+	// pending is filler ("yeah", "okay"), and the latest live partial.
+	quiet      time.Duration
+	fillerOnly bool
+	live       liveSpeech
+	// punctuated: some final so far ended in . ? or ! — the source punctuates
+	// (Gradium does), so a line without it is unfinished. Until then lines
+	// are taken as they come (transcript scripts, unpunctuated STT).
+	punctuated bool
+}
+
+// liveSpeech is the most recent partial transcript: someone is mid-sentence.
+type liveSpeech struct {
+	id, text string
+	at       time.Time
 }
 
 // NewLoop starts a background single-flight worker for the given session Engine.
@@ -184,6 +201,7 @@ func (l *Loop) OnSegment(seg canvas.TranscriptSegment) {
 	if !seg.Final {
 		l.mu.Lock()
 		defer l.mu.Unlock()
+		l.live = liveSpeech{id: seg.ID, text: seg.Text, at: l.cfg.Clock.Now()}
 		if l.ctx.Err() == nil && l.pendingEvents > 0 && l.timer != nil && !l.turnReady &&
 			l.cfg.Clock.Now().Sub(l.firstPendingAt) < l.cfg.MaxHold {
 			l.resetTimerLocked()
@@ -191,15 +209,40 @@ func (l *Loop) OnSegment(seg canvas.TranscriptSegment) {
 		return
 	}
 	words := len(strings.Fields(seg.Text))
+	end := sentenceEnd(seg.Text)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.ctx.Err() != nil {
 		return
 	}
+	if end != endNone {
+		l.punctuated = true
+	} else if !l.punctuated {
+		end = endStatement // no punctuation from this source: can't tell, treat as complete
+	}
+	if l.live.id == seg.ID {
+		l.live = liveSpeech{} // that sentence is finished
+	}
 	l.notePendingLocked("transcript")
+	if !isFiller(seg.Text) {
+		l.fillerOnly = false
+	}
 	l.lastSpeechAt = l.cfg.Clock.Now()
 	l.pendingWords += words
-	if l.pendingWords >= l.cfg.MinWords {
+	// The wait depends on how the latest line ends (Gradium punctuates):
+	// a question gets an answer sooner, an unfinished line (cut by an "um")
+	// waits for the rest of the sentence.
+	switch end {
+	case endQuestion:
+		l.quiet = l.cfg.QuietDuration / 2
+	case endNone:
+		l.quiet = l.cfg.QuietDuration * 2
+	default:
+		l.quiet = l.cfg.QuietDuration
+	}
+	// Enough words start a turn at once, but only at the end of a sentence,
+	// never mid-thought; otherwise the quiet timer decides.
+	if l.pendingWords >= l.cfg.MinWords && end != endNone {
 		if l.timer != nil {
 			l.timer.Stop()
 			l.timer = nil
@@ -220,6 +263,7 @@ func (l *Loop) OnContextAdded() {
 		return
 	}
 	l.notePendingLocked("context")
+	l.quiet, l.fillerOnly = l.cfg.QuietDuration, false
 	l.resetTimerLocked()
 }
 
@@ -234,6 +278,7 @@ func (l *Loop) OnUserFocus(vizID *string) error {
 		return nil
 	}
 	l.notePendingLocked("focus")
+	l.quiet, l.fillerOnly = l.cfg.QuietDuration, false
 	l.resetTimerLocked()
 	return nil
 }
@@ -250,6 +295,7 @@ func (l *Loop) OnLayoutUpdated(reason string) {
 		return
 	}
 	l.notePendingLocked("layout")
+	l.quiet, l.fillerOnly = l.cfg.QuietDuration, false
 	l.resetTimerLocked()
 }
 
@@ -301,6 +347,7 @@ func (l *Loop) notePendingLocked(kind string) {
 	if l.pendingEvents == 0 {
 		l.firstPendingAt = l.cfg.Clock.Now()
 		l.inputs = map[string]int{}
+		l.fillerOnly = true
 	}
 	l.pendingEvents++
 	l.inputs[kind]++
@@ -310,10 +357,22 @@ func (l *Loop) resetTimerLocked() {
 	if l.timer != nil {
 		l.timer.Stop()
 	}
-	l.timer = l.cfg.Clock.AfterFunc(l.cfg.QuietDuration, func() {
+	quiet := l.quiet
+	if quiet <= 0 {
+		quiet = l.cfg.QuietDuration
+	}
+	l.timer = l.cfg.Clock.AfterFunc(quiet, func() {
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		if l.ctx.Err() != nil || l.pendingEvents == 0 {
+			return
+		}
+		if l.fillerOnly {
+			// Only "yeah" / "okay" since the last turn: not worth a turn (which
+			// would make the next real sentence wait for it). The lines stay
+			// in the transcript, so the next turn still sees them.
+			l.cfg.Logger.Debug("skipping turn for filler-only input", "session_id", l.engine.Session().ID)
+			l.pendingEvents, l.pendingWords, l.inputs, l.timer = 0, 0, nil, nil
 			return
 		}
 		l.trigger = "quiet"
@@ -354,6 +413,12 @@ func (l *Loop) run() {
 		stats.WaitedMs = now.Sub(l.firstPendingAt).Milliseconds()
 		if !l.lastSpeechAt.IsZero() && l.inputs["transcript"] > 0 {
 			stats.SinceSpeechMs = now.Sub(l.lastSpeechAt).Milliseconds()
+		}
+		// Someone mid-sentence (a recent partial): tell the agent the thought
+		// is unfinished. Forced turns (MinWords, MaxHold) are where this shows.
+		if l.live.text != "" && now.Sub(l.live.at) < liveSpeechFresh {
+			stats.StillSpeaking = true
+			stats.liveText = l.live.text
 		}
 		l.trigger, l.inputs = "", nil
 		l.mu.Unlock()
@@ -439,6 +504,7 @@ func (l *Loop) executeTurnWith(seenSeq int64, stats *TurnStats, doc *Document) i
 	}
 
 	turnData, maxSegSeq := l.buildTurnPromptData(seenSeq)
+	turnData.StillSpeaking = stats.liveText
 	var attachments []Attachment
 	if doc != nil {
 		turnData.Document = doc.promptData()

@@ -36,6 +36,9 @@ type Turn struct {
 	Research []TopicContext // context files for the topics in play (active, user-focused)
 	Earlier  []string       // conversation timeline already seen (transcript + canvas changes)
 	New      []string       // timeline lines since the last turn
+	// StillSpeaking is what someone is saying right now, unfinished (the live
+	// partial transcript) when the turn started mid-sentence.
+	StillSpeaking string
 }
 
 // Document is a document the user dropped on the canvas, as the model reads

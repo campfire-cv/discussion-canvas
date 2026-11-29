@@ -15,7 +15,11 @@ visualization has a stable id so the agent can later focus, update, replace or r
 - `server/` — Go module. Entrypoint `server/cmd/server`. Packages under `server/internal/`:
   - `agent` — `Loop` per session: `Listen(ctx, speech.Stream)` / `OnSegment(seg)` → debounced
     (1.2 s quiet or ≥ 25 words; live partial words restart the quiet timer of a pending turn for
-    ≤ 10 s, so it doesn't fire mid-sentence; `AGENT_QUIET_MS` / `AGENT_MIN_WORDS` / `AGENT_MAX_HOLD_MS`), single-flight turns, ≤ 8 model steps, 60 s timeout, `agent.status`
+    ≤ 10 s, so it doesn't fire mid-sentence; `AGENT_QUIET_MS` / `AGENT_MIN_WORDS` / `AGENT_MAX_HOLD_MS`).
+    Batching (`agent/batching.go`; Gradium punctuates, rules apply once a line ended in `.?!`):
+    the word trigger waits for a sentence end; a line without end punctuation waits 2× quiet,
+    a question ½×; filler-only input ("yeah", "okay") starts no turn; a turn started mid-sentence
+    gets a "Still speaking" section (the live partial) telling the agent not to draw on it yet. Single-flight turns, ≤ 8 model steps, 60 s timeout, `agent.status`
     events. A step's tool calls run in parallel (≤ `MaxParallelTools`), except `set_topic`s,
     calls on the same `viz_id`, and new viz with the same topic + title, which keep model order.
     Each turn logs `agent turn` (trigger, waited_ms, per-step model/tool ms; `Config.OnTurn` hook).

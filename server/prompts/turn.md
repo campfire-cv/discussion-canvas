@@ -45,4 +45,9 @@ or removed a visualization, in the order it happened.
 {{end}}
 ## New since your last turn
 {{range .New}}{{.}}
+{{end}}{{if .StillSpeaking}}
+## Still speaking (unfinished)
+Someone is mid-sentence right now: "{{.StillSpeaking}}…"
+The thought isn't finished: you may research or start a page, but don't draw or redraw anything
+that depends on what they're about to say. Their full sentence comes in your next turn.
 {{end}}

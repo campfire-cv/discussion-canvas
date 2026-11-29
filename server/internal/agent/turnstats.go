@@ -23,6 +23,11 @@ type TurnStats struct {
 	Steps         []StepStats
 	TotalMs       int64
 	Outcome       string // done | max_steps | error | timeout | closed
+	// StillSpeaking: the turn started while someone was mid-sentence (the
+	// live words went into the turn input as "still speaking").
+	StillSpeaking bool
+
+	liveText string
 }
 
 // StepStats is one model call and the tool calls it asked for.
@@ -100,6 +105,7 @@ func (l *Loop) finishStats(s *TurnStats) {
 		"tools_ms", s.ToolsMs(),
 		"total_ms", s.TotalMs,
 		"outcome", s.Outcome,
+		"still_speaking", s.StillSpeaking,
 		"timeline", s.Timeline(),
 	)
 	if l.cfg.OnTurn != nil {

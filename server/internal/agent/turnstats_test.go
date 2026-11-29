@@ -191,3 +191,127 @@ func TestPartialsHoldPendingTurn(t *testing.T) {
 		t.Fatalf("MaxHold did not release the turn: %d", n)
 	}
 }
+
+type batchHarness struct {
+	t        *testing.T
+	ctx      context.Context
+	eng      *canvas.Engine
+	loop     *agent.Loop
+	clock    *agent.FakeClock
+	scripted *agent.Scripted
+}
+
+func newBatchHarness(t *testing.T) *batchHarness {
+	t.Helper()
+	ctx := context.Background()
+	eng, err := canvas.CreateSession(ctx, store.NewMem(), "Batching", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &batchHarness{t: t, ctx: ctx, eng: eng, clock: agent.NewFakeClock(time.Time{}), scripted: agent.NewScripted()}
+	h.loop = agent.NewLoop(ctx, eng, h.scripted, mcp.NewRegistry(), agent.Config{
+		QuietDuration: 1200 * time.Millisecond, MinWords: 25, Clock: h.clock,
+	})
+	t.Cleanup(h.loop.Close)
+	return h
+}
+
+func (h *batchHarness) final(text string) {
+	seg, err := h.eng.AppendTranscript(h.ctx, canvas.TranscriptSegment{Text: text, Final: true})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.loop.OnSegment(seg)
+}
+
+func (h *batchHarness) turns() int {
+	_ = h.loop.WaitIdle(h.ctx)
+	return len(h.scripted.Calls())
+}
+
+func (h *batchHarness) advance(d time.Duration) int {
+	h.clock.Advance(d)
+	return h.turns()
+}
+
+// A: with a punctuating source, 25+ words start a turn only at a sentence end.
+func TestWordTriggerWaitsForSentenceEnd(t *testing.T) {
+	h := newBatchHarness(t)
+	h.final("we should get a dog.")
+	h.advance(2 * time.Second) // turn 1
+	h.final(strings.Repeat("and then the breeds ", 7)) // 28 words, mid-sentence
+	if n := h.turns(); n != 1 {
+		t.Fatalf("word trigger fired mid-sentence: %d turns", n)
+	}
+	h.final("that are good with kids.")
+	if n := h.turns(); n != 2 {
+		t.Fatalf("word trigger did not fire at the sentence end: %d turns", n)
+	}
+}
+
+// B + C: unfinished lines wait twice as long, questions half as long.
+func TestQuietDependsOnHowTheLineEnds(t *testing.T) {
+	h := newBatchHarness(t)
+	h.final("we should get a dog.") // the source punctuates
+	if n := h.advance(1300 * time.Millisecond); n != 1 {
+		t.Fatalf("statement: %d turns after 1.3 s", n)
+	}
+	h.final("which breeds are good") // cut by a pause
+	if n := h.advance(1300 * time.Millisecond); n != 1 {
+		t.Fatalf("unfinished line fired after 1.3 s (%d turns)", n)
+	}
+	if n := h.advance(1200 * time.Millisecond); n != 2 {
+		t.Fatalf("unfinished line: %d turns after 2.5 s, want 2", n)
+	}
+	h.final("can you show the breeds?")
+	if n := h.advance(700 * time.Millisecond); n != 3 {
+		t.Fatalf("question: %d turns after 0.7 s, want 3", n)
+	}
+}
+
+// Without punctuation from the source, lines count as complete (old behaviour).
+func TestUnpunctuatedSourceKeepsPlainTiming(t *testing.T) {
+	h := newBatchHarness(t)
+	h.final("we should get a dog")
+	if n := h.advance(1300 * time.Millisecond); n != 1 {
+		t.Fatalf("unpunctuated source: %d turns after 1.3 s, want 1", n)
+	}
+}
+
+// D: filler alone starts no turn; the next turn still sees it.
+func TestFillerOnlyInputSkipsTurn(t *testing.T) {
+	h := newBatchHarness(t)
+	h.final("Okay, got it.")
+	if n := h.advance(3 * time.Second); n != 0 {
+		t.Fatalf("filler started %d turns", n)
+	}
+	h.final("what about beagles?")
+	if n := h.advance(time.Second); n != 1 {
+		t.Fatalf("real question: %d turns", n)
+	}
+	prompt := h.scripted.Calls()[0].History[0].Text
+	if !strings.Contains(prompt, "Okay, got it.") || !strings.Contains(prompt, "what about beagles?") {
+		t.Errorf("turn input misses lines:\n%s", prompt)
+	}
+}
+
+// E: a turn that starts while someone is mid-sentence tells the agent.
+func TestTurnInputShowsUnfinishedSpeech(t *testing.T) {
+	h := newBatchHarness(t)
+	h.loop.OnSegment(canvas.TranscriptSegment{ID: "seg_live", Text: "and the one with the", Final: false})
+	h.final(strings.Repeat("we compare the dog breeds now ", 5) + "okay.") // 31 words, ends a sentence
+	if n := h.turns(); n != 1 {
+		t.Fatalf("turns = %d", n)
+	}
+	prompt := h.scripted.Calls()[0].History[0].Text
+	if !strings.Contains(prompt, "Still speaking") || !strings.Contains(prompt, "and the one with the") {
+		t.Errorf("no still-speaking section:\n%s", prompt)
+	}
+
+	// Once that sentence is final, it's no longer "still speaking".
+	h.loop.OnSegment(canvas.TranscriptSegment{ID: "seg_live", Text: "and the one with the long ears.", Final: true})
+	h.advance(2 * time.Second)
+	if p := h.scripted.Calls()[1].History[0].Text; strings.Contains(p, "Still speaking") {
+		t.Errorf("finished sentence still shown as unfinished:\n%s", p)
+	}
+}
