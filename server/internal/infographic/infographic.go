@@ -18,6 +18,10 @@ const (
 	MaxItems  = 12
 	MaxSeries = 4
 	MaxFacts  = 8
+	// MaxDrawnIllustrations is how many new F13 drawings one infographic may start,
+	// hero included. Every drawing in flight slows the others down, so a page with more
+	// illustrated items keeps its hero and shows those items without drawings.
+	MaxDrawnIllustrations = 5
 )
 
 var (
@@ -256,6 +260,41 @@ func (p *Plan) SetHero(prompt, alt string) {
 		icons = append(icons, icon)
 	}
 	p.Icons, p.HeroIconID = icons, hero.ID
+}
+
+// CapIllustrations keeps the plan within max new drawings and returns the icon ids it
+// dropped. free reports icons that cost no drawing (reused from an earlier version).
+// Over the cap, the hero stays and every item drawing that would be new goes, so the
+// items stay uniform; a plan without a hero keeps its first max item drawings.
+func (p *Plan) CapIllustrations(max int, free func(htmlgen.ImageSpec) bool) []string {
+	var costly []string // item icons that need drawing, in plan order
+	hero := 0
+	for _, icon := range p.Icons {
+		switch {
+		case free != nil && free(icon):
+		case icon.ID == p.HeroIconID:
+			hero = 1
+		default:
+			costly = append(costly, icon.ID)
+		}
+	}
+	if hero+len(costly) <= max {
+		return nil
+	}
+	dropped := costly
+	if p.HeroIconID == "" {
+		dropped = costly[min(max, len(costly)):]
+	}
+	if len(dropped) == 0 {
+		return nil
+	}
+	p.Icons = slices.DeleteFunc(p.Icons, func(icon htmlgen.ImageSpec) bool { return slices.Contains(dropped, icon.ID) })
+	for i := range p.Items {
+		if slices.Contains(dropped, p.Items[i].IconID) {
+			p.Items[i].IconID = ""
+		}
+	}
+	return dropped
 }
 
 // Critique lists fixable weaknesses of a valid plan that make the page read as text

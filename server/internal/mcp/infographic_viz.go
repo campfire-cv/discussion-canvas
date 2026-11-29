@@ -37,7 +37,8 @@ type drawnImage struct {
 }
 
 // drawInfographicImage generates and stores one illustration into its pre-allocated slot.
-func (d Deps) drawInfographicImage(ctx context.Context, req infographic.Request, spec htmlgen.ImageState) drawnImage {
+// A hero takes the next free F13 slot ahead of queued item drawings.
+func (d Deps) drawInfographicImage(ctx context.Context, req infographic.Request, spec htmlgen.ImageState, hero bool) drawnImage {
 	if err := ctx.Err(); err != nil {
 		return drawnImage{err: err}
 	}
@@ -47,6 +48,9 @@ func (d Deps) drawInfographicImage(ctx context.Context, req infographic.Request,
 		Title:     spec.Alt,
 		Prompt:    htmlgen.F13Prompt(spec.Prompt, spec.Format),
 		Style:     svggen.StyleCard,
+	}
+	if hero {
+		f13Req.Priority = svggen.PriorityHero
 	}
 	res, err := d.imageGenerator().Generate(ctx, f13Req)
 	if err != nil {
@@ -105,7 +109,7 @@ func (d Deps) announceInfographic(ctx context.Context, eng *canvas.Engine, sessi
 			go func() {
 				drawCtx, cancel := context.WithTimeout(bg, infographicGenerationTimeout)
 				defer cancel()
-				a.result <- d.drawInfographicImage(drawCtx, req, st)
+				a.result <- d.drawInfographicImage(drawCtx, req, st, true)
 			}()
 		}
 	}
@@ -173,7 +177,9 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 	genCtx, cancelGen := context.WithCancelCause(ctx)
 	defer cancelGen(nil)
 
-	draw := func(spec htmlgen.ImageState) drawnImage { return d.drawInfographicImage(genCtx, job.req, spec) }
+	draw := func(spec htmlgen.ImageState, hero bool) drawnImage {
+		return d.drawInfographicImage(genCtx, job.req, spec, hero)
+	}
 	newSlot := func(spec htmlgen.ImageSpec) (htmlgen.ImageState, error) {
 		return d.newImageSlot(ctx, job.req.SessionID, spec)
 	}
@@ -194,7 +200,7 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 				log.Warn("infographic hero URL allocation failed", "error", err)
 			} else {
 				earlyHero, earlyResult = &st, make(chan drawnImage, 1)
-				go func() { earlyResult <- draw(st) }()
+				go func() { earlyResult <- draw(st, true) }()
 			}
 		}
 	}
@@ -206,6 +212,14 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 	plan.SetHero(job.req.HeroPrompt, job.req.Title)
 	if err := plan.Validate(); err != nil {
 		return fail("validation", err)
+	}
+	// Every drawing in flight slows the others: over the cap the page keeps its hero and
+	// shows the items without drawings. Reused drawings are free.
+	if dropped := plan.CapIllustrations(infographic.MaxDrawnIllustrations, func(icon htmlgen.ImageSpec) bool {
+		_, ok := reuse[htmlReuseKey(icon.Format, icon.Prompt)]
+		return ok
+	}); len(dropped) > 0 {
+		log.Info("infographic illustrations capped", "max", infographic.MaxDrawnIllustrations, "dropped", dropped)
 	}
 	// Maps pin each place to its researched street address rather than the model's guess.
 	// Geocoding is rate-limited (about a second per address), so when the planner already
@@ -409,7 +423,7 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 		wg.Go(func() { publish(heroIdx, <-earlyResult) })
 	}
 	for _, idx := range pendingIdx {
-		wg.Go(func() { publish(idx, draw(icons[idx])) })
+		wg.Go(func() { publish(idx, draw(icons[idx], icons[idx].ID == plan.HeroIconID)) })
 	}
 	wg.Wait()
 

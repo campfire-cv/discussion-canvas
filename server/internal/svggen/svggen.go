@@ -53,7 +53,14 @@ type Request struct {
 	// comparison plan, when it has one; the composer edits it instead of starting over.
 	Edit     string
 	Previous *Comparison
+	// Priority orders requests waiting for a provider slot: higher starts first
+	// (PriorityHero for a page's lead illustration), equal priorities in arrival order.
+	Priority int
 }
+
+// PriorityHero is the Request.Priority of a page's lead illustration and of a drawing
+// that is the whole visualization: it starts before queued item drawings.
+const PriorityHero = 1
 
 // Point is one labelled value.
 type Point struct {

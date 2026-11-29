@@ -92,6 +92,14 @@ When the agent passes `hero_prompt`, the hero's Espresso request starts before t
 planned (planning takes 6–9 s), and its slot is published as soon as both the layout and the
 drawing exist. The planner is told about it and plans only the remaining illustrations.
 
+Espresso slows every drawing down when many run at once: one alone took 9–10 s, six at once
+12–23 s each, a dozen or more 28–99 s each. So the client (`svggen.F13`) keeps at most
+`F13_MAX_CONCURRENT` requests in flight (default 6) and queues the rest. A hero
+(`svggen.Request.Priority = PriorityHero`, also used for a standalone `generate_svg` drawing)
+takes the next free slot ahead of queued item drawings. An infographic starts at most
+`infographic.MaxDrawnIllustrations` (5) new drawings, hero included; over that it keeps the hero
+and shows its items without drawings (`Plan.CapIllustrations`). Drawings reused by an edit are free.
+
 ## HTTP response and asset handling
 
 Read the SVG string from `choices[0].message.content` on HTTP `200`. Treat a missing choice, empty content,

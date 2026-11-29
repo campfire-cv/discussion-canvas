@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -486,5 +487,89 @@ func TestF13CallerCancellation(t *testing.T) {
 	}
 	if len(fb.Calls()) != 0 {
 		t.Fatalf("fallback should not run after cancellation")
+	}
+}
+
+func TestF13LimitsConcurrencyAndStartsHeroFirst(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		order    []string
+		inFlight int
+		peak     int
+	)
+	arrived := make(chan struct{}, 8)
+	release := make(chan struct{}, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body f13Request
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		name := "?"
+		for _, n := range []string{"first", "second", "itemA", "itemB", "hero"} {
+			if strings.Contains(body.Messages[0].Content, n) {
+				name = n
+			}
+		}
+		mu.Lock()
+		order = append(order, name)
+		inFlight++
+		peak = max(peak, inFlight)
+		mu.Unlock()
+		arrived <- struct{}{}
+		<-release
+		mu.Lock()
+		inFlight--
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": sampleEspressoSVG}}}})
+	}))
+	defer srv.Close()
+
+	f := &F13{APIKey: "k", BaseURL: srv.URL, MaxConcurrent: 2}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	start := func(name string, priority int) {
+		wg.Go(func() {
+			if _, err := f.Generate(ctx, Request{Title: name, Prompt: name, Priority: priority}); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		})
+	}
+	waiting := func(n int) {
+		t.Helper()
+		for ctx.Err() == nil {
+			f.startMu.Lock()
+			got := len(f.waiting)
+			f.startMu.Unlock()
+			if got == n {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("never saw %d waiting requests", n)
+	}
+
+	// Two requests fill both slots; two item drawings and then a hero queue behind them.
+	start("first", 0)
+	start("second", 0)
+	<-arrived
+	<-arrived
+	start("itemA", 0)
+	waiting(1)
+	start("itemB", 0)
+	waiting(2)
+	start("hero", PriorityHero)
+	waiting(3)
+
+	for range 5 {
+		release <- struct{}{}
+	}
+	wg.Wait()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if peak != 2 {
+		t.Errorf("peak requests in flight = %d, want 2", peak)
+	}
+	if got := strings.Join(order[2:], ","); got != "hero,itemA,itemB" {
+		t.Errorf("queued requests started in order %s, want hero,itemA,itemB", got)
 	}
 }

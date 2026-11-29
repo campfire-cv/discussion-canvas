@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,14 +22,17 @@ import (
 )
 
 const (
-	DefaultF13BaseURL     = "https://ls-espresso-openai-yezmxbhcwq-ew.a.run.app/v1"
-	DefaultF13Model       = "espresso"
-	DefaultF13Timeout     = 300 * time.Second
-	MaxF13PromptChars     = 8000
-	f13RequestSpacing     = 550 * time.Millisecond // Espresso permits two request starts per second; simultaneous pairs still drew 429s, so starts stay evenly spaced.
-	defaultF13MaxRetries  = 2
-	defaultF13BaseBackoff = 500 * time.Millisecond
-	f13MaxBackoff         = 10 * time.Second
+	DefaultF13BaseURL = "https://ls-espresso-openai-yezmxbhcwq-ew.a.run.app/v1"
+	DefaultF13Model   = "espresso"
+	DefaultF13Timeout = 300 * time.Second
+	MaxF13PromptChars = 8000
+	f13RequestSpacing = 550 * time.Millisecond // Espresso permits two request starts per second; simultaneous pairs still drew 429s, so starts stay evenly spaced.
+	// DefaultF13MaxConcurrent is how many Espresso requests run at once. One drawing alone
+	// took 9–10 s, six at once 12–23 s each, a dozen or more 28–99 s each.
+	DefaultF13MaxConcurrent = 6
+	defaultF13MaxRetries    = 2
+	defaultF13BaseBackoff   = 500 * time.Millisecond
+	f13MaxBackoff           = 10 * time.Second
 )
 
 var (
@@ -73,8 +77,15 @@ type F13 struct {
 	Fallback      Generator        // defaults to NewMock()
 	Logger        *slog.Logger
 
-	startMu   sync.Mutex
-	nextStart time.Time
+	// MaxConcurrent bounds the requests in flight; 0 = DefaultF13MaxConcurrent.
+	MaxConcurrent int
+
+	startMu       sync.Mutex // guards the request scheduler below
+	nextStart     time.Time
+	inFlight      int
+	waiting       []*f13Waiter
+	waitSeq       uint64
+	dispatchArmed bool
 }
 
 var _ Generator = (*F13)(nil)
@@ -89,6 +100,7 @@ func New(cfg config.Config) Generator {
 		APIKey:        cfg.F13APIKey,
 		BaseURL:       cfg.F13BaseURL,
 		MaxAssetBytes: cfg.AssetMaxBytes,
+		MaxConcurrent: cfg.F13MaxConcurrent,
 	}
 }
 
@@ -175,7 +187,7 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 
 		var retryAfterHdr string
 		var attemptErr error
-		statusCode, retryAfterHdr, rawBody, elapsed, attemptErr = f.doAttempt(reqCtx, endpoint, bodyBytes, maxHTTPBody)
+		statusCode, retryAfterHdr, rawBody, elapsed, attemptErr = f.doAttempt(reqCtx, req.Priority, endpoint, bodyBytes, maxHTTPBody)
 		if attemptErr != nil {
 			if ctx.Err() != nil {
 				return Result{}, fmt.Errorf("svggen: %w", ctx.Err())
@@ -279,7 +291,7 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 	return buildResult(req, userPrompt, sanitized, info), nil
 }
 
-func (f *F13) doAttempt(ctx context.Context, endpoint string, bodyBytes []byte, maxHTTPBody int64) (status int, retryAfter string, rawBody []byte, elapsed time.Duration, err error) {
+func (f *F13) doAttempt(ctx context.Context, priority int, endpoint string, bodyBytes []byte, maxHTTPBody int64) (status int, retryAfter string, rawBody []byte, elapsed time.Duration, err error) {
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return 0, "", nil, 0, fmt.Errorf("svggen: build request: %w", err)
@@ -287,9 +299,10 @@ func (f *F13) doAttempt(ctx context.Context, endpoint string, bodyBytes []byte, 
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+f.APIKey)
 
-	if err := f.waitForRequestStart(ctx); err != nil {
+	if err := f.acquireSlot(ctx, priority); err != nil {
 		return 0, "", nil, 0, fmt.Errorf("svggen: wait to start Espresso request: %w", err)
 	}
+	defer f.releaseSlot()
 	start := time.Now()
 	resp, err := f.httpClient().Do(httpReq)
 	elapsed = time.Since(start)
@@ -307,24 +320,89 @@ func (f *F13) doAttempt(ctx context.Context, endpoint string, bodyBytes []byte, 
 	return resp.StatusCode, resp.Header.Get("Retry-After"), rawBody, elapsed, nil
 }
 
-func (f *F13) waitForRequestStart(ctx context.Context) error {
-	for ctx.Err() == nil {
-		f.startMu.Lock()
-		wait := time.Until(f.nextStart)
-		if wait <= 0 {
-			f.nextStart = time.Now().Add(f13RequestSpacing)
-			f.startMu.Unlock()
-			return nil
-		}
-		f.startMu.Unlock()
-		timer := time.NewTimer(wait)
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			timer.Stop()
-		}
+// f13Waiter is one request waiting for a provider slot.
+type f13Waiter struct {
+	priority int
+	seq      uint64
+	granted  chan struct{}
+}
+
+// acquireSlot waits for a request slot: at most maxConcurrent requests are in flight,
+// their starts are f13RequestSpacing apart, and among the waiting requests the highest
+// priority goes first (arrival order within a priority). Espresso slows every drawing
+// down when many run at once, so item drawings queue here and a hero jumps the queue.
+// The caller must releaseSlot once the request has finished.
+func (f *F13) acquireSlot(ctx context.Context, priority int) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
+	w := &f13Waiter{priority: priority, granted: make(chan struct{})}
+	f.startMu.Lock()
+	f.waitSeq++
+	w.seq = f.waitSeq
+	f.waiting = append(f.waiting, w)
+	f.dispatchLocked()
+	f.startMu.Unlock()
+
+	select {
+	case <-w.granted:
+		return nil
+	case <-ctx.Done():
+	}
+	f.startMu.Lock()
+	defer f.startMu.Unlock()
+	if i := slices.Index(f.waiting, w); i >= 0 {
+		f.waiting = slices.Delete(f.waiting, i, i+1)
+		return ctx.Err()
+	}
+	// Granted just as the context ended: hand the slot back.
+	f.inFlight--
+	f.dispatchLocked()
 	return ctx.Err()
+}
+
+func (f *F13) releaseSlot() {
+	f.startMu.Lock()
+	f.inFlight--
+	f.dispatchLocked()
+	f.startMu.Unlock()
+}
+
+// dispatchLocked grants slots to waiting requests while capacity and spacing allow,
+// and arms a timer for the next start otherwise. f.startMu must be held.
+func (f *F13) dispatchLocked() {
+	for len(f.waiting) > 0 && f.inFlight < f.maxConcurrent() {
+		if wait := time.Until(f.nextStart); wait > 0 {
+			if !f.dispatchArmed {
+				f.dispatchArmed = true
+				time.AfterFunc(wait, func() {
+					f.startMu.Lock()
+					f.dispatchArmed = false
+					f.dispatchLocked()
+					f.startMu.Unlock()
+				})
+			}
+			return
+		}
+		best := 0
+		for i, w := range f.waiting {
+			if b := f.waiting[best]; w.priority > b.priority || (w.priority == b.priority && w.seq < b.seq) {
+				best = i
+			}
+		}
+		w := f.waiting[best]
+		f.waiting = slices.Delete(f.waiting, best, best+1)
+		f.inFlight++
+		f.nextStart = time.Now().Add(f13RequestSpacing)
+		close(w.granted)
+	}
+}
+
+func (f *F13) maxConcurrent() int {
+	if f.MaxConcurrent > 0 {
+		return f.MaxConcurrent
+	}
+	return DefaultF13MaxConcurrent
 }
 
 func (f *F13) fallbackResult(ctx context.Context, req Request, prompt string, maxAsset int64) (Result, error) {

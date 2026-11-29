@@ -18,10 +18,12 @@ type Config struct {
 	AgentThinking string // AGENT_THINKING: low (default) | medium | high | minimal | default (= the model's own)
 	TavilyAPIKey  string
 	// GeocoderURL is the Nominatim server for map addresses; "off" disables geocoding.
-	GeocoderURL   string
-	F13APIKey     string
-	F13BaseURL    string
-	GradiumAPIKey string
+	GeocoderURL string
+	F13APIKey   string
+	F13BaseURL  string
+	// F13MaxConcurrent bounds F13 requests in flight (F13_MAX_CONCURRENT; 0 = svggen's default).
+	F13MaxConcurrent int
+	GradiumAPIKey    string
 	// STTDriver picks speech-to-text for audio.start: "gradium", "script"
 	// (replays STTScript, no mic or key needed) or "off". Empty = gradium if
 	// GRADIUM_API_KEY is set, else off.
@@ -59,6 +61,7 @@ func Load() (Config, error) {
 		GeocoderURL:       envOr("GEOCODER_URL", "https://nominatim.openstreetmap.org"),
 		F13APIKey:         envOr("F13_API_KEY", ""),
 		F13BaseURL:        envOr("F13_BASE_URL", "https://ls-espresso-openai-yezmxbhcwq-ew.a.run.app/v1"),
+		F13MaxConcurrent:  envInt("F13_MAX_CONCURRENT", 0),
 		GradiumAPIKey:     envOr("GRADIUM_API_KEY", ""),
 		STTDriver:         envOr("STT_DRIVER", ""),
 		STTScript:         envOr("STT_SCRIPT", ""),
@@ -176,4 +179,13 @@ func (c Config) Geocoder() geocode.Geocoder {
 		return nil
 	}
 	return geocode.NewNominatim(c.GeocoderURL)
+}
+
+// envInt reads a non-negative integer; anything else gives fallback.
+func envInt(key string, fallback int) int {
+	n, err := strconv.Atoi(strings.TrimSpace(os.Getenv(key)))
+	if err != nil || n < 0 {
+		return fallback
+	}
+	return n
 }

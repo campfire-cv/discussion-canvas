@@ -78,6 +78,9 @@ Illustrations are the page's character, not decoration on every card. Plan few, 
 - When the input has `hero_prompt`, that hero is already being drawn from exactly that prompt:
   leave `hero_icon_id` empty, add no icon for it, and reuse its style sentence in every other
   illustration prompt so the set matches it.
+- Plan at most five illustrations per page, the hero included: every extra drawing makes
+  the whole page arrive later. When more items than that would each need a drawing (a long
+  process, a big list), draw none of the items and let the hero carry the page.
 - Comparisons: one portrait per subject, same framing and pose for all.
 - Steps, hierarchy and illustrated lists: one drawing per item, same viewpoint and subject.
 - Charts: add small item drawings only when they make categories instantly recognizable
