@@ -92,6 +92,36 @@ export function placeRightOf(
 }
 
 /**
+ * Puts an item back where a stored placement says it was, at the size it is
+ * *now*.
+ *
+ * The placement's `y` is a top edge, recorded against whatever the item's
+ * height was when some client last reported it — and a page's height is not
+ * stable: an infographic grows as its illustrations land, and the last growth
+ * before a tab closed may never have been reported at all. Restoring that top
+ * edge against a new height therefore drops the page off the eye line, which is
+ * how a canvas reopened from the rail ended up with some pages hanging from a
+ * shared top edge while the ones arriving live centred on y = 0.
+ *
+ * So the placement is read as the centre it described (`y + h / 2`) and the
+ * item re-hung from that centre. A page left on the shared eye line comes back
+ * on it however much it has grown, and a page someone dragged comes back where
+ * they put it — the same rule `vizSpotsAtom` uses for a page that drops off the
+ * canvas for a frame.
+ *
+ * A placement without a usable height (nothing the server accepts, but the
+ * canvas does not need to care) is taken at its word.
+ */
+export function restoreSpot(
+  placement: { x: number; y: number; h?: number },
+  size: { height: number },
+): { x: number; y: number } {
+  const h = placement.h
+  if (!h || h <= 0) return { x: placement.x, y: placement.y }
+  return { x: placement.x, y: placement.y + h / 2 - size.height / 2 }
+}
+
+/**
  * Shifts every item to the right of a resized item's previous right edge by
  * `dx`, so a card growing (or shrinking) in place keeps the same gap to its
  * neighbours instead of colliding with them.

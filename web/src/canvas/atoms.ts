@@ -1,4 +1,5 @@
-import { atom } from 'jotai'
+import { atom, getDefaultStore } from 'jotai'
+import type { Getter } from 'jotai'
 import type {
   CanvasSnapshot,
   InfographicData,
@@ -10,7 +11,7 @@ import type {
 } from '../ws/protocol'
 import { infographicWidth, positionInfographic } from '../viz/infographicLayout'
 import { flyTo } from './flight'
-import { placeRightOf, previewStackRect, shiftRightOf } from './layout'
+import { placeRightOf, previewStackRect, restoreSpot, shiftRightOf } from './layout'
 import type { CanvasItem, CanvasPicture, CanvasPreview, PageStyle } from './types'
 import {
   fitTo,
@@ -181,11 +182,29 @@ function nextPageStyle(styles: Map<string, PageStyle>): PageStyle {
 export const viewportAtom = atom<Viewport>({ x: 160, y: 120, scale: 1 })
 
 /**
- * The canvas fills the window, so the window is the view. Only ever read from
- * a write function — at click time, never during render.
+ * Screen px along the bottom of the window that the camera must leave clear.
+ *
+ * Zero on the live canvas, which has nothing standing in front of the slides.
+ * Replay mode sets it to the subtitle band (`ui/ReplaySubtitles.tsx`), so a
+ * slide the camera flies to is framed in the space above the words rather than
+ * under them.
  */
-function viewSize(): ViewSize {
-  return { width: window.innerWidth, height: window.innerHeight }
+export const cameraBottomInsetAtom = atom(0)
+
+/**
+ * The part of the window the camera may use: the window itself, less anything
+ * reserved along the bottom. Screen coordinates start at the top of the canvas,
+ * so a shorter view is simply the same view with its bottom edge raised —
+ * fitting and centring then happen inside that band and nothing else has to
+ * know about the inset. Only ever read from a write function — at click time,
+ * never during render.
+ */
+function viewSize(get: Getter): ViewSize {
+  // Never give up more than a third of the window, however tall the thing
+  // reserving the space says it is: a slide squeezed into a letterbox is worse
+  // than one partly behind a subtitle.
+  const inset = Math.max(0, Math.min(get(cameraBottomInsetAtom), window.innerHeight / 3))
+  return { width: window.innerWidth, height: window.innerHeight - inset }
 }
 
 /**
@@ -216,6 +235,85 @@ let cancelFlight: (() => void) | null = null
 /** Where the active flight is heading, so arriving previews can tell if it already covers them. */
 let flightTarget: Viewport | null = null
 
+/**
+ * How long a slide keeps the camera before another slide may take it.
+ *
+ * Drawings land in bursts — a turn launches two or three visualizations and each
+ * publishes the moment it finishes, seconds apart — so without a floor the
+ * camera flew to each as it arrived and nobody could finish reading any of
+ * them. A picture that arrives now waits its turn instead.
+ *
+ * The clock starts when the flight starts, not when it lands, so the first
+ * second of the ten is the camera travelling there.
+ */
+const MIN_DWELL_MS = 10_000
+
+/**
+ * When the slide in view has had its `MIN_DWELL_MS`, as a `performance.now()`
+ * stamp. Zero means nothing holds the camera and the next request flies at once
+ * — which is where a fresh canvas starts.
+ */
+let dwellUntil = 0
+
+/**
+ * The slides waiting for the camera, by id, in the order they will get it.
+ *
+ * A queue, unlike `pendingFocusAtom` above, which is one slot: that holds a
+ * *request* for a picture that does not exist yet, and the agent's next request
+ * supersedes it. These are pictures that have already arrived, each one a thing
+ * the canvas has to show — dropping the ones that land inside another slide's
+ * ten seconds would mean most of a burst was never seen at all.
+ *
+ * Ids rather than items, because a slide can be replaced between joining the
+ * queue and reaching the front. It is looked up again when its turn comes, and
+ * skipped if it has left the canvas by then.
+ */
+let focusQueue: string[] = []
+
+/**
+ * The one timer that hands the camera on, armed while the queue is non-empty.
+ * Module-level with the queue and the flight: there is only one camera.
+ */
+let dwellTimer: ReturnType<typeof setTimeout> | null = null
+
+/** How much of the current slide's ten seconds is left, in ms. */
+function dwellRemaining(): number {
+  return Math.max(0, dwellUntil - performance.now())
+}
+
+/** Frees the camera: the next request for it need not wait. */
+function releaseDwell() {
+  dwellUntil = 0
+}
+
+/**
+ * Arms the handover timer, unless it is already waiting.
+ *
+ * Through the store rather than a `set` passed in from the calling write, and
+ * this matters: a `set` captured inside an atom's write is refused — silently —
+ * when it is later called for *that same atom*, which is exactly what the queue
+ * does every time it re-arms from inside `advanceFocusQueueAtom`. Captured that
+ * way the camera handed over once and then stopped. The atoms here resolve
+ * against the default store anyway (see the note at the top of the file), so
+ * there is nothing to thread through.
+ */
+function armDwellTimer() {
+  if (dwellTimer !== null) return
+  dwellTimer = setTimeout(() => {
+    dwellTimer = null
+    getDefaultStore().set(advanceFocusQueueAtom)
+  }, dwellRemaining())
+}
+
+/** Drops everything waiting, and the timer that was going to serve it. */
+function clearFocusQueue() {
+  focusQueue = []
+  if (dwellTimer !== null) {
+    clearTimeout(dwellTimer)
+    dwellTimer = null
+  }
+}
+
 function startFlight(
   from: Viewport,
   to: Viewport,
@@ -230,9 +328,21 @@ function startFlight(
   })
 }
 
-/** Flies the view to an item and fits it (plus any active previews beside it) to the screen. */
-export const focusItemAtom = atom(null, (get, set, item: CanvasItem) => {
-  const view = viewSize()
+/**
+ * Flies the view to an item and fits it (plus any active previews beside it) to
+ * the screen, and starts its dwell: no other slide takes the camera for the next
+ * `MIN_DWELL_MS`.
+ *
+ * Re-fitting the slide that is already in view does not restart the dwell. A
+ * page finishes in pieces — the layout, then each illustration — and a slide
+ * that kept re-fitting would otherwise hold the camera for as long as its parts
+ * kept arriving.
+ */
+const flyToItemAtom = atom(null, (get, set, item: CanvasItem) => {
+  const view = viewSize(get)
+  if (get(focusedVizIdAtom) !== item.id) {
+    dwellUntil = performance.now() + MIN_DWELL_MS
+  }
   set(focusedVizIdAtom, item.id)
   const previews = get(previewsAtom)
   const targetRect = previews.length > 0
@@ -241,6 +351,80 @@ export const focusItemAtom = atom(null, (get, set, item: CanvasItem) => {
   startFlight(get(viewportAtom), fitTo(targetRect, view), view, (vp) =>
     set(viewportAtom, vp),
   )
+})
+
+/**
+ * Flies to an item now, dropping whatever was queued behind it.
+ *
+ * For the deliberate moves only — a tile picked in the overview, the slide a
+ * snapshot opens on. Those are the last word on where the camera belongs, not
+ * one more arrival to be fitted into the queue, and the slides that were waiting
+ * were waiting to be *shown next*, which is no longer what happens next.
+ */
+export const focusItemAtom = atom(null, (_get, set, item: CanvasItem) => {
+  clearFocusQueue()
+  set(flyToItemAtom, item)
+})
+
+/**
+ * Asks for a slide to be brought into view, the queue permitting: it flies at
+ * once if the camera is free, and otherwise joins the queue and gets the camera
+ * when the slide in view has had its ten seconds.
+ *
+ * `front` jumps the queue — for the lead of a batch, which is the agent's own
+ * word on which slide answers the question just asked.
+ */
+const requestFocusAtom = atom(null, (get, set, vizId: string, front = false) => {
+  const item = get(itemsAtom).find((candidate) => candidate.id === vizId)
+  // Nothing to fly to. Arrivals are always on the canvas; a `viz.focus` for a
+  // viz that has not drawn is held in `pendingFocusAtom` instead.
+  if (!item) return
+
+  // Already the slide in view: there is no handover to wait for, but its
+  // picture may be a different size now, so re-fit it.
+  if (get(focusedVizIdAtom) === vizId) {
+    set(flyToItemAtom, item)
+    return
+  }
+
+  if (focusQueue.length === 0 && dwellRemaining() === 0) {
+    set(flyToItemAtom, item)
+    return
+  }
+
+  const waiting = focusQueue.indexOf(vizId)
+  if (waiting >= 0) {
+    if (!front || waiting === 0) return
+    focusQueue.splice(waiting, 1)
+  }
+  if (front) focusQueue.unshift(vizId)
+  else focusQueue.push(vizId)
+  armDwellTimer()
+})
+
+/**
+ * Hands the camera to the slide at the front of the queue, now that the one in
+ * view has had its time.
+ *
+ * Ids whose slide has left the canvas meanwhile are dropped on the way past: the
+ * queue is a list of places to take the camera, and that is no longer a place.
+ */
+const advanceFocusQueueAtom = atom(null, (get, set) => {
+  if (focusQueue.length === 0) return
+  // Something extended the dwell after the timer was armed. Wait out the rest.
+  if (dwellRemaining() > 0) {
+    armDwellTimer()
+    return
+  }
+  const items = get(itemsAtom)
+  while (focusQueue.length > 0) {
+    const next = focusQueue.shift() as string
+    const item = items.find((candidate) => candidate.id === next)
+    if (!item) continue
+    set(flyToItemAtom, item)
+    break
+  }
+  if (focusQueue.length > 0) armDwellTimer()
 })
 
 /**
@@ -257,7 +441,7 @@ const accommodatePreviewsAtom = atom(
   (get, set, opts?: { forceCenter?: boolean; immediate?: boolean }) => {
     const previews = get(previewsAtom)
     if (previews.length === 0) return
-    const view = viewSize()
+    const view = viewSize(get)
     const items = get(itemsAtom)
     const focusedId = get(focusedVizIdAtom)
     const stack = previewStackRect(items, focusedId, previews.length)
@@ -297,18 +481,22 @@ const accommodatePreviewsAtom = atom(
 )
 
 /**
- * Flies to a picture that just arrived, which is the thing that just happened
- * and so normally worth looking at — unless the canvas is holding a `viz.focus`
- * for a viz that has yet to draw, which outranks it.
+ * Puts a picture that just arrived in line for the camera. It is the thing that
+ * just happened and so normally worth looking at — unless the canvas is holding
+ * a `viz.focus` for a viz that has yet to draw, which outranks it.
  *
- * The arrival being the awaited one spends the request: the camera flies, and
- * the pictures that arrive after it are back to claiming the camera themselves.
+ * It gets the camera at once only if no slide is part way through its ten
+ * seconds; otherwise it waits in `focusQueue` for its turn.
+ *
+ * The arrival being the awaited one spends the request: the lead goes to the
+ * front of the queue, and the pictures that arrive after it are back to claiming
+ * the camera in arrival order.
  */
 const focusArrivalAtom = atom(null, (get, set, item: CanvasItem) => {
   const pending = get(pendingFocusAtom)
   if (pending && pending !== item.id) return
   if (pending) set(pendingFocusAtom, null)
-  set(focusItemAtom, item)
+  set(requestFocusAtom, item.id, pending !== null)
 })
 
 /** Stops the camera where it is. Any direct pan or zoom takes over from it. */
@@ -423,8 +611,11 @@ function picture(viz: Viz): CanvasPicture | null {
  * placement yet is auto-placed along the cascade and reported, so a reload
  * reproduces the canvas the user arranged instead of re-flowing it.
  *
- * Only `x`/`y`/`z` are taken from a placement. The stored `w`/`h` were the size
- * of whatever was drawn at the time, and the size is the content's business.
+ * The size is the content's business, never the placement's: the stored `w`/`h`
+ * were the size of whatever was drawn at the time. `h` is still read, but only
+ * to recover the centre the placement described, so a page that has grown since
+ * comes back on the eye line rather than hanging from a stale top edge
+ * (`restoreSpot`).
  */
 export const applySnapshotAtom = atom(null, (get, set, snap: CanvasSnapshot) => {
   const items: CanvasItem[] = []
@@ -457,7 +648,7 @@ export const applySnapshotAtom = atom(null, (get, set, snap: CanvasSnapshot) => 
       createdAt: createdAtMs(viz),
       pageStyle,
       ...shown,
-      ...(spot ? { x: spot.x, y: spot.y } : placeRightOf(items, shown)),
+      ...(spot ? restoreSpot(spot, shown) : placeRightOf(items, shown)),
     })
   }
   // Z-order as it was reported; a viz nobody placed keeps the rank it has here,
@@ -482,9 +673,12 @@ export const applySnapshotAtom = atom(null, (get, set, snap: CanvasSnapshot) => 
   set(previewOrdersAtom, orders)
   // The snapshot re-lays the whole cascade out, so remembered spots are stale.
   set(vizSpotsAtom, new Map())
-  // So is a focus request from before it: the snapshot's own newest viz is
-  // where the camera goes.
+  // So is a focus request from before it, and so is everything that was queued
+  // for the camera: the snapshot's own newest viz is where the camera goes, and
+  // it goes there now rather than behind slides from the canvas being replaced.
   set(pendingFocusAtom, null)
+  clearFocusQueue()
+  releaseDwell()
   set(itemsAtom, items)
   set(previewsAtom, previews)
   // By creation, not by array position: the array is in z-order now that the
@@ -597,7 +791,9 @@ export const upsertVizAtom = atom(null, (get, set, viz: Viz) => {
     if (wasEmpty && get(pendingFocusAtom) && get(pendingFocusAtom) !== item.id) {
       // First real picture on an empty canvas while another viz is still the
       // declared batch lead: show this one immediately without releasing the
-      // lead's claim on the camera once it finishes.
+      // lead's claim on the camera once it finishes. Immediately, and not via
+      // the queue, because there is no slide in view for a dwell to protect —
+      // but its own ten seconds start here, so the lead waits them out.
       set(focusItemAtom, item)
     } else {
       set(focusArrivalAtom, item)
@@ -672,7 +868,15 @@ export const removeVizAtom = atom(null, (get, set, vizId: string) => {
   if (items.some((item) => item.id === vizId)) {
     set(itemsAtom, items.filter((item) => item.id !== vizId))
   }
-  if (get(focusedVizIdAtom) === vizId) set(focusedVizIdAtom, null)
+  const queued = focusQueue.indexOf(vizId)
+  if (queued >= 0) focusQueue.splice(queued, 1)
+  if (get(focusedVizIdAtom) === vizId) {
+    set(focusedVizIdAtom, null)
+    // There is nothing in view left to read, so whatever is waiting need not sit
+    // out the rest of a removed slide's ten seconds.
+    releaseDwell()
+    set(advanceFocusQueueAtom)
+  }
   // Nothing is coming for it now, so stop holding the camera on its behalf.
   if (get(pendingFocusAtom) === vizId) set(pendingFocusAtom, null)
 })
@@ -680,16 +884,17 @@ export const removeVizAtom = atom(null, (get, set, vizId: string) => {
 /**
  * Applies `viz.focus`: the agent asking for a viz to be brought into view.
  *
- * A viz that is on the canvas is flown to at once. One that is not — the usual
- * case, since the agent names the lead of a batch as soon as it launches it,
- * long before anything has drawn — is held in `pendingFocusAtom` and honoured
- * when its first picture arrives, instead of being dropped as it used to be.
+ * A viz that is on the canvas goes to the front of the camera queue: next, but
+ * not at the cost of cutting short the slide someone is reading. One that is
+ * not on the canvas — the usual case, since the agent names the lead of a batch
+ * as soon as it launches it, long before anything has drawn — is held in
+ * `pendingFocusAtom` and honoured when its first picture arrives.
  */
 export const focusVizAtom = atom(null, (get, set, vizId: string) => {
   const item = get(itemsAtom).find((candidate) => candidate.id === vizId)
   if (item) {
     set(pendingFocusAtom, null)
-    set(focusItemAtom, item)
+    set(requestFocusAtom, vizId, true)
     return
   }
   set(pendingFocusAtom, vizId)
@@ -725,6 +930,11 @@ export const commitMoveAtom = atom(null, (get, set, id: string, x: number, y: nu
  * whose picture has not arrived here yet, and that viz gets its position from
  * `vizSpotsAtom` or the cascade when it does. This does not mark the layout
  * dirty: the server already has what it just sent us.
+ *
+ * A placement is read as the centre it described, like the snapshot's are
+ * (`restoreSpot`): the other tab may be showing a page at a different height
+ * from this one — it is further through the drawing, or further behind — and the
+ * page that was moved is the same page on both canvases, not the same box.
  */
 export const applyLayoutAtom = atom(null, (get, set, payload: LayoutUpdatedPayload) => {
   set(layoutVersionAtom, payload.version)
@@ -734,7 +944,7 @@ export const applyLayoutAtom = atom(null, (get, set, payload: LayoutUpdatedPaylo
 
   const moved = items.map((item) => {
     const spot = byId.get(item.id)
-    return spot ? { ...item, x: spot.x, y: spot.y } : item
+    return spot ? { ...item, ...restoreSpot(spot, item) } : item
   })
   // Z-order too. An item the report left out keeps the rank it has, which is
   // its current index — the same scale the sender counts `z` on.

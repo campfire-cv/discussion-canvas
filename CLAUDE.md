@@ -319,6 +319,17 @@ answering the question just asked.
 3. **A held focus outranks arrivals.** A picture arriving unclaimed takes the camera
    (`focusArrivalAtom`); while a focus is held, only the viz it names does, so the rest of the batch
    takes its places on the canvas quietly.
+4. **Each slide gets ten seconds before the camera moves on.** Drawings land seconds apart, so the
+   camera used to jump to each as it arrived and nothing could be read. A slide flown to holds the
+   camera for `MIN_DWELL_MS` (10 s, from the start of the flight); a picture arriving inside that
+   window joins `focusQueue` and is flown to when the window closes, each one then holding the
+   camera for its own ten seconds. The queue is ids, looked up again at the front and skipped if the
+   slide has left the canvas; re-fitting the slide already in view (a layout or an illustration
+   landing on it) does not restart its dwell. `viz.focus` for a viz already on the canvas, and the
+   awaited lead's arrival, go to the **front** of the queue — next, but not by cutting a slide
+   short. Deliberate moves skip the queue and empty it (`focusItemAtom`): a tile picked in the
+   overview, the slide a snapshot opens on, the first picture on a blank canvas. Removing the slide
+   in view hands the camera on at once, since there is nothing left to read.
 
 `user.focus` is **not** sent by the React canvas (only by the test bench), so `user_focus` in the
 turn prompt always reads "(nothing in particular)". Deliberate: with free pan and zoom there is no
