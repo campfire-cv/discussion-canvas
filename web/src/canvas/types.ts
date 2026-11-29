@@ -26,4 +26,18 @@ export type CanvasItem = CanvasPicture & {
   y: number
 }
 
+/**
+ * A visualization that has been announced (`status: "generating"`, no picture
+ * yet). Rendered as a compact stacked pill on the canvas rather than a full
+ * card, so it never takes a slot in the main strip or steals camera focus.
+ */
+export type CanvasPreview = {
+  id: string
+  kind: 'svg' | 'infographic'
+  title: string
+  statusDetail?: string
+  /** Arrival order among previews: drives alternating tint and initial verb. */
+  order: number
+}
+
 export type { CanvasPicture }

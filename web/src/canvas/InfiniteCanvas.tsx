@@ -1,9 +1,16 @@
 import { ArrowsOutCardinalIcon } from '@phosphor-icons/react'
-import { useAtom, useSetAtom } from 'jotai'
+import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Infographic } from '../viz/Infographic'
-import { stopFlightAtom, viewportAtom } from './atoms'
-import type { CanvasItem } from './types'
+import {
+  focusedVizIdAtom,
+  itemsAtom,
+  previewsAtom,
+  stopFlightAtom,
+  viewportAtom,
+} from './atoms'
+import { previewStackRect } from './layout'
+import type { CanvasItem, CanvasPreview } from './types'
 import { pan, zoomAt } from './viewport'
 import './canvas.css'
 
@@ -55,6 +62,128 @@ type PanDrag = {
  */
 const WHEEL_ZOOM = 0.002
 const PINCH_ZOOM = 0.01
+
+const PREVIEW_VERB_INTERVAL_MS = 3000
+
+const PREVIEW_VERBS = [
+  'Researching',
+  'Sketching',
+  'Visualizing',
+  'Brainstorming',
+  'Mapping',
+  'Exploring',
+  'Ideating',
+  'Rendering',
+  'Charting',
+  'Plotting',
+  'Composing',
+  'Illustrating',
+  'Conceptualizing',
+  'Synthesizing',
+  'Connecting',
+  'Discovering',
+  'Designing',
+  'Drafting',
+  'Refining',
+  'Prototyping',
+  'Arranging',
+  'Structuring',
+  'Interpreting',
+  'Deciphering',
+  'Correlating',
+  'Distilling',
+  'Weaving',
+  'Canvascrafting',
+  'Doodling',
+  'Imagining',
+  'Sculpting',
+  'Orchestrating',
+  'Harmonizing',
+  'Layering',
+  'Connecting the dots',
+  'Painting the picture',
+  'Uncovering patterns',
+  'Tracing connections',
+  'Shaping insights',
+  'Making sense of things',
+] as const
+
+function initialVerb(preview: CanvasPreview): string {
+  return PREVIEW_VERBS[preview.order % PREVIEW_VERBS.length]
+}
+
+function pickNextVerb(used: Set<string>): string {
+  const candidates = PREVIEW_VERBS.filter((verb) => !used.has(verb))
+  const pool = candidates.length > 0 ? candidates : PREVIEW_VERBS
+  return pool[Math.floor(Math.random() * pool.length)]
+}
+
+/**
+ * Stacked preview pills for pending visualizations, rendered in world space so
+ * they pan and zoom naturally with the canvas without being focused or taking a
+ * slot in the main horizontal strip.
+ */
+function CanvasPreviews() {
+  const previews = useAtomValue(previewsAtom)
+  const items = useAtomValue(itemsAtom)
+  const focusedId = useAtomValue(focusedVizIdAtom)
+  const [verbOverrides, setVerbOverrides] = useState<Record<string, string>>({})
+  const previewsRef = useRef(previews)
+  const turnRef = useRef(0)
+
+  useEffect(() => {
+    previewsRef.current = previews
+  }, [previews])
+
+  const hasPreviews = previews.length > 0
+  useEffect(() => {
+    if (!hasPreviews) {
+      turnRef.current = 0
+      return
+    }
+    const timer = window.setInterval(() => {
+      const current = previewsRef.current
+      if (current.length === 0) return
+      const target = current[turnRef.current % current.length]
+      turnRef.current += 1
+      setVerbOverrides((prev) => {
+        const used = new Set(current.map((p) => prev[p.id] ?? initialVerb(p)))
+        return { ...prev, [target.id]: pickNextVerb(used) }
+      })
+    }, PREVIEW_VERB_INTERVAL_MS)
+    return () => window.clearInterval(timer)
+  }, [hasPreviews])
+
+  if (previews.length === 0) return null
+  const rect = previewStackRect(items, focusedId, previews.length)
+
+  return (
+    <div
+      className="canvas-previews font-medium text-sm"
+      style={{ transform: `translate(${rect.x}px, ${rect.y}px)` }}
+    >
+      {previews.map((preview) => {
+        const verb = verbOverrides[preview.id] ?? initialVerb(preview)
+        return (
+          <div
+            key={preview.id}
+            className={`canvas-preview py-2 px-3 relative rounded shadow-lg w-fit text-stone-900 ${
+              preview.order % 2 === 0 ? 'bg-amber-200' : 'bg-amber-100'
+            }`}
+          >
+            {preview.title}
+            <div
+              key={verb}
+              className="canvas-preview-status absolute top-full mt-1 left-0 pl-1 text-xs"
+            >
+              {verb}...
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
 
 export function InfiniteCanvas({
   items,
@@ -231,6 +360,7 @@ export function InfiniteCanvas({
             </button>
           </div>
         ))}
+        <CanvasPreviews />
       </div>
     </div>
   )

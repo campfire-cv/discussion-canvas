@@ -77,7 +77,7 @@ func (m *Mock) Generate(ctx context.Context, req Request) (Result, error) {
 	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="%d" height="%d" role="img" aria-labelledby="t d">`,
 		req.Width, h, req.Width, h)
 	fmt.Fprintf(&b, `<title id="t">%s</title><desc id="d">%s</desc>`, esc(req.Title), esc(alt))
-	fmt.Fprintf(&b, `<rect width="100%%" height="100%%" rx="12" fill="#ffffff" stroke="#e2e2e2"/>`)
+	fmt.Fprintf(&b, `<rect width="100%%" height="100%%" rx="20" fill="#ffffff" stroke="#e2e2e2"/>`)
 	fmt.Fprintf(&b, `<g font-family="system-ui, sans-serif">`)
 	b.WriteString(body)
 	b.WriteString(`</g></svg>`)

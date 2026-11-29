@@ -214,6 +214,12 @@
   object-fit: contain;
 }
 
+/* Let `.overview-tile-frame`'s `border-radius` clip the card cleanly at every
+   tile scale instead of colliding with the infographic's own `rx`. */
+.overview-tile-frame .infographic-bg {
+  rx: 0;
+}
+
 /* The title, as a pill in the middle of the tile. An overlay rather than a
    caption under it: the tile sizes come from the drawing's aspect ratio, and a
    text row below would have to be taken out of every cell whether it is read

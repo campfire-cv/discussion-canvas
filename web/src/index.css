@@ -5,6 +5,7 @@
    unicode-range split, so only the ones actually used get fetched. */
 @import "@fontsource-variable/elms-sans/index.css";
 @import "@fontsource-variable/elms-sans/wght-italic.css";
+@import "@fontsource-variable/geist/index.css";
 
 @theme {
   --font-sans: "Elms Sans Variable", system-ui, "Segoe UI", Roboto, sans-serif;

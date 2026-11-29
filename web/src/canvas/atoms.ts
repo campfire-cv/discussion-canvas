@@ -10,9 +10,16 @@ import type {
 } from '../ws/protocol'
 import { infographicWidth, positionInfographic } from '../viz/infographicLayout'
 import { flyTo } from './flight'
-import { placeRightOf } from './layout'
-import type { CanvasItem, CanvasPicture, PageStyle } from './types'
-import { fitTo, type Viewport, type ViewSize } from './viewport'
+import { placeRightOf, previewStackRect, shiftRightOf } from './layout'
+import type { CanvasItem, CanvasPicture, CanvasPreview, PageStyle } from './types'
+import {
+  fitTo,
+  isRectInView,
+  unionRect,
+  viewportAt,
+  type Viewport,
+  type ViewSize,
+} from './viewport'
 
 /**
  * Canvas state, as jotai atoms.
@@ -45,6 +52,32 @@ import { fitTo, type Viewport, type ViewSize } from './viewport'
  * `item.createdAt` instead of reading positions off this array.
  */
 export const itemsAtom = atom<CanvasItem[]>([])
+
+/**
+ * Visualizations announced (`status: "generating"`) that have no picture yet.
+ * Kept out of `itemsAtom` so they render as compact stacked pills instead of
+ * holding slots in the horizontal strip, appearing in layout updates, or
+ * taking camera focus.
+ */
+export const previewsAtom = atom<CanvasPreview[]>([])
+
+/** Latest `agent.status` from the server (`idle`, `researching`, `visualizing`, …). */
+export const agentStatusAtom = atom<string>('idle')
+
+export const setAgentStatusAtom = atom(null, (_get, set, status: string) => {
+  set(agentStatusAtom, status || 'idle')
+})
+
+/** Arrival order per preview id, kept stable as earlier pills finish. */
+const previewOrdersAtom = atom(new Map<string, number>())
+
+function nextPreviewOrder(orders: Map<string, number>): number {
+  let max = -1
+  for (const n of orders.values()) {
+    if (n > max) max = n
+  }
+  return max + 1
+}
 
 /**
  * What the conversation is about, as `topic.set` names it — and so the page's
@@ -80,7 +113,9 @@ export const titleMomentAtom = atom<string | null>(null)
 export const setActiveTopicAtom = atom(null, (get, set, title: string) => {
   if (title === get(activeTopicTitleAtom)) return
   set(activeTopicTitleAtom, title)
-  if (title && get(itemsAtom).length === 0) set(titleMomentAtom, title)
+  if (title && get(itemsAtom).length === 0 && get(previewsAtom).length === 0) {
+    set(titleMomentAtom, title)
+  }
 })
 
 /**
@@ -178,16 +213,88 @@ const pendingFocusAtom = atom<string | null>(null)
 
 /** Cancels the flight in progress, if any. Module-level: there is only one camera. */
 let cancelFlight: (() => void) | null = null
+/** Where the active flight is heading, so arriving previews can tell if it already covers them. */
+let flightTarget: Viewport | null = null
 
-/** Flies the view to an item and fits it to the screen. */
+function startFlight(
+  from: Viewport,
+  to: Viewport,
+  view: ViewSize,
+  onFrame: (vp: Viewport) => void,
+) {
+  cancelFlight?.()
+  flightTarget = to
+  cancelFlight = flyTo(from, to, view, (vp) => {
+    if (vp === to) flightTarget = null
+    onFrame(vp)
+  })
+}
+
+/** Flies the view to an item and fits it (plus any active previews beside it) to the screen. */
 export const focusItemAtom = atom(null, (get, set, item: CanvasItem) => {
   const view = viewSize()
-  cancelFlight?.()
   set(focusedVizIdAtom, item.id)
-  cancelFlight = flyTo(get(viewportAtom), fitTo(item, view), view, (vp) =>
+  const previews = get(previewsAtom)
+  const targetRect = previews.length > 0
+    ? unionRect(item, previewStackRect([item], item.id, previews.length))
+    : item
+  startFlight(get(viewportAtom), fitTo(targetRect, view), view, (vp) =>
     set(viewportAtom, vp),
   )
 })
+
+/**
+ * Ensures the preview stack is comfortably in view without ever focusing a
+ * preview on its own (previews stay at their natural canvas size).
+ *
+ * - Empty canvas: centres on the stack at `scale = 1` (zooming out only if the
+ *   stack itself is taller than the screen).
+ * - Non-empty canvas: if the stack to the right of the focused viz falls
+ *   outside the current view, pans right / zooms out just enough to frame both.
+ */
+const accommodatePreviewsAtom = atom(
+  null,
+  (get, set, opts?: { forceCenter?: boolean; immediate?: boolean }) => {
+    const previews = get(previewsAtom)
+    if (previews.length === 0) return
+    const view = viewSize()
+    const items = get(itemsAtom)
+    const focusedId = get(focusedVizIdAtom)
+    const stack = previewStackRect(items, focusedId, previews.length)
+    const currentVp = flightTarget ?? get(viewportAtom)
+
+    if (items.length === 0) {
+      const centre = { x: stack.x + stack.width / 2, y: stack.y + stack.height / 2 }
+      const scale = Math.min(1, fitTo(stack, view).scale)
+      const target = viewportAt(centre, scale, view)
+      if (opts?.immediate || get(titleMomentAtom) !== null) {
+        cancelFlight?.()
+        cancelFlight = null
+        flightTarget = null
+        set(viewportAtom, target)
+        return
+      }
+      if (opts?.forceCenter || !isRectInView(stack, currentVp, view)) {
+        startFlight(get(viewportAtom), target, view, (vp) => set(viewportAtom, vp))
+      }
+      return
+    }
+
+    if (isRectInView(stack, currentVp, view)) return
+    const anchor =
+      (focusedId ? items.find((item) => item.id === focusedId) : undefined) ??
+      items.reduce((best, item) => (item.createdAt >= best.createdAt ? item : best))
+    const target = fitTo(unionRect(anchor, stack), view)
+    if (opts?.immediate) {
+      cancelFlight?.()
+      cancelFlight = null
+      flightTarget = null
+      set(viewportAtom, target)
+      return
+    }
+    startFlight(get(viewportAtom), target, view, (vp) => set(viewportAtom, vp))
+  },
+)
 
 /**
  * Flies to a picture that just arrived, which is the thing that just happened
@@ -208,6 +315,7 @@ const focusArrivalAtom = atom(null, (get, set, item: CanvasItem) => {
 export const stopFlightAtom = atom(null, () => {
   cancelFlight?.()
   cancelFlight = null
+  flightTarget = null
 })
 
 const MAX_SVG_HEIGHT = infographicWidth * 1.5
@@ -227,10 +335,43 @@ function createdAtMs(viz: Viz): number {
 }
 
 /**
+ * A pending viz that has no picture yet (`status: "generating"`), rendered as a
+ * compact stacked preview pill rather than a full card.
+ */
+function previewOf(viz: Viz, order: number): CanvasPreview | null {
+  if (viz.removed || viz.status !== 'generating') return null
+  if (viz.kind === 'infographic') {
+    const raw = viz.data as Partial<InfographicData> | undefined
+    const hasLayout = Boolean(raw?.layout && raw.items?.length && Array.isArray(raw.icons))
+    if (hasLayout) return null
+    return {
+      id: viz.id,
+      kind: 'infographic',
+      title: viz.title,
+      statusDetail: viz.status_detail,
+      order,
+    }
+  }
+  if (viz.kind === 'svg') {
+    const data = (viz.data ?? null) as SvgVizData | null
+    if (data?.content_url) return null
+    return {
+      id: viz.id,
+      kind: 'svg',
+      title: viz.title,
+      statusDetail: 'Drawing…',
+      order,
+    }
+  }
+  return null
+}
+
+/**
  * The displayable part of a viz, or null when there is nothing to show yet.
  *
- * Existing SVGs keep showing their current asset during edits. Infographics
- * can display a placeholder or a partially completed layout.
+ * Existing SVGs and infographics keep showing their current picture during
+ * edits; newly announced visualizations with no layout/asset yet live in
+ * `previewsAtom` instead.
  */
 function picture(viz: Viz): CanvasPicture | null {
   if (viz.removed) return null
@@ -238,11 +379,10 @@ function picture(viz: Viz): CanvasPicture | null {
     const raw = viz.data as Partial<InfographicData> | undefined
     const data = raw?.layout && raw.items?.length && Array.isArray(raw.icons)
       ? raw as InfographicData : undefined
-    // A pending infographic shows at once as a titled placeholder card, so the page
-    // appears when generation starts rather than when the layout is planned.
-    const layout = data && positionInfographic(data, viz.title)
-    const width = layout?.width ?? infographicWidth
-    const height = layout ? layout.height + (viz.status === 'failed' ? 32 : 0) : 108
+    if (!data) return null
+    const layout = positionInfographic(data, viz.title)
+    const width = layout.width
+    const height = layout.height + (viz.status === 'failed' ? 32 : 0)
     // Matrices may need extra columns. Give them some room while keeping their
     // footprint comparable to the other pages.
     const scale = Math.min(1, MAX_INFOGRAPHIC_WIDTH / width)
@@ -258,19 +398,7 @@ function picture(viz: Viz): CanvasPicture | null {
   }
   if (viz.kind !== 'svg') return null
   const data = (viz.data ?? null) as SvgVizData | null
-  if (!data?.content_url) {
-    if (viz.status !== 'generating') return null
-    // A drawing in progress (up to a minute) holds its slide with the same placeholder card.
-    return {
-      kind: 'infographic',
-      data: undefined,
-      status: viz.status,
-      statusDetail: 'Drawing…',
-      width: infographicWidth,
-      height: 108,
-      title: viz.title,
-    }
-  }
+  if (!data?.content_url) return null
   const { width = 0, height = 0 } = data
   // Intrinsic dimensions describe the drawing's shape. The canvas sets its scale.
   const aspect = width > 0 && height > 0 ? width / height : 1
@@ -297,8 +425,10 @@ function picture(viz: Viz): CanvasPicture | null {
  */
 export const applySnapshotAtom = atom(null, (get, set, snap: CanvasSnapshot) => {
   const items: CanvasItem[] = []
+  const previews: CanvasPreview[] = []
   const previous = get(vizPageStylesAtom)
   const styles = new Map<string, PageStyle>()
+  const orders = new Map<string, number>()
   const placed = new Map<string, VizPlacement>(
     snap.layout.placements.map((placement) => [placement.viz_id, placement]),
   )
@@ -308,7 +438,15 @@ export const applySnapshotAtom = atom(null, (get, set, snap: CanvasSnapshot) => 
     const pageStyle = previous.get(viz.id) ?? nextPageStyle(styles)
     styles.set(viz.id, pageStyle)
     const shown = picture(viz)
-    if (!shown) continue
+    if (!shown) {
+      const order = nextPreviewOrder(orders)
+      const preview = previewOf(viz, order)
+      if (preview) {
+        orders.set(viz.id, order)
+        previews.push(preview)
+      }
+      continue
+    }
     const spot = placed.get(viz.id)
     unplaced ||= !spot
     items.push({
@@ -329,17 +467,23 @@ export const applySnapshotAtom = atom(null, (get, set, snap: CanvasSnapshot) => 
   if (unplaced && items.length > 0) set(layoutDirtyAtom, 'auto')
   const activeTitle = snap.topics.find((topic) => topic.id === snap.active_topic_id)?.title ?? ''
   set(activeTopicTitleAtom, activeTitle)
+  set(agentStatusAtom, snap.agent_status || 'idle')
   // A canvas reopened with nothing drawn on it yet gives its title the same
   // moment in the middle of the page that a fresh one does; one with work on
   // it goes straight to showing the work.
-  set(titleMomentAtom, activeTitle && items.length === 0 ? activeTitle : null)
+  set(
+    titleMomentAtom,
+    activeTitle && items.length === 0 && previews.length === 0 ? activeTitle : null,
+  )
   set(vizPageStylesAtom, styles)
+  set(previewOrdersAtom, orders)
   // The snapshot re-lays the whole cascade out, so remembered spots are stale.
   set(vizSpotsAtom, new Map())
   // So is a focus request from before it: the snapshot's own newest viz is
   // where the camera goes.
   set(pendingFocusAtom, null)
   set(itemsAtom, items)
+  set(previewsAtom, previews)
   // By creation, not by array position: the array is in z-order now that the
   // snapshot restores it, so its last element is the topmost page, which is
   // whichever one someone dragged last.
@@ -348,19 +492,20 @@ export const applySnapshotAtom = atom(null, (get, set, snap: CanvasSnapshot) => 
     undefined,
   )
   set(focusedVizIdAtom, null)
-  if (newest) set(focusItemAtom, newest)
+  if (newest) {
+    set(focusItemAtom, newest)
+  } else if (previews.length > 0) {
+    set(accommodatePreviewsAtom, { forceCenter: true, immediate: true })
+  }
 })
 
 /**
  * Applies `viz.created` / `viz.updated` / `viz.replaced`: one viz, by id.
  *
- * A viz the canvas has never seen goes at the end of the cascade; one it has
- * keeps its place and its id, and only swaps content — including across a
- * frame that left nothing to draw, which takes it off the canvas but keeps its
- * spot (`vizSpotsAtom`) and its page style. Either way the camera
- * flies to it, because a new picture is the thing that just happened — but
- * not for a change that leaves the picture alone (a status bump, a retitle),
- * which would yank the view for nothing.
+ * Pending visualizations with no picture yet live in `previewsAtom` as stacked
+ * pills. Once a real picture arrives it leaves `previewsAtom` and enters
+ * `itemsAtom`: a viz the canvas has never seen goes at the end of the cascade;
+ * one it has keeps its place and its id, and only swaps content.
  */
 export const upsertVizAtom = atom(null, (get, set, viz: Viz) => {
   const items = get(itemsAtom)
@@ -374,13 +519,37 @@ export const upsertVizAtom = atom(null, (get, set, viz: Viz) => {
     set(vizPageStylesAtom, new Map(styles).set(viz.id, pageStyle))
   }
 
+  const previews = get(previewsAtom)
   const shown = picture(viz)
   if (!shown) {
-    // A viz the camera was waiting for whose drawing failed with nothing on the
-    // page will never arrive. Release the camera so the rest of the batch can
-    // claim it — a retry re-declares the lead if the agent still wants it.
-    if (viz.status === 'failed' && get(pendingFocusAtom) === viz.id) {
-      set(pendingFocusAtom, null)
+    const orders = get(previewOrdersAtom)
+    const order = orders.get(viz.id) ?? nextPreviewOrder(orders)
+    const preview = previewOf(viz, order)
+    if (preview) {
+      if (!orders.has(viz.id)) {
+        set(previewOrdersAtom, new Map(orders).set(viz.id, order))
+      }
+      const hadPreview = previews.some((p) => p.id === viz.id)
+      const hadNoPreviews = previews.length === 0
+      set(
+        previewsAtom,
+        hadPreview
+          ? previews.map((p) => (p.id === viz.id ? preview : p))
+          : [...previews, preview],
+      )
+      if (!hadPreview) {
+        set(accommodatePreviewsAtom, { forceCenter: items.length === 0 && hadNoPreviews })
+      }
+    } else {
+      if (previews.some((p) => p.id === viz.id)) {
+        set(previewsAtom, previews.filter((p) => p.id !== viz.id))
+      }
+      // A viz the camera was waiting for whose drawing failed with nothing on
+      // the page will never arrive. Release the camera so the rest of the batch
+      // can claim it — a retry re-declares the lead if the agent still wants it.
+      if (viz.status === 'failed' && get(pendingFocusAtom) === viz.id) {
+        set(pendingFocusAtom, null)
+      }
     }
     // Nothing to draw this frame. The viz is not gone — `viz.removed` is the
     // only thing that means that — so hold on to its spot for when it returns.
@@ -395,8 +564,13 @@ export const upsertVizAtom = atom(null, (get, set, viz: Viz) => {
     return
   }
 
+  if (previews.some((p) => p.id === viz.id)) {
+    set(previewsAtom, previews.filter((p) => p.id !== viz.id))
+  }
+
   const existing = items.find((item) => item.id === viz.id)
   if (!existing) {
+    const wasEmpty = items.length === 0
     // A viz the canvas held before goes back where it was; a new one goes at
     // the end of the cascade.
     const spots = get(vizSpotsAtom)
@@ -417,25 +591,48 @@ export const upsertVizAtom = atom(null, (get, set, viz: Viz) => {
     }
     set(itemsAtom, [...items, item])
     set(layoutDirtyAtom, 'auto')
-    set(focusArrivalAtom, item)
+    if (wasEmpty && get(pendingFocusAtom) && get(pendingFocusAtom) !== item.id) {
+      // First real picture on an empty canvas while another viz is still the
+      // declared batch lead: show this one immediately without releasing the
+      // lead's claim on the camera once it finishes.
+      set(focusItemAtom, item)
+    } else {
+      set(focusArrivalAtom, item)
+    }
     return
   }
 
+  const dx = shown.width - existing.width
+  const dy = shown.height - existing.height
   const next: CanvasItem = {
     ...shown,
     id: existing.id,
     createdAt: existing.createdAt,
     x: existing.x,
-    y: existing.y,
+    // Keep the vertical centre fixed as a placeholder grows to its real height,
+    // so it stays on the shared eye line (y = 0) or wherever the user dragged it.
+    y: existing.y - dy / 2,
     pageStyle,
   }
-  set(
-    itemsAtom,
-    items.map((item) => (item.id === viz.id ? next : item)),
-  )
+  const oldRightEdge = existing.x + existing.width
+  const updated = items.map((item) => (item.id === viz.id ? next : item))
+  set(itemsAtom, shiftRightOf(updated, viz.id, oldRightEdge, dx))
+  if (dx !== 0) {
+    const spots = get(vizSpotsAtom)
+    let spotsChanged = false
+    const shiftedSpots = new Map(spots)
+    for (const [id, spot] of spots) {
+      if (spot.x >= oldRightEdge - 0.5) {
+        shiftedSpots.set(id, { ...spot, x: spot.x + dx })
+        spotsChanged = true
+      }
+    }
+    if (spotsChanged) set(vizSpotsAtom, shiftedSpots)
+  }
   // A planned layout or a finished drawing is a different size from the
-  // placeholder it replaces, so the stored `w`/`h` are now wrong.
-  if (next.width !== existing.width || next.height !== existing.height) {
+  // placeholder it replaces, so the stored `w`/`h` (and any shifted neighbours)
+  // are now wrong.
+  if (dx !== 0 || dy !== 0) {
     set(layoutDirtyAtom, 'auto')
   }
   const changed = next.kind === 'svg'
@@ -452,11 +649,21 @@ export const removeVizAtom = atom(null, (get, set, vizId: string) => {
     remaining.delete(vizId)
     set(vizPageStylesAtom, remaining)
   }
+  const orders = get(previewOrdersAtom)
+  if (orders.has(vizId)) {
+    const remaining = new Map(orders)
+    remaining.delete(vizId)
+    set(previewOrdersAtom, remaining)
+  }
   const spots = get(vizSpotsAtom)
   if (spots.has(vizId)) {
     const remaining = new Map(spots)
     remaining.delete(vizId)
     set(vizSpotsAtom, remaining)
+  }
+  const previews = get(previewsAtom)
+  if (previews.some((preview) => preview.id === vizId)) {
+    set(previewsAtom, previews.filter((preview) => preview.id !== vizId))
   }
   const items = get(itemsAtom)
   if (items.some((item) => item.id === vizId)) {

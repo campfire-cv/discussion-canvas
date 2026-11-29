@@ -82,21 +82,53 @@ export function viewportAt(
 }
 
 /** Padding left around a fitted rect, as a fraction of the view's short side. */
-const FIT_PADDING = 0.08
+const FIT_PADDING_X = 0.08
+const FIT_PADDING_Y = 0.104
 
 /**
  * The viewport that centres `rect` and fits it to the view: a wide rect ends up
  * at full width, a tall one at full height, whichever runs out first, less
- * `FIT_PADDING` of breathing room on every side.
+ * `FIT_PADDING_X` horizontally and `FIT_PADDING_Y` vertically of breathing room
+ * on each side.
  */
 export function fitTo(rect: WorldRect, view: ViewSize): Viewport {
-  const pad = Math.min(view.width, view.height) * FIT_PADDING
+  const shortSide = Math.min(view.width, view.height)
+  const padX = shortSide * FIT_PADDING_X
+  const padY = shortSide * FIT_PADDING_Y
   const scale = clampScale(
     Math.min(
-      (view.width - pad * 2) / rect.width,
-      (view.height - pad * 2) / rect.height,
+      (view.width - padX * 2) / rect.width,
+      (view.height - padY * 2) / rect.height,
     ),
   )
   const centre = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
   return viewportAt(centre, scale, view)
+}
+
+/** Smallest rect enclosing both `a` and `b`. */
+export function unionRect(a: WorldRect, b: WorldRect): WorldRect {
+  const x = Math.min(a.x, b.x)
+  const y = Math.min(a.y, b.y)
+  const right = Math.max(a.x + a.width, b.x + b.width)
+  const bottom = Math.max(a.y + a.height, b.y + b.height)
+  return { x, y, width: right - x, height: bottom - y }
+}
+
+/** True when `rect` sits wholly inside the visible viewport (less a margin). */
+export function isRectInView(
+  rect: WorldRect,
+  vp: Viewport,
+  view: ViewSize,
+  margin = 24,
+): boolean {
+  const left = rect.x * vp.scale + vp.x
+  const top = rect.y * vp.scale + vp.y
+  const right = (rect.x + rect.width) * vp.scale + vp.x
+  const bottom = (rect.y + rect.height) * vp.scale + vp.y
+  return (
+    left >= margin &&
+    top >= margin &&
+    right <= view.width - margin &&
+    bottom <= view.height - margin
+  )
 }

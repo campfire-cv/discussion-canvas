@@ -6,6 +6,7 @@ import {
   commitMoveAtom,
   itemsAtom,
   moveItemAtom,
+  previewsAtom,
   raiseItemAtom,
 } from './canvas/atoms'
 import { InfiniteCanvas } from './canvas/InfiniteCanvas'
@@ -26,6 +27,7 @@ function App() {
   // stable, so the handlers need no `useCallback`. The canvas starts empty and
   // only the server puts anything on it.
   const items = useAtomValue(itemsAtom)
+  const previews = useAtomValue(previewsAtom)
   const topicTitle = useAtomValue(activeTopicTitleAtom)
   const moveItem = useSetAtom(moveItemAtom)
   const commitMove = useSetAtom(commitMoveAtom)
@@ -36,7 +38,8 @@ function App() {
   // lasts the title keeps the middle of the page and the canvas waits behind
   // it — see `titleMomentAtom`.
   const titleHasThePage = useTitleMoment()
-  const docked = items.length > 0 && !titleHasThePage
+  const hasContent = items.length > 0 || previews.length > 0
+  const docked = hasContent && !titleHasThePage
 
   // Opens (or reopens) the canvas session and its WebSocket. `socket` is only
   // non-null once it is open, which is what gates the microphone below.
@@ -77,7 +80,7 @@ function App() {
         onMoveItem={moveItem}
         onMoveItemEnd={commitMove}
         onDragStart={raiseItem}
-        veiled={titleHasThePage && items.length > 0}
+        veiled={titleHasThePage && hasContent}
       />
       {/* Bottom-right hot corner: every viz at once, in a grid. */}
       <VizOverview />

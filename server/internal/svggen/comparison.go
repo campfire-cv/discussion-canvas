@@ -190,7 +190,7 @@ func comparisonResult(req Request, comparison Comparison, icons []Result, width,
 	var out strings.Builder
 	fmt.Fprintf(&out, `<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d" role="img" aria-labelledby="comparison-title comparison-desc">`, width, height, width, height)
 	fmt.Fprintf(&out, `<title id="comparison-title">%s</title><desc id="comparison-desc">%s</desc>`, esc(req.Title), esc(altText))
-	out.WriteString(`<rect width="100%" height="100%" rx="12" fill="#f9faf7"/><g font-family="system-ui, sans-serif">`)
+	out.WriteString(`<rect width="100%" height="100%" rx="20" fill="#f9faf7"/><g font-family="system-ui, sans-serif">`)
 	out.WriteString(contents)
 	out.WriteString(`</g></svg>`)
 	sources := make([]string, 0, len(req.Findings))

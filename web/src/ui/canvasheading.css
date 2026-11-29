@@ -10,11 +10,11 @@
   left: 1.75rem;
   margin: 0;
   width: max-content;
+  font-family: "Geist Variable", var(--font-sans);
   font-size: 2.2rem;
-  font-weight: 400;
-  letter-spacing: 0.04em;
+  font-weight: 300;
   line-height: 1.1;
-  color: color-mix(in srgb, currentColor 50%, transparent);
+  color: color-mix(in srgb, currentColor 60%, transparent);
   pointer-events: none;
   /* Quicker than the title's flight below, and starting at the same moment:
      the corner is empty by the time the title gets there, so the two are a

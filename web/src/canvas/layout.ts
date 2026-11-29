@@ -1,5 +1,6 @@
 import type { VizPlacement } from '../ws/protocol'
 import type { CanvasItem } from './types'
+import type { WorldRect } from './viewport'
 
 /**
  * Auto-placement: where a newly arrived SVG goes before anyone drags it.
@@ -16,6 +17,55 @@ import type { CanvasItem } from './types'
 
 /** World px between an item and the next one along. */
 const GAP = 160
+
+/** Nominal world dimensions of the stacked preview pills (matches `.canvas-previews`). */
+export const PREVIEW_WIDTH = 300
+const PREVIEW_PILL_HEIGHT = 38
+const PREVIEW_STACK_GAP = 36
+const PREVIEW_CAPTION_HEIGHT = 20
+const PREVIEW_OFFSET_X = 48
+const PREVIEW_OFFSET_Y = 24
+
+/**
+ * Where the preview stack sits in world coordinates, and the box it occupies.
+ *
+ * - Empty canvas (`items.length === 0`): centred horizontally around x = 0 and
+ *   anchored slightly above y = 0 so 1–3 stacked pills straddle the centre
+ *   without shifting earlier pills as new ones arrive underneath.
+ * - Otherwise: to the right of the currently focused viz (falling back to the
+ *   newest viz if focus is unset).
+ */
+export function previewStackRect(
+  items: readonly CanvasItem[],
+  focusedId: string | null,
+  previewCount: number,
+): WorldRect {
+  const count = Math.max(1, previewCount)
+  const height =
+    count * PREVIEW_PILL_HEIGHT +
+    (count - 1) * PREVIEW_STACK_GAP +
+    PREVIEW_CAPTION_HEIGHT
+
+  if (items.length === 0) {
+    return {
+      x: -PREVIEW_WIDTH / 2,
+      y: -72,
+      width: PREVIEW_WIDTH,
+      height,
+    }
+  }
+
+  const anchor =
+    (focusedId ? items.find((item) => item.id === focusedId) : undefined) ??
+    items.reduce((best, item) => (item.createdAt >= best.createdAt ? item : best))
+
+  return {
+    x: anchor.x + anchor.width + PREVIEW_OFFSET_X,
+    y: anchor.y + PREVIEW_OFFSET_Y,
+    width: PREVIEW_WIDTH,
+    height,
+  }
+}
 
 /**
  * Puts a new item past the right edge of everything already placed.
@@ -39,6 +89,28 @@ export function placeRightOf(
     // Centred on y = 0, so tall and wide SVGs still share one eye line.
     y: -size.height / 2,
   }
+}
+
+/**
+ * Shifts every item to the right of a resized item's previous right edge by
+ * `dx`, so a card growing (or shrinking) in place keeps the same gap to its
+ * neighbours instead of colliding with them.
+ *
+ * The resized item keeps its own left edge (`x`), and anything to its left or
+ * stacked directly above/below it stays put.
+ */
+export function shiftRightOf(
+  items: readonly CanvasItem[],
+  resizedId: string,
+  oldRightEdge: number,
+  dx: number,
+): CanvasItem[] {
+  if (dx === 0) return items.slice()
+  return items.map((item) =>
+    item.id !== resizedId && item.x >= oldRightEdge - 0.5
+      ? { ...item, x: item.x + dx }
+      : item,
+  )
 }
 
 /**

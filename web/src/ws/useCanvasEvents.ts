@@ -6,10 +6,12 @@ import {
   focusVizAtom,
   removeVizAtom,
   setActiveTopicAtom,
+  setAgentStatusAtom,
   upsertVizAtom,
 } from '../canvas/atoms'
 import { CLIENT_ID } from './clientId'
 import type {
+  AgentStatusPayload,
   CanvasSnapshot,
   ErrorPayload,
   LayoutUpdatedPayload,
@@ -37,6 +39,7 @@ import type {
 export function useCanvasEvents(socket: WebSocket | null): void {
   const applySnapshot = useSetAtom(applySnapshotAtom)
   const setActiveTopic = useSetAtom(setActiveTopicAtom)
+  const setAgentStatus = useSetAtom(setAgentStatusAtom)
   const upsertViz = useSetAtom(upsertVizAtom)
   const removeViz = useSetAtom(removeVizAtom)
   const focusViz = useSetAtom(focusVizAtom)
@@ -99,13 +102,16 @@ export function useCanvasEvents(socket: WebSocket | null): void {
           applyLayout(layout)
           break
         }
+        case 'agent.status':
+          setAgentStatus((event.payload as AgentStatusPayload).status)
+          break
         case 'error': {
           const err = event.payload as ErrorPayload
           console.warn(`[ws] server error: ${err.code} — ${err.message}`)
           break
         }
         default:
-          // transcript, topic.updated, agent.*, asset.*, pong: nothing on the
+          // transcript, topic.updated, agent.say, asset.*, pong: nothing on the
           // canvas depends on them yet.
           break
       }
@@ -113,5 +119,5 @@ export function useCanvasEvents(socket: WebSocket | null): void {
 
     socket.addEventListener('message', onMessage)
     return () => socket.removeEventListener('message', onMessage)
-  }, [socket, applySnapshot, setActiveTopic, upsertViz, removeViz, focusViz, applyLayout])
+  }, [socket, applySnapshot, setActiveTopic, setAgentStatus, upsertViz, removeViz, focusViz, applyLayout])
 }

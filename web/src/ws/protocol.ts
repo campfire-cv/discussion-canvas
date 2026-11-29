@@ -186,6 +186,7 @@ export type LayoutUpdatedPayload = {
   client_id: string | null
 }
 export type ErrorPayload = { code: string; message: string; retryable?: boolean }
+export type AgentStatusPayload = { status: string; detail?: string }
 export type ReplayStatusPayload = { state: 'playing' | 'finished' | 'stopped'; completed: number; total: number }
 
 /** Client → server messages. Audio frames go as binary, not as JSON. */
