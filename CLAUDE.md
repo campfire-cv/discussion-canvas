@@ -36,6 +36,14 @@ visualization has a stable id so the agent can later focus, update, replace or r
     session (kept 60 s after the last client leaves), one mic owner per session (a reconnect with
     the same `audio.start` `mic_id` takes its stream over), audio → `Loop.StartListening`.
     Browser side: `web/src/audio/mic.ts` buffers ≤ 10 s while the socket is down; `attach(newWs)` resumes.
+    Documents: `POST /api/sessions/{id}/documents` (`api/documents.go`, multipart `file` + `note`)
+    takes a dropped file — PDF/images go to the model as attachments, `.docx`/text formats are
+    extracted to text — records it as a session context entry (`canvas.DocumentRef`, status
+    reading → ready/failed, `document.updated` events) and calls `Live.ReadDocument`. The loop
+    (`agent/document.go`) runs a document turn ahead of pending speech: a no-tools summary call
+    (`prompts/document-summary.md`; the summary becomes the entry's text, so later turns see it under
+    Session context — the bytes are not kept) in parallel with an agent turn whose prompt holds the
+    document and asks for 2–8 slides (`DocumentTurnTimeout`, default 2 min).
     Sessions: `GET /api/sessions` lists canvases newest first (`nonempty=true` leaves out the ones
     with no topics and no viz), `DELETE /api/sessions/{id}` removes one with everything on it
     (children first, then the session doc, on a context detached from the request; stops its live
@@ -107,7 +115,8 @@ Agent behaviour rules live in the system prompt, `server/prompts/system.md`.
 All LLM prompts are Markdown files in `server/prompts/`, embedded via `go:embed` (package `prompts`).
 Edit the `.md` files; never inline prompt text in Go.
 - `system.md` — agent loop system prompt (when/how to act, tool usage rules)
-- `turn.md` — per-turn input (`text/template`, data = `prompts.Turn`): context, canvas state, transcript
+- `turn.md` — per-turn input (`text/template`, data = `prompts.Turn`): context, canvas state, transcript; a dropped document on its turn
+- `document-summary.md` — reads and summarises a dropped document (`text/template`, data = `prompts.Document`)
 - `svggen.md` — generator prompt (`text/template`, data = `prompts.SVGGen`): subject, art direction, data, and research
 - `svg-composition.md` — Gemini planning rules for illustrated SVG comparisons
 - `infographic.md` — Gemini planning rules for D3 layouts and F13 icon prompts
@@ -258,7 +267,7 @@ and must be ignored for gap detection.
 
 - Server → client: `canvas.snapshot`, `transcript` (partial/final), `transcript.replay.status`, `topic.set`, `topic.updated`,
   `viz.created|updated|replaced|removed|focus`, `layout.updated`, `asset.created|deleted`, `agent.status`,
-  `agent.say`, `error`, `pong`.
+  `agent.say`, `document.updated`, `error`, `pong`.
 - Client → server: binary PCM16 audio frames, `audio.start`, `audio.stop`, `transcript.replay.start {script}`,
   `transcript.replay.stop`, `user.focus {viz_id}`,
   `layout.update {placements, reason, client_id}`, `snapshot.request`, `ping`.

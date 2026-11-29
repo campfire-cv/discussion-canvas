@@ -1,5 +1,18 @@
 {{/* Per-turn input for the agent loop. Rendered with text/template; see prompts.Turn. */ -}}
-## Session context
+{{with .Document}}## Document dropped on the canvas
+A participant just dropped "{{.Name}}" ({{.MIMEType}}) onto the canvas to discuss it.{{if .Note}}
+Their note: {{.Note}}{{end}}
+This turn is for that document: read it and open the discussion with **2 to 8 slides** — follow
+"Documents dropped on the canvas" in your instructions.
+{{if .Text}}
+<document name="{{.Name}}">
+{{.Text}}
+</document>{{if .Truncated}}
+(The document was longer; the rest was cut off.){{end}}
+{{else}}
+The document is attached to this message.
+{{end}}
+{{end}}## Session context
 {{if .Context}}{{.Context}}{{else}}(none — blank canvas){{end}}
 
 ## Canvas state

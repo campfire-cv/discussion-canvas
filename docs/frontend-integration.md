@@ -21,6 +21,7 @@ GET  /api/sessions/{id}/assets/{assetId}/content                 each image asse
 | `GET /api/sessions/{id}` | Reopen a canvas (route on the id; e.g. `/c/{id}`). `404` if unknown. |
 | `GET /api/sessions?limit=20&cursor=&nonempty=` | Earlier canvases, newest first → `{ items: SessionSummary[], next_cursor }` (`null` on the last page). Client: `listSessions()` in `web/src/session/api.ts`. Open one = `GET /api/sessions/{id}` + WS. Untitled canvases take their first topic's title. `nonempty=true` leaves out canvases with no topics and no visualizations — the session rail asks for it, since every page load creates one. |
 | `GET /api/sessions/{id}/canvas` | Full snapshot (same payload as `canvas.snapshot`), for resync. |
+| `POST /api/sessions/{id}/documents` | Drag-and-drop a file onto the canvas: `multipart/form-data` with `file` (+ optional `note`). PDF, images (PNG/JPEG/WebP), `.docx`, text, Markdown, CSV/TSV, JSON, HTML, `.vtt`/`.srt`; ≤ 15 MB. `202` → `Document` (`id` `d_…`, `name`, `mime_type`, `size_bytes`, `status:"reading"`). The agent then summarises it and opens the discussion with 2–8 slides (ordinary `viz.*` events; the first gets `viz.focus`). Progress arrives as `document.updated`. Errors: `413 too_large`, `415 unsupported_document`, `409 session_ended`. `GET` on the same path lists the session's documents. |
 | `DELETE /api/sessions/{id}` | Delete a canvas and everything on it (topics, visualizations, layout, transcript, events, assets and their bytes). `204`, `404` if unknown. Not undoable. Stops the session's agent loop and audio, and clients still on its WebSocket go quiet until they reload. Client: `deleteSession()` in `web/src/session/api.ts`, from the × in the session rail. |
 
 Errors: `{ "error": { "code", "message" } }` with 400 / 404 / 409.
@@ -49,7 +50,8 @@ on a jump, send `{"type":"snapshot.request"}`. After a disconnect, reconnect wit
 | `viz.removed` | Remove the card. |
 | `viz.focus` | Scroll/zoom to the viz. Also sent once per turn that launched several visualizations, naming the batch's lead (the first the agent asked for). The viz may still be `generating`: hold the request in a one-slot queue, honour it on that viz's first picture, and let it outrank the other pictures arriving meanwhile. Drop the held request if the viz is removed or fails with nothing drawn. `highlight` is unused — see `api/openapi.yaml`. |
 | `layout.updated` | Apply placements; skip if `client_id` is yours. |
-| `agent.status` | Show `thinking` / `researching` / `visualizing` / `idle` (+ `detail`). |
+| `agent.status` | Show `thinking` / `researching` / `visualizing` / `idle` (+ `detail`, e.g. `reading notes.pdf` during a document turn). |
+| `document.updated` | A dropped document: `{ document }` with `status` `reading` → `ready` (+ Markdown `summary`) or `failed` (+ `status_detail`). Same `id` each time; also in `Session.context[].document`. |
 | `error` | Show `message`. Codes include `audio_busy`, `audio_not_started`, `audio_format`, `stt_unavailable`, `replay_invalid`, `replay_busy`, `replay_failed`, `unknown_viz`, `invalid_message`, `agent_failed`. |
 | `pong` | Reply to your `ping`. |
 

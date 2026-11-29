@@ -207,6 +207,88 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/sessions/{sessionId}/documents:
+    parameters:
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      tags: [sessions]
+      operationId: listDocuments
+      summary: Documents dropped on this canvas, in the order they were added
+      responses:
+        "200":
+          description: The session's documents
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Document" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [sessions]
+      operationId: uploadDocument
+      summary: Drop a document on the canvas (meeting notes, an agenda, a report)
+      description: |
+        The agent reads the document in a turn of its own, started at once (ahead of pending speech,
+        no debounce):
+        - one model call reads and **summarises** it. The summary is kept on the session (the
+          document's context entry, `Document.summary`) so later turns know the document; the file
+          itself is not stored.
+        - in parallel, an agent turn with the whole document in its input opens the discussion with
+          **2–8 slides** (`start_page` + drawing tools), which arrive as the usual `viz.*` events.
+          With more than one slide the first gets `viz.focus`.
+
+        Progress: `document.updated` with `status: reading` as the upload is accepted, then `ready`
+        (with `summary`) or `failed` (with `status_detail`); `agent.status` reads
+        `thinking` / `reading <name>` while the turn plans.
+
+        Formats: PDF and images (PNG, JPEG, WebP) are given to the model as files; Word (`.docx`),
+        plain text, Markdown, CSV/TSV, JSON, HTML and subtitles (`.vtt`, `.srt`) are converted to
+        text (UTF-8; cut at 120 000 characters). The type is taken from the file extension, else
+        the part's `Content-Type`. At most 15 MB.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: The document. Its file name becomes `Document.name`.
+                note:
+                  type: string
+                  maxLength: 2000
+                  description: Optional words from the person dropping it ("decide the Q3 budget").
+      responses:
+        "202":
+          description: Accepted; the agent is reading it
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Document" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The session has ended (`session_ended`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413":
+          description: The file is larger than 15 MB (`too_large`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "415":
+          description: Unsupported or unreadable file (`unsupported_document`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   /api/sessions/{sessionId}/canvas:
     parameters:
       - $ref: "#/components/parameters/SessionId"
@@ -722,7 +804,9 @@ components:
           properties:
             context:
               type: array
-              description: Context entries in the order they were added.
+              description: |
+                Context entries in the order they were added. An entry made by a document upload
+                carries `document`, and its `text` is the agent's summary once the document is read.
               items:
                 allOf:
                   - $ref: "#/components/schemas/SessionContext"
@@ -730,10 +814,45 @@ components:
                     required: [added_at]
                     properties:
                       added_at: { $ref: "#/components/schemas/Timestamp" }
+                      document: { $ref: "#/components/schemas/DocumentRef" }
             ws_url:
               type: string
               description: Relative WebSocket URL for this session.
               examples: ["/ws/sessions/s_8f2kq1"]
+
+    # ---------- documents ----------
+    DocumentIdValue: { type: string, pattern: "^d_[A-Za-z0-9]+$", examples: ["d_4hT9pQ2mZx"] }
+
+    DocumentStatus:
+      type: string
+      enum: [reading, ready, failed]
+      description: |
+        `reading`: the agent is reading it. `ready`: read, `summary` set. `failed`: could not be read
+        (`status_detail` says why); a document left `reading` by a server restart shows as failed.
+
+    DocumentRef:
+      type: object
+      description: A file dropped on the canvas. The bytes are not kept.
+      required: [id, name, mime_type, size_bytes, status]
+      properties:
+        id: { $ref: "#/components/schemas/DocumentIdValue" }
+        name: { type: string, maxLength: 200, examples: ["standup-notes.md"] }
+        mime_type: { type: string, examples: ["application/pdf", "text/markdown"] }
+        size_bytes: { type: integer, minimum: 1 }
+        note: { type: string, maxLength: 2000 }
+        status: { $ref: "#/components/schemas/DocumentStatus" }
+        status_detail: { type: string }
+
+    Document:
+      allOf:
+        - $ref: "#/components/schemas/DocumentRef"
+        - type: object
+          required: [added_at]
+          properties:
+            summary:
+              type: string
+              description: The agent's Markdown summary (key points, figures, open questions); set when `ready`.
+            added_at: { $ref: "#/components/schemas/Timestamp" }
 
     # ---------- canvas ----------
     AgentStatus:
@@ -1320,6 +1439,7 @@ components:
         - $ref: "#/components/schemas/AssetDeletedEvent"
         - $ref: "#/components/schemas/AgentStatusEvent"
         - $ref: "#/components/schemas/AgentSayEvent"
+        - $ref: "#/components/schemas/DocumentUpdatedEvent"
         - $ref: "#/components/schemas/ErrorEvent"
         - $ref: "#/components/schemas/PongEvent"
       discriminator:
@@ -1341,6 +1461,7 @@ components:
           asset.deleted: "#/components/schemas/AssetDeletedEvent"
           agent.status: "#/components/schemas/AgentStatusEvent"
           agent.say: "#/components/schemas/AgentSayEvent"
+          document.updated: "#/components/schemas/DocumentUpdatedEvent"
           error: "#/components/schemas/ErrorEvent"
           pong: "#/components/schemas/PongEvent"
 
@@ -1623,6 +1744,23 @@ components:
                 audio_url:
                   type: string
                   description: Relative URL of synthesized speech, if TTS is enabled.
+
+    DocumentUpdatedEvent:
+      allOf:
+        - $ref: "#/components/schemas/EventEnvelope"
+        - type: object
+          required: [type, payload]
+          description: |
+            A document dropped on the canvas (`POST /api/sessions/{id}/documents`) was added
+            (`status: reading`) or read (`ready` with `summary`, or `failed`). Persisted and replayed;
+            the current state of every document is also in `Session.context`.
+          properties:
+            type: { type: string, const: document.updated }
+            payload:
+              type: object
+              required: [document]
+              properties:
+                document: { $ref: "#/components/schemas/Document" }
 
     ErrorEvent:
       allOf:

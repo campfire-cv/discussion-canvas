@@ -103,6 +103,8 @@ func NewEngine(ctx context.Context, st Store, sessionID string) (*Engine, error)
 		return nil, fmt.Errorf("canvas load events %s: %w", sessionID, err)
 	}
 
+	failInterruptedDocuments(sess)
+
 	var loadedLayout CanvasLayout
 	if layout != nil {
 		loadedLayout = *layout

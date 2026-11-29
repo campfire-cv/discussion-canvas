@@ -39,6 +39,8 @@ type Config struct {
 	MinWords      int
 	MaxSteps      int
 	TurnTimeout   time.Duration
+	// DocumentTurnTimeout bounds a dropped document's turn (0 = DefaultDocumentTurnTimeout).
+	DocumentTurnTimeout time.Duration
 	// TranscriptLines optionally limits the timeline to the last N segments (0 = whole conversation).
 	TranscriptLines int
 	// TranscriptChars caps the timeline size (0 = DefaultTranscriptChars).
@@ -72,6 +74,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.TurnTimeout <= 0 {
 		c.TurnTimeout = DefaultTurnTimeout
+	}
+	if c.DocumentTurnTimeout <= 0 {
+		c.DocumentTurnTimeout = DefaultDocumentTurnTimeout
 	}
 	if c.TranscriptChars <= 0 {
 		c.TranscriptChars = DefaultTranscriptChars
@@ -113,6 +118,7 @@ type Loop struct {
 	turnReady     bool
 	inFlight      bool
 	seenSeq       int64
+	docs          []queuedDocument // dropped documents waiting for their turn
 
 	// For TurnStats: what is pending and since when.
 	trigger        string
@@ -150,6 +156,12 @@ func (l *Loop) Close() {
 	l.cond.Broadcast()
 	l.mu.Unlock()
 	<-l.done
+	l.mu.Lock()
+	for _, d := range l.docs {
+		close(d.done)
+	}
+	l.docs = nil
+	l.mu.Unlock()
 }
 
 // OnSegment handles an incoming transcript segment. Partials are ignored;
@@ -255,7 +267,7 @@ func (l *Loop) WaitIdle(ctx context.Context) error {
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for (l.inFlight || (l.turnReady && l.pendingEvents > 0)) && l.ctx.Err() == nil {
+	for (l.inFlight || (l.turnReady && l.pendingEvents > 0) || len(l.docs) > 0) && l.ctx.Err() == nil {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -294,12 +306,17 @@ func (l *Loop) run() {
 	defer close(l.done)
 	for {
 		l.mu.Lock()
-		for !(l.turnReady && l.pendingEvents > 0) && l.ctx.Err() == nil {
+		for !(l.turnReady && l.pendingEvents > 0) && len(l.docs) == 0 && l.ctx.Err() == nil {
 			l.cond.Wait()
 		}
 		if l.ctx.Err() != nil {
 			l.mu.Unlock()
 			return
+		}
+		if len(l.docs) > 0 {
+			// A dropped document goes first; pending speech keeps its own turn.
+			l.runDocumentLocked()
+			continue
 		}
 		l.turnReady = false
 		l.pendingEvents = 0
@@ -334,8 +351,41 @@ func (l *Loop) run() {
 	}
 }
 
+// runDocumentLocked takes the next queued document and runs its turn. Called
+// with l.mu held; returns with it released.
+func (l *Loop) runDocumentLocked() {
+	q := l.docs[0]
+	l.docs = l.docs[1:]
+	l.inFlight = true
+	seenSeq := l.seenSeq
+	l.mu.Unlock()
+	defer close(q.done)
+
+	stats := TurnStats{Trigger: "document", Inputs: map[string]int{"document": 1}, Start: time.Now()}
+	newSeenSeq := l.executeDocumentTurn(q.doc, seenSeq, &stats)
+	l.finishStats(&stats)
+
+	l.mu.Lock()
+	if newSeenSeq > l.seenSeq {
+		l.seenSeq = newSeenSeq
+	}
+	l.inFlight = false
+	l.cond.Broadcast()
+	l.mu.Unlock()
+}
+
 func (l *Loop) executeTurn(seenSeq int64, stats *TurnStats) int64 {
-	turnCtx, cancel := context.WithTimeout(l.ctx, l.cfg.TurnTimeout)
+	return l.executeTurnWith(seenSeq, stats, nil)
+}
+
+// executeTurnWith runs one agent turn; doc, when set, is a dropped document
+// the turn answers (in the prompt, attached if the model reads it natively).
+func (l *Loop) executeTurnWith(seenSeq int64, stats *TurnStats, doc *Document) int64 {
+	timeout := l.cfg.TurnTimeout
+	if doc != nil {
+		timeout = l.cfg.DocumentTurnTimeout
+	}
+	turnCtx, cancel := context.WithTimeout(l.ctx, timeout)
 	defer cancel()
 
 	// Ensure status returns to idle when the turn ends (unless session is closing).
@@ -360,11 +410,20 @@ func (l *Loop) executeTurn(seenSeq int64, stats *TurnStats) int64 {
 		}
 	}()
 
-	if err := l.engine.SetAgentStatus(turnCtx, canvas.AgentThinking, ""); err != nil {
+	detail := ""
+	if doc != nil {
+		detail = "reading " + doc.Name
+	}
+	if err := l.engine.SetAgentStatus(turnCtx, canvas.AgentThinking, detail); err != nil {
 		l.cfg.Logger.Warn("failed to set thinking status", "error", err)
 	}
 
 	turnData, maxSegSeq := l.buildTurnPromptData(seenSeq)
+	var attachments []Attachment
+	if doc != nil {
+		turnData.Document = doc.promptData()
+		attachments = doc.attachments()
+	}
 	userPrompt, err := prompts.RenderTurn(turnData)
 	if err != nil {
 		l.cfg.Logger.Error("failed to render turn prompt", "error", err)
@@ -375,8 +434,9 @@ func (l *Loop) executeTurn(seenSeq int64, stats *TurnStats) int64 {
 
 	systemPrompt := prompts.System()
 	history := []Message{{
-		Role: RoleUser,
-		Text: userPrompt,
+		Role:        RoleUser,
+		Text:        userPrompt,
+		Attachments: attachments,
 	}}
 	sessionID := l.engine.Session().ID
 	toolDefs := l.tools.Tools()
@@ -454,6 +514,12 @@ func (l *Loop) buildTurnPromptData(seenSeq int64) (prompts.Turn, int64) {
 
 	var ctxParts []string
 	for _, entry := range sess.Context {
+		if entry.Document != nil {
+			if ln := documentContextLine(entry); ln != "" {
+				ctxParts = append(ctxParts, ln)
+			}
+			continue
+		}
 		if t := strings.TrimSpace(entry.Text); t != "" {
 			ctxParts = append(ctxParts, t)
 		}

@@ -19,11 +19,12 @@ var (
 	assetRe   = regexp.MustCompile(`^a_[A-Za-z0-9]+$`)
 )
 
-func NewSession() string { return "s_" + randomBase62(randLen) }
-func NewTopic() string   { return "t_" + randomBase62(randLen) }
-func NewViz() string     { return "v_" + randomBase62(randLen) }
-func NewAsset() string   { return "a_" + randomBase62(randLen) }
-func NewSegment() string { return "seg_" + randomBase62(randLen) }
+func NewSession() string  { return "s_" + randomBase62(randLen) }
+func NewTopic() string    { return "t_" + randomBase62(randLen) }
+func NewViz() string      { return "v_" + randomBase62(randLen) }
+func NewAsset() string    { return "a_" + randomBase62(randLen) }
+func NewSegment() string  { return "seg_" + randomBase62(randLen) }
+func NewDocument() string { return "d_" + randomBase62(randLen) }
 
 func ValidSession(s string) bool { return sessionRe.MatchString(s) }
 func ValidTopic(s string) bool   { return topicRe.MatchString(s) }

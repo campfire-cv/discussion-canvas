@@ -191,7 +191,16 @@ func toGenAIContents(history []Message) ([]*genai.Content, error) {
 		}
 		switch m.Role {
 		case RoleUser:
-			out = append(out, genai.NewContentFromText(m.Text, genai.RoleUser))
+			if len(m.Attachments) == 0 {
+				out = append(out, genai.NewContentFromText(m.Text, genai.RoleUser))
+				break
+			}
+			parts := make([]*genai.Part, 0, len(m.Attachments)+1)
+			for _, a := range m.Attachments {
+				parts = append(parts, genai.NewPartFromBytes(a.Data, a.MIMEType))
+			}
+			parts = append(parts, genai.NewPartFromText(m.Text))
+			out = append(out, genai.NewContentFromParts(parts, genai.RoleUser))
 		case RoleModel:
 			var parts []*genai.Part
 			if m.Text != "" {

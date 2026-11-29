@@ -31,9 +31,30 @@ type Turn struct {
 	Topics         []TopicLine
 	Visualizations []VizLine
 	UserFocus      string
-	Research       []TopicContext // context files for the topics in play (active, user-focused)
-	Earlier        []string       // conversation timeline already seen (transcript + canvas changes)
-	New            []string       // timeline lines since the last turn
+	// Document is set on the turn that answers a dropped document.
+	Document *Document
+	Research []TopicContext // context files for the topics in play (active, user-focused)
+	Earlier  []string       // conversation timeline already seen (transcript + canvas changes)
+	New      []string       // timeline lines since the last turn
+}
+
+// Document is a document the user dropped on the canvas, as the model reads
+// it: extracted Text, or (Text empty) the file attached to the message.
+type Document struct {
+	Name, MIMEType, Note string
+	Text                 string
+	Truncated            bool
+}
+
+var documentSummaryTmpl = template.Must(template.New("document-summary.md").Parse(mustRead("document-summary.md")))
+
+// RenderDocumentSummary renders the single message asking the model to read and summarise a document.
+func RenderDocumentSummary(d Document) (string, error) {
+	var b bytes.Buffer
+	if err := documentSummaryTmpl.Execute(&b, d); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(b.String()), nil
 }
 
 type TopicLine struct {

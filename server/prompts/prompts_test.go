@@ -121,3 +121,32 @@ func TestRenderSVGGen(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderDocumentSummary(t *testing.T) {
+	text, err := RenderDocumentSummary(Document{Name: "notes.md", MIMEType: "text/markdown", Note: "budget", Text: "Q3: 40k", Truncated: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"notes.md" (text/markdown)`, "budget", "<document>\nQ3: 40k\n</document>", "cut off", "Key points:"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("summary prompt lacks %q:\n%s", want, text)
+		}
+	}
+	attached, err := RenderDocumentSummary(Document{Name: "r.pdf", MIMEType: "application/pdf"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(attached, "attached to this message") || strings.Contains(attached, "<document>") {
+		t.Errorf("attached-file prompt:\n%s", attached)
+	}
+
+	turn, err := RenderTurn(Turn{Document: &Document{Name: "r.pdf", MIMEType: "application/pdf", Note: "discuss"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"## Document dropped on the canvas", `"r.pdf"`, "Their note: discuss", "2 to 8 slides", "attached to this message"} {
+		if !strings.Contains(turn, want) {
+			t.Errorf("turn prompt lacks %q:\n%s", want, turn)
+		}
+	}
+}

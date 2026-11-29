@@ -562,6 +562,10 @@ func cloneSession(s canvas.Session) canvas.Session {
 			URLs:    slices.Clone(c.URLs),
 			AddedAt: c.AddedAt.UTC().Truncate(time.Millisecond),
 		}
+		if c.Document != nil {
+			d := *c.Document
+			cp.Context[i].Document = &d
+		}
 	}
 	return cp
 }

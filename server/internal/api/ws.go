@@ -595,3 +595,18 @@ func (s *liveSession) stopAudio(clientID string) {
 	a.finish()
 	s.log.Info("audio stopped", "client_id", a.owner)
 }
+
+// ReadDocument hands a dropped document to the session's agent loop, starting
+// the loop if no client is connected. The session counts as live until the
+// document's turn has finished, so the loop isn't stopped under it.
+func (l *Live) ReadDocument(eng *canvas.Engine, doc agent.Document) {
+	s := l.acquire(eng)
+	done := s.loop.ReadDocument(doc)
+	go func() {
+		select {
+		case <-done:
+		case <-l.ctx.Done():
+		}
+		l.release(s)
+	}()
+}

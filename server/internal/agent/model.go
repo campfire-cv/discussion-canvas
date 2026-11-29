@@ -40,9 +40,17 @@ type Message struct {
 	Text        string
 	ToolCalls   []ToolCall
 	ToolResults []ToolResult
+	// Attachments are files sent with a user message (e.g. a dropped PDF).
+	Attachments []Attachment
 	// Raw preserves provider-specific model parts (e.g. Gemini thought signatures)
 	// within a multi-step turn.
 	Raw any
+}
+
+// Attachment is a file the model reads natively, sent inline with a message.
+type Attachment struct {
+	MIMEType string
+	Data     []byte
 }
 
 // Response is returned by Model.Generate.
@@ -174,9 +182,10 @@ func cloneHistory(h []Message) []Message {
 	out := make([]Message, len(h))
 	for i, m := range h {
 		cp := Message{
-			Role: m.Role,
-			Text: m.Text,
-			Raw:  m.Raw,
+			Role:        m.Role,
+			Text:        m.Text,
+			Raw:         m.Raw,
+			Attachments: slices.Clone(m.Attachments),
 		}
 		if len(m.ToolCalls) > 0 {
 			cp.ToolCalls = make([]ToolCall, len(m.ToolCalls))

@@ -24,6 +24,7 @@ export type ServerEventType =
   | 'asset.deleted'
   | 'agent.status'
   | 'agent.say'
+  | 'document.updated'
   | 'error'
   | 'pong'
 
@@ -42,6 +43,27 @@ export type ServerEvent = {
 }
 
 export type VizStatus = 'ready' | 'generating' | 'failed'
+
+export type DocumentStatus = 'reading' | 'ready' | 'failed'
+
+/**
+ * `Document` in `api/openapi.yaml`: a file dropped on the canvas
+ * (`POST /api/sessions/{id}/documents`), arriving in `document.updated`.
+ */
+export type CanvasDocument = {
+  id: string
+  name: string
+  mime_type: string
+  size_bytes: number
+  note?: string
+  status: DocumentStatus
+  status_detail?: string
+  /** The agent's Markdown summary; set once `status` is `ready`. */
+  summary?: string
+  added_at: string
+}
+
+export type DocumentUpdatedPayload = { document: CanvasDocument }
 
 export type Source = { url: string; title?: string }
 

@@ -74,11 +74,49 @@ type SessionContext struct {
 	URLs []string `json:"urls,omitempty" bson:"urls,omitempty"`
 }
 
-// ContextEntry is a timestamped SessionContext recorded on a Session.
+// ContextEntry is a timestamped SessionContext recorded on a Session. An
+// entry made by a document upload carries Document; its Text is the agent's
+// summary of the document once it has been read.
 type ContextEntry struct {
-	Text    string    `json:"text,omitempty" bson:"text,omitempty"`
-	URLs    []string  `json:"urls,omitempty" bson:"urls,omitempty"`
-	AddedAt time.Time `json:"added_at" bson:"added_at"`
+	Text     string       `json:"text,omitempty" bson:"text,omitempty"`
+	URLs     []string     `json:"urls,omitempty" bson:"urls,omitempty"`
+	AddedAt  time.Time    `json:"added_at" bson:"added_at"`
+	Document *DocumentRef `json:"document,omitempty" bson:"document,omitempty"`
+}
+
+// Document statuses matching DocumentStatus in api/openapi.yaml.
+const (
+	DocumentReading = "reading"
+	DocumentReady   = "ready"
+	DocumentFailed  = "failed"
+)
+
+// DocumentRef describes a file the user dropped onto the canvas. The bytes are
+// not kept: the agent reads them once, and the summary stays on the session.
+type DocumentRef struct {
+	ID           string `json:"id" bson:"id"`
+	Name         string `json:"name" bson:"name"`
+	MimeType     string `json:"mime_type" bson:"mime_type"`
+	SizeBytes    int64  `json:"size_bytes" bson:"size_bytes"`
+	Note         string `json:"note,omitempty" bson:"note,omitempty"`
+	Status       string `json:"status" bson:"status"`
+	StatusDetail string `json:"status_detail,omitempty" bson:"status_detail,omitempty"`
+}
+
+// Document matches Document in api/openapi.yaml: a document upload's ref with
+// its summary and when it was added.
+type Document struct {
+	DocumentRef
+	Summary string    `json:"summary,omitempty"`
+	AddedAt time.Time `json:"added_at"`
+}
+
+// AsDocument returns the entry as a Document, if it is one.
+func (c ContextEntry) AsDocument() (Document, bool) {
+	if c.Document == nil {
+		return Document{}, false
+	}
+	return Document{DocumentRef: *c.Document, Summary: c.Text, AddedAt: c.AddedAt}, true
 }
 
 // SessionSummary matches SessionSummary in api/openapi.yaml.

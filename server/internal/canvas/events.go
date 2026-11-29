@@ -23,6 +23,7 @@ const (
 	EventAssetDeleted   = "asset.deleted"
 	EventAgentStatus    = "agent.status"
 	EventAgentSay       = "agent.say"
+	EventDocument       = "document.updated"
 	EventError          = "error"
 	EventPong           = "pong"
 )
@@ -135,6 +136,12 @@ type AgentStatusPayload struct {
 type AgentSayPayload struct {
 	Text     string `json:"text"`
 	AudioURL string `json:"audio_url,omitempty"`
+}
+
+// DocumentPayload is the payload of document.updated: sent when a document is
+// added (status reading) and again when the agent has read it (ready/failed).
+type DocumentPayload struct {
+	Document Document `json:"document"`
 }
 
 type ErrorPayload struct {
