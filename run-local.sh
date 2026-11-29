@@ -126,14 +126,15 @@ fi
 # The web container keeps its node_modules in an anonymous volume (see web/Dockerfile),
 # and compose hands that volume to the recreated container — so --build alone installs
 # new dependencies into the image where Vite never sees them ("Failed to resolve import").
-# Renew it when the manifests change. -V touches anonymous volumes only; mongo-data and
+# Renew it when the manifests or web/Dockerfile change (a new USER, say, leaves the old
+# volume owned by someone Vite no longer runs as: EACCES on node_modules/.vite-temp). -V touches anonymous volumes only; mongo-data and
 # assets are named, so they are never affected. The stamp is gitignored via *.local.
 RENEW=()
 WEB_STAMP=.web-deps.local
 if [[ " ${SERVICES[*]} " == *" web "* ]]; then
-  deps=$(cat web/package.json web/package-lock.json 2>/dev/null | shasum | cut -d' ' -f1)
+  deps=$(cat web/package.json web/package-lock.json web/Dockerfile 2>/dev/null | shasum | cut -d' ' -f1)
   if [ "$deps" != "$(cat "$WEB_STAMP" 2>/dev/null)" ]; then
-    echo "→ web dependencies changed; reinstalling in the web container"
+    echo "→ web dependencies or image changed; reinstalling in the web container"
     RENEW=(-V)
   fi
 fi
