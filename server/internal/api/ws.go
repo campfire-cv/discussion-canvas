@@ -80,8 +80,9 @@ func (l *Live) Close() {
 // and timed replay — and forgets it, as deleting the session does. A nil
 // receiver is a no-op, so a server without the WebSocket can pass one.
 //
-// Clients still connected are not disconnected; they keep a socket onto a
-// session that no longer exists, and see nothing more until they reload.
+// Clients still connected are disconnected: the session is marked gone, which
+// ends each client's read and write loops and closes its socket, and no
+// further message from them is served.
 func (l *Live) Drop(sessionID string) {
 	if l == nil {
 		return
@@ -91,6 +92,7 @@ func (l *Live) Drop(sessionID string) {
 	delete(l.sessions, sessionID)
 	l.mu.Unlock()
 	if s != nil {
+		s.markGone()
 		s.shutdown()
 	}
 }
@@ -120,7 +122,26 @@ type liveSession struct {
 	idleTimer *time.Timer
 	audio     *audioStream // nil when nobody is streaming
 	replay    *transcriptReplay
+
+	gone     chan struct{} // closed when the session is deleted; clients must disconnect
+	goneOnce sync.Once
 }
+
+// markGone flags the session as deleted and wakes every connected client.
+func (s *liveSession) markGone() { s.goneOnce.Do(func() { close(s.gone) }) }
+
+// isGone reports whether the session has been deleted.
+func (s *liveSession) isGone() bool {
+	select {
+	case <-s.gone:
+		return true
+	default:
+		return false
+	}
+}
+
+// errSessionDeleted ends a client connection whose session was deleted.
+var errSessionDeleted = errors.New("session deleted")
 
 type audioStream struct {
 	owner   string // client id
@@ -141,7 +162,7 @@ func (l *Live) acquire(eng *canvas.Engine) *liveSession {
 	s := l.sessions[id]
 	if s == nil {
 		s = &liveSession{
-			id: id, eng: eng,
+			id: id, eng: eng, gone: make(chan struct{}),
 			loop: agent.NewLoop(l.ctx, eng, l.deps.Model, l.deps.Tools, l.deps.LoopConfig),
 			log:  l.deps.Logger.With("session_id", id),
 		}
@@ -245,8 +266,10 @@ func (l *Live) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.log = c.log.With("client_id", c.id)
 	err = c.serve(r.Context(), afterSeq)
 	sess.stopAudio(c.id)
-	switch websocket.CloseStatus(err) {
-	case websocket.StatusNormalClosure, websocket.StatusGoingAway:
+	switch {
+	case errors.Is(err, errSessionDeleted):
+		conn.Close(websocket.StatusPolicyViolation, "session deleted")
+	case websocket.CloseStatus(err) == websocket.StatusNormalClosure, websocket.CloseStatus(err) == websocket.StatusGoingAway:
 		conn.Close(websocket.StatusNormalClosure, "")
 	default:
 		if err != nil && !errors.Is(err, context.Canceled) {
@@ -296,7 +319,12 @@ func (c *client) serve(ctx context.Context, afterSeq int64) error {
 	case err := <-readErr:
 		return err
 	case err := <-writeErr:
+		if c.sess.isGone() {
+			return errSessionDeleted
+		}
 		return err
+	case <-c.sess.gone:
+		return errSessionDeleted
 	}
 }
 
@@ -370,6 +398,9 @@ func snapshotEvent(snap canvas.CanvasSnapshot) canvas.Event {
 func (c *client) readLoop(ctx context.Context) error {
 	for {
 		typ, data, err := c.conn.Read(ctx)
+		if c.sess.isGone() {
+			return errSessionDeleted // serve nothing to a client of a deleted session
+		}
 		if err != nil {
 			return err
 		}
@@ -406,6 +437,9 @@ type clientMessage struct {
 }
 
 func (c *client) onMessage(ctx context.Context, data []byte) {
+	if c.sess.isGone() {
+		return
+	}
 	var m clientMessage
 	if err := json.Unmarshal(data, &m); err != nil {
 		c.fail(ctx, codeInvalidMessage, "message is not valid JSON: "+err.Error())
