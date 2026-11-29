@@ -18,6 +18,11 @@ services:
       PORT: "8080"                          # container port; host port is SERVER_PORT
       MONGO_URI: mongodb://mongo:27017      # compose-internal; overrides .env value
       ASSETS_DIR: /data/assets              # used when STORAGE_DRIVER=local
+      # Allowed WebSocket origins. Listed here, not left to env_file, so that
+      # run-local.sh can widen it to the port the web container really got —
+      # .env is per-developer and its 5173 goes stale the moment that port is
+      # taken. Plain `docker compose up` interpolates .env as before.
+      WS_ORIGINS: ${WS_ORIGINS:-localhost:5173,127.0.0.1:5173}
     ports:
       - "${SERVER_PORT:-8080}:8080"
     volumes:

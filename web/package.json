@@ -8,8 +8,6 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "npm run build && vite preview",
-    "deploy": "npm run build && wrangler deploy",
-    "cf-typegen": "wrangler types",
     "build:bench": "vite build -c vite.bench.config.ts"
   },
   "dependencies": {
@@ -24,7 +22,6 @@
     "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^1.70.2",
     "@eslint/js": "^10.0.1",
     "@types/d3-hierarchy": "^3.1.7",
     "@types/d3-scale": "^4.0.9",
@@ -38,7 +35,6 @@
     "globals": "^17.13.0",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.72.1",
-    "vite": "^8.3.6",
-    "wrangler": "^4.169.0"
+    "vite": "^8.3.6"
   }
 }

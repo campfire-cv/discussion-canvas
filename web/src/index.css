@@ -1,25 +1,27 @@
-@import 'tailwindcss';
+@import "tailwindcss";
 
 /* Elms Sans, self-hosted (OFL). Variable on wght 100–900; the italic file is
    a second import because the ital axis ships separately. Subsets are
    unicode-range split, so only the ones actually used get fetched. */
-@import '@fontsource-variable/elms-sans/index.css';
-@import '@fontsource-variable/elms-sans/wght-italic.css';
+@import "@fontsource-variable/elms-sans/index.css";
+@import "@fontsource-variable/elms-sans/wght-italic.css";
 
 @theme {
-  --font-sans:
-    'Elms Sans Variable', system-ui, 'Segoe UI', Roboto, sans-serif;
+  --font-sans: "Elms Sans Variable", system-ui, "Segoe UI", Roboto, sans-serif;
 }
 
 :root {
   --canvas-bg: #fbfbfc;
   --mic-live: #e5484d;
-  --mic-idle: #c4c4cc;
+  --mic-idle: #e5484d;
   --btn-bg: #ffffff;
   --btn-bg-hover: #f1f1f4;
   --btn-border: #d4d4dc;
   --btn-fg: #1a1a1f;
-  --wave-ink: #2a2a31;
+  /* Grey rather than near-text-black: the strip is ambient, and at full
+     contrast it competed with the title it sits under. Sits between
+     `--btn-border` and `--btn-fg` on the same cool neutral ramp. */
+  --wave-ink: #cbcbce;
 
   color-scheme: light dark;
   font-family: var(--font-sans);
@@ -36,7 +38,7 @@
     --btn-bg-hover: #2e3037;
     --btn-border: #3a3c44;
     --btn-fg: #ededf0;
-    --wave-ink: #ededf0;
+    --wave-ink: #787a85;
   }
 }
 
@@ -53,17 +55,5 @@ body,
   position: relative;
 }
 
-/* Always in the top-left corner (pt-5 / pl-8), whatever is on the canvas. */
-.canvas-heading {
-  position: absolute;
-  z-index: 10;
-  top: 1.25rem;
-  left: 2rem;
-  width: max-content;
-  max-width: calc(100% - 4rem);
-  font-size: 1.875rem;
-  font-weight: 500;
-  line-height: 1.1;
-  overflow-wrap: anywhere;
-  pointer-events: none;
-}
+/* The heading and the app-name mark live in `ui/canvasheading.css`, next to
+   the component that places them. */

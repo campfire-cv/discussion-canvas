@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { deleteSession, listSessions, type SessionSummary } from '../session/api'
 import './sessionrail.css'
 
@@ -25,10 +25,18 @@ function ago(iso: string): string {
  * Recent canvases, on the left edge: a hairline until the pointer (or the
  * keyboard) reaches it, then a list that slides out over the canvas.
  *
- * Collapsed, only a ~14 px strip takes pointer events — the canvas keeps the
- * rest of the edge, so panning and dragging near it are unaffected. The list
- * is fetched the first time the rail is opened, not on page load, so a canvas
- * that is never opened never pays for it.
+ * Collapsed, only a ~32 px strip takes pointer events — wide enough that the
+ * rail opens as the pointer nears the edge, narrow enough that the canvas
+ * keeps the rest of it, so panning and dragging elsewhere are unaffected.
+ *
+ * The list is prefetched on mount, at `priority: 'low'` — the browser is what
+ * keeps it out of the way of the session request and the WebSocket handshake,
+ * which are what the user is actually waiting for. It does not wait for
+ * `currentId`: the list is the same whichever canvas this page is on, and
+ * waiting put the request behind a session round trip the user was already
+ * waiting out, so the rail could still be empty when they reached the edge.
+ * Opening it before the list lands shows "Loading…", and hovering refetches
+ * once the list is stale.
  *
  * Rows are plain links to `/c/{id}`: a full page load is what reopens a
  * canvas cleanly (`useSession` reads the id from the URL on mount, and the old
@@ -43,14 +51,16 @@ export function SessionRail({ currentId }: { currentId?: string | null }) {
   const fetchedAt = useRef(0)
   /** The request in flight, so hover-in/hover-out cannot stack requests. */
   const pending = useRef<Promise<unknown> | null>(null)
+  /** Set when the prefetch has run, so it only happens once per page. */
+  const prefetched = useRef(false)
 
-  const load = useCallback(() => {
+  const load = useCallback((background = false) => {
     if (pending.current) return
     if (sessions && Date.now() - fetchedAt.current < STALE_MS) return
     // `nonEmpty`: a blank canvas is created by every page load, and a list of
     // "Untitled discussion" rows with nothing behind them is unreadable — and
     // impossible to tell apart after deleting one.
-    pending.current = listSessions({ limit: LIMIT, nonEmpty: true })
+    pending.current = listSessions({ limit: LIMIT, nonEmpty: true, background })
       .then((page) => {
         setSessions(page.items)
         setError(null)
@@ -63,6 +73,20 @@ export function SessionRail({ currentId }: { currentId?: string | null }) {
         pending.current = null
       })
   }, [sessions])
+
+  // The prefetch: issued on mount, so the list is in hand well before anyone
+  // reaches the edge. `priority: 'low'` is the whole of the deference — it
+  // leaves the ordering to the browser, which knows what else is in flight,
+  // instead of holding the request back on a timer and hoping the user waits.
+  //
+  // Once per page: the ref survives StrictMode's double mount in dev (nothing
+  // here is cancelled on unmount, so the first request still lands), and the
+  // effect re-runs on every new `load`, which changes with `sessions`.
+  useEffect(() => {
+    if (prefetched.current) return
+    prefetched.current = true
+    load(true)
+  }, [load])
 
   /**
    * Deletes a canvas and drops its row. One click, no confirmation — and the
@@ -101,8 +125,9 @@ export function SessionRail({ currentId }: { currentId?: string | null }) {
     <nav
       className='session-rail'
       aria-label='Recent canvases'
-      onPointerEnter={load}
-      onFocus={load}
+      // A refetch for a stale list — and the retry if the prefetch failed.
+      onPointerEnter={() => load()}
+      onFocus={() => load()}
       // The canvas pans on any pointer press that reaches it.
       onPointerDown={(e) => e.stopPropagation()}
     >

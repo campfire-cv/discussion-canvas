@@ -1,0 +1,281 @@
+/* The bottom-right hot corner and the grid of every visualization it opens.
+
+   The two constants the layout maths needs are duplicated in
+   `VizOverview.tsx` (`PAD`, `GAP`) — the tile sizes are computed in JS, so the
+   inset and the gutter have to agree on both sides. Change them together. */
+:root {
+  --overview-pad: 56px;
+  --overview-gap: 16px;
+
+  /* The hot corner, which is the same square whichever way it is working:
+     the rail that opens the overview and the × that closes it, both drawn as
+     one hairline in `VizOverview.tsx` (`railPath`, `crossPath`). Its hit
+     area, how far that sits in from the corner of the window, and the weight
+     of the stroke. The distance the pointer must travel back out before the
+     corner acts again is `REARM_DISTANCE`, in the same file. */
+  --overview-hot-size: 44px;
+  --overview-hot-inset: 0px;
+  --overview-rail-weight: 4px;
+  /* The × a shade lighter than the rail: two strokes crossing at a point
+     read heavier than one passing through it. */
+  --overview-cross-weight: 3px;
+
+  /* How long the overview takes to arrive and to leave, and how small the
+     tiles start and end. `FADE_MS` in `VizOverview.tsx` keeps the overlay
+     mounted for exactly this long after it is dismissed — change both. */
+  --overview-fade: 400ms;
+  --overview-tile-from: 0.95;
+  --overview-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+/* The corner. Quiet by default — a mark, like the session rail's hairline —
+   and only the square it occupies takes pointer events, so the rest of the
+   bottom edge still pans the canvas.
+
+   Above the overlay (z-index), because while the overview is up this same
+   square is the × that dismisses it. */
+.overview-corner {
+  position: fixed;
+  z-index: 21;
+  right: var(--overview-hot-inset);
+  bottom: var(--overview-hot-inset);
+  display: grid;
+  place-items: center;
+  width: var(--overview-hot-size);
+  height: var(--overview-hot-size);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--btn-fg);
+  cursor: pointer;
+}
+
+/* The mark: the session rail's hairline, bent around the corner instead of
+   lying along an edge. Same stroke as `.session-rail-line` — 4 px, rounded
+   ends (the line's `border-radius: 999px`), 35 % of the ink, 45 % under the
+   pointer — and the same 160 ms. The stroke does not scale with the square:
+   `--overview-hot-size` moves the rail's reach, `--overview-rail-weight` its
+   weight, and nothing else changes. */
+.overview-corner-rail {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke: color-mix(in srgb, var(--btn-fg) 35%, transparent);
+  stroke-width: var(--overview-rail-weight);
+  stroke-linecap: round;
+  transition: stroke 160ms ease;
+}
+
+.overview-corner-rail.is-cross {
+  stroke-width: var(--overview-cross-weight);
+}
+
+.overview-corner:hover .overview-corner-rail,
+.overview-corner:focus-visible .overview-corner-rail {
+  stroke: color-mix(in srgb, var(--btn-fg) 45%, transparent);
+}
+
+.overview-corner:focus-visible {
+  outline: 2px solid var(--btn-fg);
+  outline-offset: -4px;
+}
+
+/* The overlay. Covers the canvas completely: opaque, not a wash over it.
+   Anything left showing through — the heading in the corner, the mic light —
+   read as bands lying across the tiles. */
+.overview {
+  position: fixed;
+  z-index: 20;
+  inset: 0;
+  padding: var(--overview-pad);
+  background: var(--canvas-bg);
+
+  /* The grid is sized to the pixel in `VizOverview.tsx` and centred here, so
+     it is never stretched to the window and never clipped by it. Scrolling
+     belongs to this box, not to the grid: `safe center` keeps the first row
+     reachable in the one case where the grid is taller than the window (more
+     viz than fit at the minimum tile size). */
+  display: flex;
+  align-items: center;
+  align-items: safe center;
+  justify-content: center;
+  justify-content: safe center;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+
+  /* In on an animation, because the element is born at its final state and
+     there is nothing for a transition to run from; out on a transition, from
+     wherever it has got to, which is what lets a reopen mid-fade turn around
+     instead of jumping. */
+  opacity: 1;
+  animation: overview-in var(--overview-fade) var(--overview-ease);
+  transition: opacity var(--overview-fade) var(--overview-ease);
+}
+
+/* On its way out: still mounted for the length of the fade, and inert, so the
+   canvas underneath takes the clicks again at once. */
+.overview.is-closing {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* A fade and nothing else. A scale would make every tile land from somewhere,
+   and would also move the fixed close button while it ran. */
+@keyframes overview-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes overview-tile-in {
+  from {
+    transform: scale(var(--overview-tile-from));
+  }
+}
+
+/* Columns and rows are given exact pixel sizes by `VizOverview.tsx`, so the
+   grid is exactly as big as its contents — it cannot overflow the window and
+   have its first and last rows cut off. */
+.overview-grid {
+  display: grid;
+  flex: none;
+  gap: var(--overview-gap);
+  place-items: center;
+}
+
+/* One visualization. Sized in `VizOverview.tsx` from its aspect ratio, so the
+   rounded frame is the edge of the drawing itself — nothing letterboxes.
+   No border: a drawing's own edge is the edge, and a ring around it only
+   fought with it. Nothing moves on hover either — a grid of pictures that
+   twitch as the pointer crosses them is hard to read. */
+.overview-tile {
+  position: relative;
+  padding: 0;
+  border: 0;
+  border-radius: 0.9rem;
+  background: var(--btn-bg);
+  cursor: pointer;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 8%);
+  /* Not `overflow: hidden` — that is the frame's job below, so the title pill
+     can be wider than the picture it names. */
+
+  /* Grows into place from its own centre as the overlay fades in, and settles
+     back as it fades out. A scale, so nothing reflows: the grid cell and the
+     tile's own size are untouched. */
+  animation: overview-tile-in var(--overview-fade) var(--overview-ease);
+
+  /* Every tile at full strength, hovered or not, and no mark on the slide the
+     camera is on: the grid is a flat field of pictures, and the pill is the
+     only thing hovering says. */
+  transition: box-shadow 160ms ease, transform var(--overview-fade) var(--overview-ease);
+}
+
+.overview.is-closing .overview-tile {
+  transform: scale(var(--overview-tile-from));
+}
+
+/* Over its neighbours while it is the one being read, so its pill is not
+   painted under the tile that happens to come after it. */
+.overview-tile:hover,
+.overview-tile:focus-visible {
+  z-index: 1;
+  box-shadow: 0 4px 18px rgb(0 0 0 / 14%);
+}
+
+.overview-tile:focus-visible {
+  outline: 2px solid var(--btn-fg);
+  outline-offset: 2px;
+}
+
+/* The picture, and the only thing the rounded corners clip.
+
+   Inert to the pointer, so the tile is what the pointer is over. An
+   infographic is an SVG full of `<title>` elements — one per illustration, one
+   per chart mark (`viz/Infographic.tsx`) — and each of those is a native
+   tooltip waiting to pop up over the pill. The canvas does the same with its
+   images, for the drag rather than the tooltip (`canvas/canvas.css`). */
+.overview-tile-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.overview-tile-frame img,
+.overview-tile-frame svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* The title, as a pill in the middle of the tile. An overlay rather than a
+   caption under it: the tile sizes come from the drawing's aspect ratio, and a
+   text row below would have to be taken out of every cell whether it is read
+   or not. Centred rather than along the foot, because the picture reads around
+   it instead of having a band laid across it.
+
+   Frosted glass: light and semi-transparent over whatever it covers, with the
+   tile blurred behind it. Always the light treatment, light or dark theme —
+   the thing underneath is a visualization, which is a light surface either way
+   (see `viz/infographic.css`).
+
+   It is free to be wider than the tile, and it can still never leave the
+   screen: `--overview-label-max` (set on the grid, in `VizOverview.tsx`) is
+   twice the distance from the centre of an edge-column tile to the window
+   edge, so even the worst-placed pill stays inside. Past that the title is
+   cut with an ellipsis — always one line. */
+.overview-tile-label {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  max-width: var(--overview-label-max, 60vw);
+  padding: 0.25rem 0.4rem;
+
+  border: 1px solid rgb(255 255 255 / 65%);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 58%);
+  backdrop-filter: blur(14px) saturate(160%);
+  box-shadow: 0 2px 12px rgb(20 24 29 / 14%);
+
+  color: #14181d;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+
+  /* One line, whatever the title. */
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+
+  /* The pointer is picking the slide, not the label. */
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+/* Only under the pointer or the keyboard. */
+.overview-tile:hover .overview-tile-label,
+.overview-tile:focus-visible .overview-tile-label {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* The fade stays — it is the gentlest part — but nothing grows or moves,
+     and the overlay still leaves on the same schedule as `FADE_MS`. */
+  .overview-tile {
+    animation: none;
+  }
+
+  .overview.is-closing .overview-tile {
+    transform: none;
+  }
+}

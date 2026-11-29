@@ -100,8 +100,7 @@ export function TranscriptReplay({ socket }: { socket: WebSocket | null }) {
             aria-describedby='replay-format'
             placeholder={'[+0.5s] A: We have seven days in Japan.\n[+1.5s] B: When do the cherry blossoms peak?'}
           />
-          <p id='replay-format'>Each line plays after its delay. Untimed lines wait 1.5 seconds.</p>
-          <div className='replay-actions'>
+          <div className='replay-actions justify-between'>
             <button type='button' onClick={() => play(script)} disabled={!socket || !script.trim() || playing}>Play</button>
             {playing && <button type='button' onClick={stop}>Stop</button>}
             <a href='/?replay=1'>New replay</a>

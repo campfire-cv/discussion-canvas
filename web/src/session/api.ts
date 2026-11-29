@@ -100,16 +100,23 @@ export function createSession(init: { title?: string; context?: SessionContext }
  *
  * `nonEmpty` leaves out the canvases with nothing on them: every load of a
  * blank canvas creates a session, so a list meant for people wants it.
+ *
+ * `background` marks the request `priority: 'low'`, so the browser lets the
+ * session's own `POST`/`GET` and the WebSocket handshake go first. Nobody is
+ * waiting on this list: it only fills a panel that is closed.
  */
 export function listSessions(
-  opts: { limit?: number; cursor?: string; nonEmpty?: boolean } = {},
+  opts: { limit?: number; cursor?: string; nonEmpty?: boolean; background?: boolean } = {},
 ): Promise<SessionPage> {
   const q = new URLSearchParams()
   if (opts.limit !== undefined) q.set('limit', String(opts.limit))
   if (opts.cursor) q.set('cursor', opts.cursor)
   if (opts.nonEmpty) q.set('nonempty', 'true')
   const qs = q.toString()
-  return request<SessionPage>('/api/sessions' + (qs ? '?' + qs : ''))
+  return request<SessionPage>(
+    '/api/sessions' + (qs ? '?' + qs : ''),
+    opts.background ? { priority: 'low' } : undefined,
+  )
 }
 
 /** `GET /api/sessions/{id}` — reopen a canvas. Rejects with 404 if unknown. */

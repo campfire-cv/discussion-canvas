@@ -17,8 +17,8 @@ export type CanvasItem = CanvasPicture & {
   id: string
   /**
    * When the server created the viz (`created_at`, ms since the epoch). The
-   * slide strip orders by this rather than by array position, so a viz keeps
-   * its slide number however the array is reshuffled.
+   * overview's grid orders by this rather than by array position, so a viz
+   * keeps its slide number however the array is reshuffled.
    */
   createdAt: number
   pageStyle: PageStyle

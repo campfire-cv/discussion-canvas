@@ -4,13 +4,11 @@
 node_modules/
 dist/
 
-# Local caches: Vite's, and wrangler's miniflare state (its sqlite files).
+# Local cache.
 .vite/
-.wrangler/
 
 # Secrets stay on the host; the frontend container is given none.
 .env*
-.dev.vars*
 
 .vscode/
 *.log

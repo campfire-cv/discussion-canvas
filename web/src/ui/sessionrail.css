@@ -2,9 +2,9 @@
    slides out on hover or keyboard focus and floats over the canvas, so the
    canvas never gives up any width to it.
 
-   The container is `pointer-events: none` and only the thin hit strip (and the
-   open panel) take events back, so the edge belongs to the canvas until the
-   pointer is actually on the rail. */
+   The container is `pointer-events: none` and only the hit strip (and the open
+   panel) take events back, so the edge belongs to the canvas until the pointer
+   is near the rail. */
 .session-rail {
   position: fixed;
   z-index: 13;
@@ -15,13 +15,33 @@
   display: flex;
   align-items: center;
   pointer-events: none;
+
+  /* The hairline, and how far around it the pointer counts as reaching for
+     it. Kept in step with the overview's corner rail (`vizoverview.css`):
+     same weight, same ink, and its stroke centre the same distance in from
+     the edge — `--rail-inset` plus half the weight, so 10px. */
+  --rail-weight: 4px;
+  --rail-inset: 8px;
+  --rail-length: 8%;
+  --rail-length-min: 2.5rem;
+  /* The grace around it: how far out from the edge the pointer may be, and
+     how far above and below the line's own ends. */
+  --rail-reach-x: 3rem;
+  --rail-reach-y: 1.25rem;
 }
 
-/* The hover target: narrow enough to stay out of the way, wide enough to hit. */
+/* The hover target: the line, plus the grace around it — not the whole left
+   edge, which used to open the rail from anywhere down the side of the
+   window. `content-box`, so the grace is added to the line's own length
+   rather than taken out of it; everything outside it belongs to the canvas
+   again, to pan and to drag on. */
 .session-rail-hit {
+  box-sizing: content-box;
   flex: none;
-  width: 0.875rem;
-  height: 100%;
+  width: var(--rail-reach-x);
+  height: var(--rail-length);
+  min-height: var(--rail-length-min);
+  padding-block: var(--rail-reach-y);
   display: flex;
   align-items: center;
   pointer-events: auto;
@@ -29,12 +49,11 @@
 
 /* The hairline itself — a short stroke, centred on the edge. */
 .session-rail-line {
-  width: 6px;
-  height: 28%;
-  min-height: 3rem;
+  width: var(--rail-weight);
+  height: 100%;
   border-radius: 999px;
-  margin-left: 2px;
-  background: color-mix(in srgb, var(--btn-fg) 22%, transparent);
+  margin-left: var(--rail-inset);
+  background: color-mix(in srgb, var(--btn-fg) 35%, transparent);
   transition: opacity 160ms ease, background-color 160ms ease;
 }
 
@@ -52,7 +71,8 @@
   left: 0.5rem;
   max-height: calc(100% - 8rem);
   width: 15rem;
-  padding: 0.5rem;
+  padding: 0.3rem;
+  padding-top:0.4rem;
 
   border: 1px solid var(--btn-border);
   border-radius: 0.75rem;
@@ -67,7 +87,9 @@
   opacity: 0;
   transform: translateX(-0.75rem);
   pointer-events: none;
-  transition: opacity 160ms ease, transform 160ms ease;
+  /* The slide outlasts the fade, and decelerates: the panel reads as coming to
+     rest beside the edge rather than snapping into place. */
+  transition: opacity 180ms ease, transform 400ms cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
 .session-rail:hover .session-rail-panel,

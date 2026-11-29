@@ -20,6 +20,25 @@
   left: 0;
   transform-origin: 0 0;
   will-change: transform;
+  /* Lifting the veil only — see the `transition: none` below. A shade slower
+     than the title's flight to the corner, so the page reads as the title
+     leaving the middle and the work appearing behind it, in that order. */
+  transition: opacity 520ms ease-in;
+}
+
+/* The first title still has the page. The pages the agent started in the same
+   breath are placed and flown to underneath this, and appear when it lifts. */
+.canvas-world--veiled {
+  opacity: 0;
+  /* Instant, and this is load-bearing: a transition is taken from the state
+     being moved *to*, so leaving it on the base rule faded the veil on the
+     way down as well — the page the agent had just started painted at full
+     strength and dissolved over half a second, which is exactly the flash of
+     the card the title is supposed to be holding back. Hiding is a cut;
+     only the reveal is a fade. */
+  transition: none;
+  /* No grabbing at a page nobody can see yet. */
+  pointer-events: none;
 }
 
 .canvas-item {
@@ -77,7 +96,10 @@
   -webkit-user-drag: none;
 }
 
-.canvas-item[data-page-style='editorial'] {
+/* Keyed on the attribute alone, not on `.canvas-item`: the overview's tiles
+   carry the same `data-page-style`, so a page that is editorial on the canvas
+   is editorial in the grid too (`ui/VizOverview.tsx`). */
+[data-page-style='editorial'] {
   --editorial-ink: #813b2b;
 
   .infographic-bg { fill: #faf1e2; rx: 5px; }

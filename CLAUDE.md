@@ -42,8 +42,10 @@ visualization has a stable id so the agent can later focus, update, replace or r
     loop and drops the cached engine), and `POST /api/sessions` collects leftovers — see Housekeeping.
 - `web/` — React + TypeScript + Vite. Standalone SVG assets display via `<img>`.
   `src/viz/` uses D3 to lay out infographic JSON and React to render the SVG, including F13 images.
-  `src/ui/SessionRail.tsx` is the left-edge hairline that expands on hover into the recent canvases
-  (fetched on first open, `nonempty`), each row with an × that deletes it.
+  `src/ui/SessionRail.tsx` is the left-edge hairline that expands on hover into the recent canvases,
+  each row with an × that deletes it. The list (`nonempty`) is prefetched on mount at
+  `priority: 'low'`, so the browser orders it behind `POST /api/sessions` and the WS handshake
+  without the rail holding it back on a timer; hover refetches it when stale (30 s).
 - `api/openapi.yaml` — **the FE↔server contract** (REST + WebSocket message schemas). Change it first,
   then server and web, in the same commit. Generate FE types with `openapi-typescript`.
 
@@ -176,8 +178,18 @@ slots by `icon_id`. Dev gallery: `web/fixtures.html` on the Vite dev server. Onc
 arrive as `viz.updated` events under the same visualization id. The React canvas loads each drawing
 as an SVG `<image>` when its slot is ready. Live canvas pages use a common base width and
 alternate infographic treatments in creation order. Standalone drawings retain their aspect
-ratio, and infographic heights follow their content. The initial topic title appears in the
-center as soon as `topic.set` arrives. A new visualization supplies the heading for its page, and the heading
+ratio, and infographic heights follow their content. The page heading (`ui/CanvasHeading.tsx`) has
+three states: the app name as a corner watermark on a blank canvas, with the waveform
+(`ui/Waveform.tsx`, its one placement) filling the middle; then, as `topic.set` arrives, the
+waveform fades out for good and the topic title writes itself across the middle a word at a time;
+then the title flies to the corner and the app name fades out under it. That last step waits for
+the title's **moment** (`ui/titleMoment.ts`, `titleMomentAtom`): the agent names the topic and calls
+`start_page` in one tool step, so `topic.set` and the first `viz.created` arrive milliseconds apart
+and the title would never be read. A title arriving to an empty canvas therefore keeps the middle
+of the page for ~4.5 s, and `InfiniteCanvas`'s `veiled` prop holds the content behind it (items are
+still placed and the camera still flies — only the paint waits, and the canvas background stays
+up). A session reopened onto work already drawn gets no moment.
+A new visualization supplies the heading for its page, and the heading
 moves to the top when the SVG or infographic layout is available. The standalone test bench
 renders SVGs, existing `html` pages, and structured infographics with progressive icon updates;
 its infographics use the same React/D3 renderer, bundled into
@@ -252,7 +264,8 @@ and must be ignored for gap detection.
   `layout.update {placements, reason, client_id}`, `snapshot.request`, `ping`.
 - Replies meant for one client (`pong`, per-message `error`s such as `audio_busy`,
   `unknown_viz`, `invalid_message`) are sent only to it, `ephemeral: true`. STT is chosen with
-  `STT_DRIVER` (gradium | script | off); allowed browser origins with `WS_ORIGINS`.
+  `STT_DRIVER` (gradium | script | off); allowed browser origins with `WS_ORIGINS` (which
+  `run-local.sh` widens to the port the web container got, so a busy 5173 still connects).
 - React **Replay** (`/?replay=1`) opens a canvas with the mic off. Timed scripts run on the live
   server and append final segments through `Loop.AddSegment`. Replay and audio share a session input
   slot. Stopping or disconnecting cancels future lines. Progress replies are private and ephemeral.

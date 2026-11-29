@@ -46,11 +46,19 @@ set -a; . ./.env; set +a
 # If a host port is taken (another project's stack), use the next free one.
 free_port() {
   local p=$1
-  # lsof misses ports Docker Desktop publishes for other projects' containers, so ask docker too
-  # (this project's own containers are skipped: re-running keeps their ports).
-  local docker_ports
-  docker_ports=$(docker ps --format '{{.Label "com.docker.compose.project"}} {{.Ports}}' 2>/dev/null | grep -v '^discussion-canvas ')
-  while lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1 || grep -q ":$p->" <<<"$docker_ports"; do p=$((p + 1)); done
+  # lsof misses ports Docker Desktop publishes for other projects' containers, so ask docker
+  # too — and it *sees* the ones this project publishes, as a docker-proxy listener. Taking
+  # lsof's word for those walked the stack's own ports upward on every re-run of a live
+  # stack (5173 -> 5174), which then broke the session WebSocket, so they count as free:
+  # recreating a container keeps its port. Every other project's count as taken.
+  local published mine theirs
+  published=$(docker ps --format '{{.Label "com.docker.compose.project"}} {{.Ports}}' 2>/dev/null || true)
+  mine=$(grep '^discussion-canvas ' <<<"$published" || true)
+  theirs=$(grep -v '^discussion-canvas ' <<<"$published" || true)
+  while { lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1 && ! grep -q ":$p->" <<<"$mine"; } ||
+    grep -q ":$p->" <<<"$theirs"; do
+    p=$((p + 1))
+  done
   echo "$p"
 }
 for var in SERVER_PORT:8080 WEB_PORT:5173 MONGO_PORT:27017 BENCH_PORT:8090; do
@@ -58,6 +66,19 @@ for var in SERVER_PORT:8080 WEB_PORT:5173 MONGO_PORT:27017 BENCH_PORT:8090; do
   [ "$got" != "$want" ] && echo "→ port $want busy; $name=$got"
   export "$name=$got"
 done
+
+# The server refuses a session WebSocket from an Origin it does not know
+# (WS_ORIGINS, default localhost:5173). .env is per-developer and gitignored, so
+# its 5173 is whatever each of us wrote once — and the moment the web container
+# lands on another port, because 5173 is taken by another project, the canvas
+# loads and then never connects, with nothing on screen to say why. So allow the
+# port the web container actually got, on top of whatever .env already lists.
+# docker-compose.yml passes this to the server; nobody has to edit their .env.
+if ! grep -q ",localhost:${WEB_PORT}," <<<",${WS_ORIGINS:-},"; then
+  [ "$WEB_PORT" != 5173 ] && echo "→ allowing WebSocket origins on :$WEB_PORT"
+  WS_ORIGINS="${WS_ORIGINS:+$WS_ORIGINS,}localhost:${WEB_PORT},127.0.0.1:${WEB_PORT}"
+fi
+export WS_ORIGINS
 
 SERVICES=(server mongo)
 if [ -z "$SERVER_ONLY" ]; then

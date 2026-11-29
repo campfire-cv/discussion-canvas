@@ -8,9 +8,10 @@
 # CPU (esbuild, rollup and workerd all ship native binaries). The COPY below
 # is what makes the image runnable on its own, without the mount.
 #
-# Debian rather than Alpine because some of the toolchain's native binaries
-# (wrangler's workerd among them) are built against glibc and will not start on
-# musl. Alpine would work once those devDependencies are gone.
+# Debian, still. The blocker was wrangler's workerd, which is built against
+# glibc and will not start on musl; that dependency is gone, so Alpine is now
+# possible — esbuild and rollup both publish musl builds. Untried, and worth a
+# rebuild on its own rather than as a side effect of dropping the worker.
 #
 # No secrets belong in here. The browser only ever talks to /api and /ws, which
 # Vite proxies to the Go server (VITE_PROXY_TARGET, http://server:8080 in

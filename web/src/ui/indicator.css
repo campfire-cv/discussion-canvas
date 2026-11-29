@@ -1,18 +1,56 @@
-.mic {
+/* The top-right corner: the mic light, and anything that sits beside it, as
+   one row and one hover area. Fixed here so the button itself can be static
+   and the pointer never crosses a gap between the two. */
+.mic-corner {
   position: fixed;
-  top: 20px;
-  right: 20px;
-  width: 12px;
-  height: 12px;
+  top: 12px;
+  right: 16px;
   z-index: 10;
-  pointer-events: none; /* never steals a drag near the corner */
+  display: flex;
+  align-items: center;
+}
+
+/* A 32 px hit area around the 16 px light, so the click target is reachable
+   without the dot moving: its centre stays 26 px in from the corner. */
+.mic {
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .mic-dot,
 .mic-ring {
   position: absolute;
-  inset: 0;
+  inset: 8px; /* centres a 16 px circle in the 32 px button */
   border-radius: 50%;
+}
+
+.mic:focus-visible {
+  outline: 2px solid var(--mic-live);
+  outline-offset: 2px;
+  border-radius: 50%;
+}
+
+/* Off: a solid red circle — the record button, waiting to be pressed. Still
+   and silent, which is what tells it apart from the live dot's pulse. */
+.mic--off .mic-dot {
+  background: var(--mic-live);
+  box-shadow: 0 0 0 1px var(--canvas-bg);
+}
+
+.mic:hover .mic-dot {
+  box-shadow: 0 0 0 1px var(--canvas-bg), 0 0 0 4px color-mix(in srgb, var(--mic-idle) 28%, transparent);
+}
+
+.mic--listening:hover .mic-dot,
+.mic--off:hover .mic-dot {
+  box-shadow: 0 0 0 1px var(--canvas-bg), 0 0 0 4px color-mix(in srgb, var(--mic-live) 28%, transparent);
 }
 
 .mic-dot {
@@ -46,7 +84,7 @@
     opacity: 0.5;
   }
   100% {
-    transform: scale(3);
+    transform: scale(2.4);
     opacity: 0;
   }
 }

@@ -1,18 +1,21 @@
 import { useAtomValue, useSetAtom } from 'jotai'
+import { useState } from 'react'
 import { useMicStream } from './audio/useMicStream'
 import {
+  activeTopicTitleAtom,
   commitMoveAtom,
   itemsAtom,
   moveItemAtom,
-  pageHeadingAtom,
   raiseItemAtom,
 } from './canvas/atoms'
 import { InfiniteCanvas } from './canvas/InfiniteCanvas'
 import { useSession } from './session/useSession'
+import { CanvasHeading } from './ui/CanvasHeading'
 import { ListeningIndicator } from './ui/ListeningIndicator'
 import { SessionRail } from './ui/SessionRail'
-import { SlideStrip } from './ui/SlideStrip'
+import { useTitleMoment } from './ui/titleMoment'
 import { TranscriptReplay } from './ui/TranscriptReplay'
+import { VizOverview } from './ui/VizOverview'
 import { Waveform } from './ui/Waveform'
 import { useCanvasEvents } from './ws/useCanvasEvents'
 import { useLayoutSync } from './ws/useLayoutSync'
@@ -23,10 +26,17 @@ function App() {
   // stable, so the handlers need no `useCallback`. The canvas starts empty and
   // only the server puts anything on it.
   const items = useAtomValue(itemsAtom)
-  const heading = useAtomValue(pageHeadingAtom)
+  const topicTitle = useAtomValue(activeTopicTitleAtom)
   const moveItem = useSetAtom(moveItemAtom)
   const commitMove = useSetAtom(commitMoveAtom)
   const raiseItem = useSetAtom(raiseItemAtom)
+
+  // The agent names the topic and starts its first page in one tool step, so
+  // both land at once and the title would never be seen. While its moment
+  // lasts the title keeps the middle of the page and the canvas waits behind
+  // it — see `titleMomentAtom`.
+  const titleHasThePage = useTitleMoment()
+  const docked = items.length > 0 && !titleHasThePage
 
   // Opens (or reopens) the canvas session and its WebSocket. `socket` is only
   // non-null once it is open, which is what gates the microphone below.
@@ -34,8 +44,11 @@ function App() {
 
   // Asks for the mic as soon as the session is live and streams it to the
   // server as 24 kHz PCM16; the waveform taps the same stream to show that
-  // something is being heard.
-  const { status: micStatus, stream } = useMicStream(replayMode ? null : socket)
+  // something is being heard. The top-right light is also the switch: turning
+  // it off releases the device and the server's mic slot, and turning it back
+  // on opens a new stream that carries on from the last thing transcribed.
+  const [micOn, setMicOn] = useState(true)
+  const { status: micStatus, stream } = useMicStream(replayMode ? null : socket, micOn)
 
   // Puts the server's visualizations on the canvas: the snapshot on connect,
   // then each `viz.*` event as the agent draws. The camera follows whatever
@@ -48,9 +61,9 @@ function App() {
 
   return (
     <>
-      <h1 className='canvas-heading' aria-live='polite'>
-        {heading}
-      </h1>
+      {/* The app name, then the topic writing itself across an empty canvas,
+          then the topic in the corner once there is something to look at. */}
+      <CanvasHeading title={topicTitle} docked={docked} />
       {sessionError && (
         <p
           role='alert'
@@ -64,14 +77,24 @@ function App() {
         onMoveItem={moveItem}
         onMoveItemEnd={commitMove}
         onDragStart={raiseItem}
+        veiled={titleHasThePage && items.length > 0}
       />
-      <SlideStrip />
+      {/* Bottom-right hot corner: every viz at once, in a grid. */}
+      <VizOverview />
       <SessionRail currentId={session?.id} />
       {replayMode ? <TranscriptReplay socket={socket} /> : (
         <>
-          <ListeningIndicator status={micStatus} />
-          <Waveform stream={stream} centered={items.length === 0} />
-          <a className='replay-entry' href='/?replay=1'>Replay</a>
+          {/* One hover area in the corner: the mic switch, and the debug door
+              into replay mode as plain text beside it. They share a parent so
+              the pointer can travel from the light to the text without the
+              hover lapsing in between. */}
+          <div className='mic-corner'>
+            <a className='replay-hint' href='/?replay=1'>Replay</a>
+            <ListeningIndicator status={micStatus} onToggle={() => setMicOn((on) => !on)} />
+          </div>
+          {/* Fills the blank page until the conversation has a subject to
+              print there instead, then fades out for good. */}
+          <Waveform stream={stream} retire={topicTitle !== ''} />
         </>
       )}
     </>

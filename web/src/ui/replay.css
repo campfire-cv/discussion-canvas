@@ -25,12 +25,13 @@
 .replay-panel:not([open]) { width: max-content; }
 .replay-panel summary { padding: 0.5rem 0.75rem; cursor: pointer; font-weight: 600; }
 .replay-panel summary span { font-weight: 400; }
-.replay-panel .replay-body { display: grid; gap: 0.5rem; padding: 0.25rem 0.75rem 0.75rem; }
+.replay-panel .replay-body { display: grid; gap: 0.5rem; padding: 0.3rem 0.5rem; }
 .replay-panel .replay-body p { margin: 0; }
 .replay-panel textarea {
   width: 100%;
-  padding: 0.5rem;
+  padding: 0.3rem;
   border: 1px solid var(--btn-border);
+  resize: none;
   border-radius: 0.35rem;
   background: var(--canvas-bg);
   font: inherit;
@@ -38,19 +39,47 @@
 }
 
 .replay-demos { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.replay-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+.replay-actions { display: flex; align-items: center; flex-direction: row-reverse; flex-wrap: wrap; gap: 0.5rem; }
 .replay-demos button,
 .replay-actions button {
-  padding: 0.3rem 0.75rem;
+  padding: 0.1rem 0.5rem;
   border: 1px solid var(--btn-border);
   border-radius: 0.35rem;
   cursor: pointer;
 }
 .replay-demos button:disabled,
 .replay-actions button:disabled { opacity: 0.55; cursor: default; }
-.replay-actions a { margin-left: auto; text-decoration: underline; }
 .replay-demos button:enabled:hover,
 .replay-actions button:enabled:hover,
 .replay-entry:hover { background: var(--btn-bg-hover); }
 
 .replay-entry:has(+ .replay-panel) { top: 1rem; bottom: auto; }
+
+/* The way into replay mode on the live canvas: a debug door, so it is plain
+   text rather than a button, and nothing at all until the mic corner
+   (`.mic-corner`, see indicator.css) is hovered. Hidden it is also
+   click-through, so an invisible link can never swallow a press in the
+   corner; hovering the corner makes it solid and clickable at once. */
+.replay-hint {
+  padding: 0 0.5rem;
+  color: var(--btn-fg);
+  font-size: 0.75rem;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+
+/* Revealed by the corner as a whole, or by keyboard focus — a link stays
+   focusable while it is click-through, so Tab reaches it either way. */
+.mic-corner:hover .replay-hint,
+.replay-hint:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .replay-hint { transition: none; }
+}

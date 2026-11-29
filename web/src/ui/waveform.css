@@ -1,7 +1,19 @@
+/* The one placement: the middle of an empty canvas.
+
+   `width` is the main knob for how this reads. It does *not* change the speed
+   the bars travel at — that is pitch over cadence, set in `Waveform.tsx` — it
+   changes how many bars fit, and so how much history is on screen. At 40vw on
+   a 1440 px display that is ~57 bars, about 3.5 s of audio. Going wider puts
+   more past on screen and makes the strip feel like a record of the
+   conversation; narrower makes it a live meter. */
 .waveform {
   position: fixed;
+  top: 50%;
   left: 50%;
   z-index: 10;
+  width: 40vw;
+  height: 128px;
+  transform: translate(-50%, -50%);
 
   display: block; /* no inline baseline gap under the canvas */
 
@@ -11,29 +23,40 @@
 
   pointer-events: none; /* never interrupts a drag across the canvas */
 
-  transition:
-    top 320ms cubic-bezier(0.4, 0, 0.2, 1),
-    width 320ms cubic-bezier(0.4, 0, 0.2, 1),
-    height 320ms cubic-bezier(0.4, 0, 0.2, 1);
+  /* Both horizontal edges fade out, so bars arrive and leave instead of
+     popping against a hard border. It reads calmer as well as cleaner: motion
+     is most salient exactly where things appear and disappear, so softening
+     the two ends takes the edge off the apparent speed without changing the
+     actual drift. Widen `--wave-fade` for more of it. */
+  --wave-fade: 7%;
+
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--wave-fade),
+    #000 calc(100% - var(--wave-fade)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--wave-fade),
+    #000 calc(100% - var(--wave-fade)),
+    transparent 100%
+  );
+
+  /* `--wave-leave-ms` comes from `Waveform.tsx`, which waits the same length
+     of time before it stops drawing. Slightly slower leaving than a UI fade
+     would normally be: the strip is the only thing on the page at that point,
+     and snatching it away reads as a glitch where receding reads as a
+     handover to the title taking its place. */
+  transition: opacity var(--wave-leave-ms, 520ms) ease-out;
 }
 
-/* Leave room for the centered title while the canvas is empty. */
-.waveform--hero {
-  top: 50%;
-  width: 80vw;
-  height: 128px;
-  transform: translate(-50%, -50%);
-}
-
-/* Something has arrived from the backend — the canvas is the content now and
-   the waveform steps back to a strip along the bottom. It docks *above* the
-   slide thumbnails, which appear under exactly the same condition (the canvas
-   has at least one viz on it), so the offset can be a constant. */
-.waveform--docked {
-  top: calc(100% - 134px);
-  width: min(440px, 56vw);
-  height: 44px;
-  transform: translate(-50%, -50%);
+/* The conversation has a subject now, so the placeholder's job is over. One
+   way — nothing in the app brings the strip back. */
+.waveform--leaving {
+  opacity: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -44,5 +67,5 @@
 
 /* No `prefers-reduced-motion` rule on the bars themselves, on purpose: their
    movement *is* the reading — a frozen waveform would say nothing about
-   whether the microphone is hearing anything. Only the move between the two
-   placements above is decorative, and that one is switched off. */
+   whether the microphone is hearing anything. Only the fade above is
+   decorative, and that one is switched off. */

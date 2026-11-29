@@ -1,11 +1,11 @@
 import { useSetAtom } from 'jotai'
 import { useEffect } from 'react'
 import {
-  activeTopicTitleAtom,
   applyLayoutAtom,
   applySnapshotAtom,
   focusVizAtom,
   removeVizAtom,
+  setActiveTopicAtom,
   upsertVizAtom,
 } from '../canvas/atoms'
 import { CLIENT_ID } from './clientId'
@@ -36,7 +36,7 @@ import type {
  */
 export function useCanvasEvents(socket: WebSocket | null): void {
   const applySnapshot = useSetAtom(applySnapshotAtom)
-  const setActiveTopicTitle = useSetAtom(activeTopicTitleAtom)
+  const setActiveTopic = useSetAtom(setActiveTopicAtom)
   const upsertViz = useSetAtom(upsertVizAtom)
   const removeViz = useSetAtom(removeVizAtom)
   const focusViz = useSetAtom(focusVizAtom)
@@ -74,7 +74,7 @@ export function useCanvasEvents(socket: WebSocket | null): void {
           break
         }
         case 'topic.set':
-          setActiveTopicTitle((event.payload as TopicSetPayload).topic.title)
+          setActiveTopic((event.payload as TopicSetPayload).topic.title)
           break
         case 'viz.created':
           upsertViz((event.payload as VizCreatedPayload).viz)
@@ -113,5 +113,5 @@ export function useCanvasEvents(socket: WebSocket | null): void {
 
     socket.addEventListener('message', onMessage)
     return () => socket.removeEventListener('message', onMessage)
-  }, [socket, applySnapshot, setActiveTopicTitle, upsertViz, removeViz, focusViz, applyLayout])
+  }, [socket, applySnapshot, setActiveTopic, upsertViz, removeViz, focusViz, applyLayout])
 }

@@ -15,6 +15,14 @@ type Props = {
   onMoveItemEnd?: (id: string, x: number, y: number) => void
   /** Fires when a drag starts, so the caller can raise the item's z-order. */
   onDragStart?: (id: string) => void
+  /**
+   * Holds the content back while the first title has the page to itself
+   * (`ui/titleMoment.ts`). Everything still happens — items are placed, the
+   * camera flies — only the paint waits, so nothing has to be queued or
+   * replayed when the veil lifts. The canvas's own background stays up, which
+   * is why this is the world and not the whole canvas.
+   */
+  veiled?: boolean
 }
 
 type ItemDrag = {
@@ -53,6 +61,7 @@ export function InfiniteCanvas({
   onMoveItem,
   onMoveItemEnd,
   onDragStart,
+  veiled = false,
 }: Props) {
   // Pan/zoom is shared state: auto-placement reads it to drop new items into
   // the current view. `setViewport` takes the same updater function as before.
@@ -191,7 +200,7 @@ export function InfiniteCanvas({
       onContextMenu={(e) => e.preventDefault()}
     >
       <div
-        className="canvas-world"
+        className={`canvas-world${veiled ? ' canvas-world--veiled' : ''}`}
         style={{
           transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.scale})`,
         }}

@@ -41,12 +41,47 @@ import { fitTo, type Viewport, type ViewSize } from './viewport'
  *
  * Z-order is the *only* thing the order means: a drag raises an item to the end
  * and a viz that stopped being showable for a frame comes back at the end too,
- * so anything that needs creation order (the slide strip) sorts by
+ * so anything that needs creation order (the corner overview's grid) sorts by
  * `item.createdAt` instead of reading positions off this array.
  */
 export const itemsAtom = atom<CanvasItem[]>([])
 
+/**
+ * What the conversation is about, as `topic.set` names it — and so the page's
+ * heading (`ui/CanvasHeading.tsx`), empty until the agent has worked out a
+ * subject.
+ */
 export const activeTopicTitleAtom = atom('')
+
+/**
+ * The title that arrived to an empty canvas and is still having its moment in
+ * the middle of the page — null the rest of the time.
+ *
+ * The agent names the topic and starts the first page in the *same* tool step:
+ * `start_page` takes a topic title rather than an id and creates the topic on
+ * the way through (`mcp/topic_title.go`), and the system prompt asks for both
+ * calls together because speakers should see a page within seconds. So
+ * `topic.set` and the first `viz.created` land milliseconds apart, and without
+ * this the title would be swept into the corner by the very page it announces,
+ * too fast to read.
+ *
+ * It costs nothing to hold: that first page is an empty "Drawing…" placeholder
+ * for the next half-minute anyway, so the few seconds go to the one thing the
+ * app does know — what the conversation is about.
+ *
+ * Only for a title arriving to an empty canvas. A session reopened onto
+ * finished work has something better to show than its own title.
+ *
+ * Written here, timed out in `ui/titleMoment.ts`, read by `App.tsx`.
+ */
+export const titleMomentAtom = atom<string | null>(null)
+
+/** Applies `topic.set`, and starts the title's moment if the page is blank. */
+export const setActiveTopicAtom = atom(null, (get, set, title: string) => {
+  if (title === get(activeTopicTitleAtom)) return
+  set(activeTopicTitleAtom, title)
+  if (title && get(itemsAtom).length === 0) set(titleMomentAtom, title)
+})
 
 /**
  * Each viz's page treatment, by id, in creation order. Kept outside `itemsAtom`
@@ -102,16 +137,6 @@ export const layoutSentAtom = atom(null, (_get, set) => {
 function nextPageStyle(styles: Map<string, PageStyle>): PageStyle {
   return Array.from(styles.values()).at(-1) === 'standard' ? 'editorial' : 'standard'
 }
-
-/**
- * The heading in the canvas's top-left corner: the title of the discussion
- * itself — the active topic, as `topic.set` names it.
- *
- * Deliberately *not* a visualization's title: every slide prints its own
- * heading (`positionInfographic` takes `viz.title`, an SVG draws it), so
- * repeating it in the corner said the same thing twice.
- */
-export const pageHeadingAtom = atom((get) => get(activeTopicTitleAtom) || 'precis')
 
 /**
  * Pan and zoom. An atom rather than local state in `<InfiniteCanvas>` because
@@ -302,7 +327,12 @@ export const applySnapshotAtom = atom(null, (get, set, snap: CanvasSnapshot) => 
   // Viz nobody has placed need a placement. Reporting writes the rest back
   // unchanged, which the server takes as a no-op upsert.
   if (unplaced && items.length > 0) set(layoutDirtyAtom, 'auto')
-  set(activeTopicTitleAtom, snap.topics.find((topic) => topic.id === snap.active_topic_id)?.title ?? '')
+  const activeTitle = snap.topics.find((topic) => topic.id === snap.active_topic_id)?.title ?? ''
+  set(activeTopicTitleAtom, activeTitle)
+  // A canvas reopened with nothing drawn on it yet gives its title the same
+  // moment in the middle of the page that a fresh one does; one with work on
+  // it goes straight to showing the work.
+  set(titleMomentAtom, activeTitle && items.length === 0 ? activeTitle : null)
   set(vizPageStylesAtom, styles)
   // The snapshot re-lays the whole cascade out, so remembered spots are stale.
   set(vizSpotsAtom, new Map())

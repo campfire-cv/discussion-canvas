@@ -6,6 +6,8 @@ export type MicStatus =
   | 'requesting'
   /** Live: 24 kHz PCM16 frames are going to the server. */
   | 'listening'
+  /** Switched off by the user; the device is released. */
+  | 'off'
   /** User said no, or the browser blocked it (e.g. insecure origin). */
   | 'denied'
   /** No microphone, no getUserMedia, or the server refused the audio. */
@@ -43,13 +45,23 @@ function deniedError(err: unknown): boolean {
  * It waits for `socket`, so nothing asks for the microphone until there is
  * somewhere to send it; a dropped socket stops the stream (`audio.stop`) and a
  * new one starts it again.
+ *
+ * `enabled` is the user's switch (the top-right indicator). Turning it off
+ * stops the stream and hands the device back — the server frees its mic slot
+ * on `audio.stop` and a later `audio.start` opens a fresh STT stream whose
+ * transcript times continue where this one left off, so a pause loses nothing
+ * already said.
  */
-export function useMicStream(socket: WebSocket | null): {
+export function useMicStream(
+  socket: WebSocket | null,
+  enabled = true,
+): {
   status: MicStatus
   stream: MediaStream | null
 } {
   // Tagged with the socket it belongs to, so a new (or dropped) socket resets
-  // what is reported without an effect setting state to clear it.
+  // what is reported; the effect's cleanup clears it too, so a switch-off
+  // never leaves a dead stream on display.
   const [capture, setCapture] = useState<{
     socket: WebSocket
     status: MicStatus
@@ -57,11 +69,12 @@ export function useMicStream(socket: WebSocket | null): {
   } | null>(null)
 
   const current = capture && capture.socket === socket ? capture : null
-  const status: MicStatus = current?.status ?? (captureSupported() ? 'requesting' : 'unavailable')
+  const idle: MicStatus = enabled ? 'requesting' : 'off'
+  const status: MicStatus = current?.status ?? (captureSupported() ? idle : 'unavailable')
   const stream = current?.stream ?? null
 
   useEffect(() => {
-    if (!socket || !captureSupported()) return
+    if (!socket || !enabled || !captureSupported()) return
 
     // Aliased because the callbacks below are declared, not inlined, so they
     // do not keep the narrowing the guard above gave `socket`.
@@ -151,8 +164,9 @@ export function useMicStream(socket: WebSocket | null): {
       if (retryTimer) clearTimeout(retryTimer)
       socket.removeEventListener('message', onMessage)
       mic.stop() // sends audio.stop; the last transcript lines still arrive
+      setCapture(null)
     }
-  }, [socket])
+  }, [socket, enabled])
 
   return { status, stream }
 }

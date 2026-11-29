@@ -1,0 +1,112 @@
+/* The app's name standing in for a topic on a blank canvas: a mark on the
+   paper rather than a title — lighter in weight and ink, so when the real
+   topic finally takes this corner it reads as the page gaining a subject.
+   Mixed with `transparent` rather than the canvas colour so it stays a
+   watermark over anything that pans underneath it. */
+.canvas-mark {
+  position: absolute;
+  z-index: 10;
+  top: 1.4rem;
+  left: 1.75rem;
+  margin: 0;
+  width: max-content;
+  font-size: 2.2rem;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  line-height: 1.1;
+  color: color-mix(in srgb, currentColor 50%, transparent);
+  pointer-events: none;
+  /* Quicker than the title's flight below, and starting at the same moment:
+     the corner is empty by the time the title gets there, so the two are a
+     handover and not a collision. */
+  transition: opacity 240ms ease-out;
+}
+
+.canvas-mark--gone {
+  opacity: 0;
+}
+
+/* The title of the discussion itself — the active topic, as `topic.set` names
+   it.
+
+   Deliberately *not* a visualization's title: every slide prints its own
+   heading (`positionInfographic` takes `viz.title`, an SVG draws it), so
+   repeating it up here said the same thing twice. */
+.canvas-heading {
+  position: absolute;
+  z-index: 10;
+  margin: 0;
+  width: max-content;
+  font-weight: 500;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  /* The trip from the middle of the page to the corner. `transform`
+     interpolates against `none` as the identity transform, so the centring
+     translate unwinds over the same curve as everything else. */
+  transition:
+    top 440ms cubic-bezier(0.4, 0, 0.2, 1),
+    left 440ms cubic-bezier(0.4, 0, 0.2, 1),
+    font-size 440ms cubic-bezier(0.4, 0, 0.2, 1),
+    transform 440ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Nothing is drawn yet, so the title is the page: centred, in the space the
+   waveform just left. Wide enough to break into two or three lines rather
+   than shrink, since a long topic set in small type in the middle of an empty
+   page reads as an error message. */
+.canvas-heading--hero {
+  top: 50%;
+  left: 50%;
+  max-width: min(42rem, 76vw);
+  font-size: 2.6rem;
+  text-align: center;
+  transform: translate(-50%, -50%);
+}
+
+/* Something is on the canvas; the title gets out of its way. Same offsets the
+   mark it replaces was using, a shade tighter. */
+.canvas-heading--corner {
+  top: 1rem;
+  left: 1.2rem;
+  max-width: calc(100% - 4rem);
+  font-size: 1.75rem;
+  text-align: left;
+  transform: none;
+}
+
+/* Each word as it lands. `inline-block` is what allows the lift — an inline
+   box ignores `transform` — and the blur is the whole point of doing this a
+   word at a time rather than fading the finished sentence in: it reads as
+   something being said, which is what is actually happening. */
+.canvas-heading__word {
+  display: inline-block;
+  animation: canvas-heading-word-in 300ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+@keyframes canvas-heading-word-in {
+  from {
+    opacity: 0;
+    filter: blur(5px);
+    transform: translateY(0.14em);
+  }
+
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: none;
+  }
+}
+
+/* All of the above is decorative — the words themselves are not, and they are
+   all present in the DOM either way; only their arrival is animated. */
+@media (prefers-reduced-motion: reduce) {
+  .canvas-mark,
+  .canvas-heading {
+    transition: none;
+  }
+
+  .canvas-heading__word {
+    animation: none;
+  }
+}
