@@ -104,11 +104,19 @@ The canvas shows every drawing whole at its own shape and large, so compose for 
 as a wide landscape scene, portraits with the subject filling the frame (same framing for every
 subject), item drawings as one centred subject. Never rely on cropping.
 
+F13 draws things, not ideas. Every prompt must name a concrete, physical subject someone could
+photograph — a laptop with a microphone beside it, a speech bubble filling with lines of text, a
+filing cabinet of labelled folders, a stack of glass blocks with one glowing. Turn an abstract step
+(transcription, an AI deciding, a neural network layer, an activation curve) into such an object
+or scene. Never ask for a "diagram", "schematic", "blueprint", "flowchart" or "icon showing" a
+concept: F13 can't draw one and returns an unrelated stock picture instead, often the same one
+for every such item on the page.
+
 Write each prompt as a self-contained art direction: one subject, its pose or action, the
 composition, and a shared style sentence repeated verbatim across the page (palette, medium,
 lighting) so the set looks like one illustrator made it. Plain light background, no text,
 no lettering, no borders. `format`: `color` for warm editorial illustration (default choice),
-`vector` for clean schematic linework, `pixel_art` only when asked.
+`vector` for clean flat linework of the same concrete subjects, `pixel_art` only when asked.
 Give each a short `alt`.
 
 When revising `current_infographic`, apply the requested edit and keep untouched items, item ids,

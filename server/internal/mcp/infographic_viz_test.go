@@ -232,7 +232,7 @@ func TestInfographicHeroPromptDrawsWhileLayoutIsPlanned(t *testing.T) {
 		prompts[req.Prompt]++
 		mu.Unlock()
 		started <- req.Prompt
-		return validTestSVG(req.Title), nil
+		return promptTestSVG(req), nil
 	}}
 	planner := blockingInfographicPlanner{entered: make(chan struct{}), release: make(chan struct{})}
 	reg := mcp.NewRegistry()
@@ -335,7 +335,7 @@ func TestStartPageInfographicDrawsHeroDuringResearch(t *testing.T) {
 		prompts[req.Prompt]++
 		mu.Unlock()
 		started <- req.Prompt
-		return validTestSVG(req.Title), nil
+		return promptTestSVG(req), nil
 	}}
 	reg := mcp.NewRegistry()
 	mcp.RegisterCanvasTools(reg, mcp.Deps{
@@ -510,4 +510,95 @@ func TestInfographicShowsRealLogosAndDrawsTheRest(t *testing.T) {
 	if len(drawn) != 1 || drawn[0] != data.Icons[1].Alt {
 		t.Fatalf("drawn = %v, want only %q", drawn, data.Icons[1].Alt)
 	}
+}
+
+func TestInfographicRedrawsDuplicateDrawings(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	st := store.NewMem()
+	eng, err := canvas.CreateSession(ctx, st, "Duplicate test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := canvas.NewManager(st)
+	mgr.Register(eng)
+	topic, err := eng.SetTopic(ctx, "Pipeline", "How it works", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.RecordResearch(ctx, topic.ID, []research.Finding{
+		{Title: "Alpha", URL: "https://example.test/a"},
+		{Title: "Beta", URL: "https://example.test/b"},
+		{Title: "Gamma", URL: "https://example.test/c"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Every first drawing is the same stock car; a redraw is right, except
+	// Gamma's, which is the car again.
+	var mu sync.Mutex
+	calls := map[string]int{}
+	gen := stubSVG{fn: func(_ context.Context, req svggen.Request) (svggen.Result, error) {
+		mu.Lock()
+		calls[req.Title]++
+		n := calls[req.Title]
+		mu.Unlock()
+		if n == 1 || strings.Contains(req.Title, "Gamma") {
+			return validTestSVG("car"), nil
+		}
+		return validTestSVG(req.Title), nil
+	}}
+	reg := mcp.NewRegistry()
+	mcp.RegisterCanvasTools(reg, mcp.Deps{
+		Engines: mgr, InfographicPlanner: infographic.MockPlanner{}, ImageGenerator: gen,
+		Blobs: &blob.Local{Dir: t.TempDir()}, Assets: st,
+	})
+	raw, _ := json.Marshal(map[string]string{"topic_id": topic.ID, "title": "Pipeline", "prompt": "The steps"})
+	if _, err := reg.Call(ctx, eng.Session().ID, "generate_infographic", raw); err != nil {
+		t.Fatal(err)
+	}
+	viz, err := eng.GetVizVersion(ctx, eng.VizHistory()[0].ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data infographic.Data
+	if err := json.Unmarshal(viz.Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	if len(data.Icons) != 3 {
+		t.Fatalf("icons = %+v", data.Icons)
+	}
+	shas := map[string]string{}
+	ready := 0
+	for _, icon := range data.Icons {
+		if icon.Status != htmlgen.ImageStatusReady {
+			if icon.Status != htmlgen.ImageStatusFailed || !strings.Contains(icon.Error, "same picture") {
+				t.Fatalf("icon %s: status %s, error %q", icon.ID, icon.Status, icon.Error)
+			}
+			continue
+		}
+		ready++
+		a, err := st.GetAsset(ctx, eng.Session().ID, icon.AssetID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if other, dup := shas[a.SHA256]; dup {
+			t.Fatalf("icons %s and %s show the same picture", other, icon.ID)
+		}
+		shas[a.SHA256] = icon.ID
+	}
+	total := 0
+	for _, n := range calls {
+		total += n
+	}
+	if ready < 2 || total != 5 {
+		t.Fatalf("ready = %d, F13 calls = %v; want ≥ 2 ready after 2 redraws", ready, calls)
+	}
+}
+
+// promptTestSVG is validTestSVG titled like the request but drawn from its prompt,
+// so two slots with the same alt text still get different pictures.
+func promptTestSVG(req svggen.Request) svggen.Result {
+	res := validTestSVG(req.Title)
+	res.SVG = validTestSVG(req.Prompt).SVG
+	return res
 }

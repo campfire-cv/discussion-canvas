@@ -469,11 +469,41 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 			republish("map pins")
 		})
 	}
+	// F13 sometimes answers several prompts on a page it can't draw with one and
+	// the same unrelated picture. The first copy to land keeps it; a later one is
+	// drawn again once, and fails (a monogram) if it comes back the same.
+	var (
+		seenMu sync.Mutex
+		seen   = map[string]int{} // drawing SHA-256 → icon index that has it
+	)
+	unique := func(idx int, res drawnImage) drawnImage {
+		for attempt := 0; ; attempt++ {
+			if res.err != nil || res.asset == nil || res.asset.SHA256 == "" ||
+				strings.HasPrefix(res.asset.GenerationPrompt, logoPromptPrefix) {
+				return res
+			}
+			seenMu.Lock()
+			owner, dup := seen[res.asset.SHA256]
+			if !dup {
+				seen[res.asset.SHA256] = idx
+			}
+			seenMu.Unlock()
+			if !dup || owner == idx {
+				return res
+			}
+			log.Warn("infographic drawing duplicates another on the page", "icon_id", icons[idx].ID,
+				"same_as", icons[owner].ID, "attempt", attempt+1)
+			if attempt == 1 {
+				return drawnImage{err: errDuplicateDrawing}
+			}
+			res = draw(icons[idx], icons[idx].ID == plan.HeroIconID)
+		}
+	}
 	if heroIdx >= 0 {
-		wg.Go(func() { publish(heroIdx, <-earlyResult) })
+		wg.Go(func() { publish(heroIdx, unique(heroIdx, <-earlyResult)) })
 	}
 	for _, idx := range pendingIdx {
-		wg.Go(func() { publish(idx, draw(icons[idx], icons[idx].ID == plan.HeroIconID)) })
+		wg.Go(func() { publish(idx, unique(idx, draw(icons[idx], icons[idx].ID == plan.HeroIconID))) })
 	}
 	wg.Wait()
 
@@ -483,6 +513,10 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 	log.Info("infographic drawings finished", "total_ms", time.Since(jobStart).Milliseconds(), "drawn", drawing)
 	return finalViz, nil
 }
+
+// errDuplicateDrawing fails a slot whose drawing twice came back identical to
+// another illustration on the same page.
+var errDuplicateDrawing = errors.New("the illustrator returned the same picture as another illustration on this page")
 
 // logoPromptPrefix records, as an asset's generation prompt, which logo it holds.
 const logoPromptPrefix = "logo:"
