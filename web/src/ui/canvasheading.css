@@ -79,7 +79,7 @@
   z-index: 10;
   margin: 0;
   width: max-content;
-  font-weight: 500;
+  font-weight: 400;
   line-height: 1.1;
   overflow-wrap: anywhere;
   pointer-events: none;
@@ -111,33 +111,38 @@
 .canvas-heading--corner {
   top: 1rem;
   left: var(--canvas-corner-indent);
+  
   max-width: calc(100% - var(--canvas-corner-indent) - 2.5rem);
   font-size: 1.75rem;
   text-align: left;
   transform: none;
 }
 
-/* Translucent blurred backdrop behind the docked heading and campfire mark.
+/* Translucent backdrop band across the top edge behind the docked heading and
+   campfire mark.
 
-   Slides pan freely under the top-left corner, so the docked heading carries a
-   soft frosted background drawn as a pseudo-element (`z-index: -1` inside the
-   heading's stacking context, below the title text and `.canvas-logo` at
-   `z-index: 11`, and above the canvas). Using a pseudo-element with negative
-   insets keeps the heading's layout box untouched so the hero-to-corner flight
-   geometry stays exact.
+   Slides pan freely under the top edge, so the docked heading carries a full-
+   width backdrop drawn as a pseudo-element (`z-index: -1` inside the heading's
+   stacking context, below the title text, `.canvas-logo` at `z-index: 11`, and
+   `.mic-corner` later in DOM order, and above the canvas). Using a
+   pseudo-element anchored from the heading keeps the heading's layout box
+   untouched so the hero-to-corner flight geometry stays exact, while still
+   growing with the heading if a long title wraps.
 
-   Anchored flush to the top-left edges of the viewport (`top: -1rem`,
-   `left: -3.6rem`) with no border or shadow, so it stays invisible over blank
-   canvas and cleanly shields both the logo and title when slides pass beneath. */
+   Anchored flush to the top and left edges of the viewport (`top: -1rem`,
+   `left: -3.6rem`) and extended across the full viewport width (`100vw`) with
+   no border or shadow, so it stays invisible over blank canvas and cleanly
+   shields the top bar when slides pass beneath. */
 .canvas-heading::before {
   content: "";
   position: absolute;
   z-index: -1;
-  inset: -1rem -1rem -0.75rem calc(-1 * var(--canvas-corner-indent));
+  top: -1rem;
+  bottom: -0.75rem;
+  left: calc(-1 * var(--canvas-corner-indent));
+  width: 100vw;
 
   background: var(--canvas-heading-bg);
-  
-  
 
   /* Nothing is drawn while the title holds the middle of the page: the
      backdrop belongs to the docked state only and fades in over the flight. */
