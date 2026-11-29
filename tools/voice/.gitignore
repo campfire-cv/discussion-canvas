@@ -1,0 +1,5 @@
+.venv/
+*.wav
+*.clips/
+*.cues.json
+out/

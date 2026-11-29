@@ -443,6 +443,8 @@ Docker notes: `server/Dockerfile` builds `./cmd/server` into a distroless image 
 (cd server && go run ./cmd/transcript-sim -script cmd/transcript-sim/testdata/dogs.txt)
 (cd server && go run ./cmd/transcript-sim -serve :8090)  # browser bench
 (cd server && go run ./cmd/stt -o talk.txt talk.wav)     # audio → transcript file
+tools/voice/run.sh transcripts/campfire-demo-transcript.txt -o tools/voice/out/demo.wav  # transcript → voices (Gradium TTS)
+tools/voice/run.sh record tools/voice/out/demo.wav  # play it into a live canvas in Chrome, record an MP4
 # Live microphone into a running server: http://localhost:8080/dev/mic
 npm --prefix web ci
 npm --prefix web run dev       # frontend (Vite)

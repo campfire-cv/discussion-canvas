@@ -1,0 +1,2 @@
+gradium>=0.6.5
+playwright>=1.50
