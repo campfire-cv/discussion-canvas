@@ -30,9 +30,14 @@ const (
 	// DefaultF13MaxConcurrent is how many Espresso requests run at once. One drawing alone
 	// took 9–10 s, six at once 12–23 s each, a dozen or more 28–99 s each.
 	DefaultF13MaxConcurrent = 6
-	defaultF13MaxRetries    = 2
-	defaultF13BaseBackoff   = 500 * time.Millisecond
-	f13MaxBackoff           = 10 * time.Second
+	// DefaultF13HedgeAfter: one drawing alone normally takes 9–10 s (up to ~25 s
+	// under load); past 20 s a lead drawing is likely stuck behind a slow request.
+	DefaultF13HedgeAfter = 20 * time.Second
+	// f13HedgeRecheck is how often to look again for a free key to hedge on.
+	f13HedgeRecheck       = 5 * time.Second
+	defaultF13MaxRetries  = 2
+	defaultF13BaseBackoff = 500 * time.Millisecond
+	f13MaxBackoff         = 10 * time.Second
 )
 
 var (
@@ -79,6 +84,10 @@ type F13 struct {
 
 	// MaxConcurrent bounds the requests in flight per key; 0 = DefaultF13MaxConcurrent.
 	MaxConcurrent int
+	// HedgeAfter: a PriorityHero request (the drawing a user waits for first)
+	// still unanswered after this long is also sent on another key with a free
+	// slot; the first success wins. 0 = DefaultF13HedgeAfter, negative = off.
+	HedgeAfter time.Duration
 
 	startMu sync.Mutex // guards queue rotation and scheduling
 	queues  []f13Queue
@@ -105,6 +114,7 @@ func New(cfg config.Config) Generator {
 		BaseURL:       cfg.F13BaseURL,
 		MaxAssetBytes: cfg.AssetMaxBytes,
 		MaxConcurrent: cfg.F13MaxConcurrent,
+		HedgeAfter:    time.Duration(cfg.F13HedgeAfterMs) * time.Millisecond,
 	}
 }
 
@@ -195,7 +205,7 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 
 		var retryAfterHdr string
 		var attemptErr error
-		statusCode, retryAfterHdr, rawBody, elapsed, attemptErr = f.doAttempt(reqCtx, place, endpoint, bodyBytes, maxHTTPBody)
+		statusCode, retryAfterHdr, rawBody, elapsed, attemptErr = f.hedgedAttempt(reqCtx, place, endpoint, bodyBytes, maxHTTPBody)
 		if attemptErr != nil {
 			if ctx.Err() != nil {
 				return Result{}, fmt.Errorf("svggen: %w", ctx.Err())
@@ -299,18 +309,128 @@ func (f *F13) Generate(ctx context.Context, req Request) (Result, error) {
 	return buildResult(req, userPrompt, sanitized, info), nil
 }
 
+// attemptResult is one Espresso HTTP attempt.
+type attemptResult struct {
+	status     int
+	retryAfter string
+	body       []byte
+	elapsed    time.Duration
+	err        error
+}
+
+func (r attemptResult) ok() bool { return r.err == nil && r.status == http.StatusOK }
+
+// hedgedAttempt runs one attempt. For a PriorityHero request that is still
+// unanswered after HedgeAfter, it also starts the same request on another key
+// that has a free slot right now (it never queues a hedge, so it adds no wait
+// for others), and takes the first success; the other is cancelled. Ordinary
+// illustrations are never hedged: Espresso slows down with load.
+func (f *F13) hedgedAttempt(ctx context.Context, place f13Place, endpoint string, bodyBytes []byte, maxHTTPBody int64) (int, string, []byte, time.Duration, error) {
+	hedgeAfter := f.hedgeAfter()
+	if place.priority < PriorityHero || hedgeAfter <= 0 || f.keyCount() < 2 {
+		return f.doAttempt(ctx, place, endpoint, bodyBytes, maxHTTPBody)
+	}
+	queue, err := f.acquireSlot(ctx, place)
+	if err != nil {
+		return 0, "", nil, 0, fmt.Errorf("svggen: wait to start Espresso request: %w", err)
+	}
+	attemptCtx, cancel := context.WithCancel(ctx)
+	defer cancel() // stops whichever request is still running
+	out := make(chan attemptResult, 2)
+	send := func(q *f13Queue) {
+		var r attemptResult
+		r.status, r.retryAfter, r.body, r.elapsed, r.err = f.sendOn(attemptCtx, q, endpoint, bodyBytes, maxHTTPBody)
+		out <- r
+	}
+	start := time.Now()
+	go send(queue)
+
+	timer := time.NewTimer(hedgeAfter)
+	defer timer.Stop()
+	running, hedged := 1, false
+	var failed attemptResult
+	for {
+		select {
+		case r := <-out:
+			running--
+			if r.ok() {
+				if hedged {
+					f.logger().Info("f13 hedged request finished", "duration_ms", time.Since(start).Milliseconds())
+				}
+				r.elapsed = time.Since(start)
+				return r.status, r.retryAfter, r.body, r.elapsed, r.err
+			}
+			failed = r
+			if running == 0 {
+				return failed.status, failed.retryAfter, failed.body, failed.elapsed, failed.err
+			}
+		case <-timer.C:
+			if hedged {
+				continue
+			}
+			other := f.tryAcquireFree(queue)
+			if other == nil {
+				timer.Reset(f13HedgeRecheck) // every key busy: look again later
+				continue
+			}
+			hedged = true
+			running++
+			f.logger().Warn("f13 lead drawing slow; also sending it on another key",
+				"waited_ms", time.Since(start).Milliseconds())
+			go send(other)
+		case <-ctx.Done():
+			return 0, "", nil, time.Since(start), fmt.Errorf("svggen: %w", ctx.Err())
+		}
+	}
+}
+
+// tryAcquireFree takes a slot on a key other than avoid that can start a
+// request right now (free slot, nobody waiting, spacing passed), or returns nil.
+func (f *F13) tryAcquireFree(avoid *f13Queue) *f13Queue {
+	f.startMu.Lock()
+	defer f.startMu.Unlock()
+	for i := range f.queues {
+		q := &f.queues[i]
+		if q == avoid || len(q.waiting) > 0 || q.inFlight >= f.maxConcurrent() || time.Until(q.nextStart) > 0 {
+			continue
+		}
+		q.inFlight++
+		q.nextStart = time.Now().Add(f13RequestSpacing)
+		return q
+	}
+	return nil
+}
+
+func (f *F13) keyCount() int {
+	f.startMu.Lock()
+	defer f.startMu.Unlock()
+	return len(f.queues)
+}
+
+func (f *F13) hedgeAfter() time.Duration {
+	if f.HedgeAfter == 0 {
+		return DefaultF13HedgeAfter
+	}
+	return f.HedgeAfter
+}
+
 func (f *F13) doAttempt(ctx context.Context, place f13Place, endpoint string, bodyBytes []byte, maxHTTPBody int64) (status int, retryAfter string, rawBody []byte, elapsed time.Duration, err error) {
+	queue, err := f.acquireSlot(ctx, place)
+	if err != nil {
+		return 0, "", nil, 0, fmt.Errorf("svggen: wait to start Espresso request: %w", err)
+	}
+	return f.sendOn(ctx, queue, endpoint, bodyBytes, maxHTTPBody)
+}
+
+// sendOn sends one request with queue's key on a slot already acquired there,
+// and releases the slot.
+func (f *F13) sendOn(ctx context.Context, queue *f13Queue, endpoint string, bodyBytes []byte, maxHTTPBody int64) (status int, retryAfter string, rawBody []byte, elapsed time.Duration, err error) {
+	defer f.releaseSlot(queue)
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return 0, "", nil, 0, fmt.Errorf("svggen: build request: %w", err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
-
-	queue, err := f.acquireSlot(ctx, place)
-	if err != nil {
-		return 0, "", nil, 0, fmt.Errorf("svggen: wait to start Espresso request: %w", err)
-	}
-	defer f.releaseSlot(queue)
 	httpReq.Header.Set("Authorization", "Bearer "+queue.apiKey)
 	start := time.Now()
 	resp, err := f.httpClient().Do(httpReq)

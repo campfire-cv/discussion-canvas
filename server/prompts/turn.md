@@ -48,6 +48,7 @@ or removed a visualization, in the order it happened.
 {{end}}{{if .StillSpeaking}}
 ## Still speaking (unfinished)
 Someone is mid-sentence right now: "{{.StillSpeaking}}…"
-The thought isn't finished: you may research or start a page, but don't draw or redraw anything
-that depends on what they're about to say. Their full sentence comes in your next turn.
+The thought isn't finished: research what it's about (pass `topic` with a title to start the
+topic), but don't create, draw or change anything on the canvas yet — the finished sentence comes in
+your next turn, and that's where you build on this research.
 {{end}}

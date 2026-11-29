@@ -16,6 +16,13 @@ const (
 	endQuestion                 // ? — answer sooner
 )
 
+// earlyTurnTools are the tools an early (long speech) turn may use: research
+// and reading. research/read_url with a topic title may create the topic.
+var earlyTurnTools = map[string]bool{
+	"research": true, "read_url": true, "get_topic_context": true, "list_topics": true,
+	"get_canvas_state": true, "get_viz": true,
+}
+
 // liveSpeechFresh is how recent a partial must be to count as "still speaking"
 // when a turn starts.
 const liveSpeechFresh = 1500 * time.Millisecond

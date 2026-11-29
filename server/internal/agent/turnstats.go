@@ -15,7 +15,7 @@ import (
 // TurnStats is where one agent turn spent its time. Logged as "agent turn"
 // and passed to Config.OnTurn.
 type TurnStats struct {
-	Trigger       string         // "quiet" (debounce timer), "words" (MinWords reached), "flush"
+	Trigger       string         // "quiet" (debounce timer), "words" (MinWords reached), "long_speech", "flush"
 	Inputs        map[string]int // what was pending: transcript, focus, layout, context
 	Start         time.Time      // wall clock
 	WaitedMs      int64          // first pending input → turn start (debounce + waiting for the previous turn)
@@ -89,7 +89,7 @@ func (t TurnStats) Timeline() string {
 func (l *Loop) finishStats(s *TurnStats) {
 	s.TotalMs = time.Since(s.Start).Milliseconds()
 	inputs := make([]string, 0, len(s.Inputs))
-	for _, k := range []string{"transcript", "focus", "layout", "context"} {
+	for _, k := range []string{"transcript", "speech", "focus", "layout", "context"} {
 		if n := s.Inputs[k]; n > 0 {
 			inputs = append(inputs, fmt.Sprintf("%s:%d", k, n))
 		}

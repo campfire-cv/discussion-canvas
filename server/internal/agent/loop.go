@@ -22,7 +22,11 @@ const (
 	DefaultQuietDuration = 1200 * time.Millisecond
 	// DefaultMaxHold caps how long live speech can hold back a pending turn
 	// (from its first input), so a long monologue still gets answered.
-	DefaultMaxHold     = 10 * time.Second
+	DefaultMaxHold = 10 * time.Second
+	// DefaultLongSpeech: someone talking this long without a finished line
+	// (no pause) gets an early turn from the live words, so research and the
+	// page start while they finish.
+	DefaultLongSpeech  = 6 * time.Second
 	DefaultMinWords    = 25
 	DefaultMaxSteps    = 8
 	DefaultTurnTimeout = 60 * time.Second
@@ -44,7 +48,11 @@ type Config struct {
 	MinWords      int           // AGENT_MIN_WORDS; 0 = DefaultMinWords
 	// MaxHold caps how long partials can delay a pending turn (AGENT_MAX_HOLD_MS;
 	// 0 = DefaultMaxHold).
-	MaxHold     time.Duration
+	MaxHold time.Duration
+	// LongSpeech starts an early turn from the live partial once one utterance
+	// has run this long and the agent is idle (AGENT_LONG_SPEECH_MS;
+	// 0 = DefaultLongSpeech, negative = off).
+	LongSpeech  time.Duration
 	MaxSteps    int
 	TurnTimeout time.Duration
 	// DocumentTurnTimeout bounds a dropped document's turn (0 = DefaultDocumentTurnTimeout).
@@ -79,6 +87,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.MaxHold <= 0 {
 		c.MaxHold = DefaultMaxHold
+	}
+	if c.LongSpeech == 0 {
+		c.LongSpeech = DefaultLongSpeech
 	}
 	if c.MaxSteps <= 0 {
 		c.MaxSteps = DefaultMaxSteps
@@ -147,12 +158,19 @@ type Loop struct {
 	// (Gradium does), so a line without it is unfinished. Until then lines
 	// are taken as they come (transcript scripts, unpunctuated STT).
 	punctuated bool
+
+	// The running turn, so an early (long speech) turn can be cancelled when
+	// its sentence is finished and the real turn should start.
+	turnCancel context.CancelFunc
+	turnEarly  bool
 }
 
 // liveSpeech is the most recent partial transcript: someone is mid-sentence.
 type liveSpeech struct {
 	id, text string
 	at       time.Time
+	since    time.Time // first partial of this utterance
+	early    bool      // an early (long speech) turn was started for it
 }
 
 // NewLoop starts a background single-flight worker for the given session Engine.
@@ -201,7 +219,24 @@ func (l *Loop) OnSegment(seg canvas.TranscriptSegment) {
 	if !seg.Final {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		l.live = liveSpeech{id: seg.ID, text: seg.Text, at: l.cfg.Clock.Now()}
+		now := l.cfg.Clock.Now()
+		if l.live.id != seg.ID {
+			l.live = liveSpeech{id: seg.ID, since: now}
+		}
+		l.live.text, l.live.at = seg.Text, now
+		// A long run of speech with no pause produces no finished line, so
+		// nothing would reach the agent until it ends: start one early turn
+		// from the live words (shown as "Still speaking") if the agent is idle.
+		if l.ctx.Err() == nil && l.cfg.LongSpeech > 0 && !l.live.early && !l.inFlight &&
+			l.pendingEvents == 0 && now.Sub(l.live.since) >= l.cfg.LongSpeech {
+			l.live.early = true
+			l.notePendingLocked("speech")
+			l.fillerOnly = false
+			l.trigger = "long_speech"
+			l.turnReady = true
+			l.cond.Broadcast()
+			return
+		}
 		if l.ctx.Err() == nil && l.pendingEvents > 0 && l.timer != nil && !l.turnReady &&
 			l.cfg.Clock.Now().Sub(l.firstPendingAt) < l.cfg.MaxHold {
 			l.resetTimerLocked()
@@ -221,6 +256,12 @@ func (l *Loop) OnSegment(seg canvas.TranscriptSegment) {
 		end = endStatement // no punctuation from this source: can't tell, treat as complete
 	}
 	if l.live.id == seg.ID {
+		if l.live.early && l.turnEarly && l.turnCancel != nil {
+			// The early turn for this utterance is still running: stop it so
+			// the real turn starts now with the whole sentence. Its research
+			// is already stored on the topic.
+			l.turnCancel()
+		}
 		l.live = liveSpeech{} // that sentence is finished
 	}
 	l.notePendingLocked("transcript")
@@ -472,6 +513,19 @@ func (l *Loop) executeTurnWith(seenSeq int64, stats *TurnStats, doc *Document) i
 	}
 	turnCtx, cancel := context.WithTimeout(l.ctx, timeout)
 	defer cancel()
+	early := stats.Trigger == "long_speech"
+	l.mu.Lock()
+	l.turnCancel, l.turnEarly = cancel, early
+	l.mu.Unlock()
+	defer func() {
+		l.mu.Lock()
+		l.turnCancel, l.turnEarly = nil, false
+		l.mu.Unlock()
+	}()
+	// superseded: an early turn cancelled because its sentence is finished.
+	superseded := func() bool {
+		return early && l.ctx.Err() == nil && errors.Is(turnCtx.Err(), context.Canceled)
+	}
 
 	// Ensure status returns to idle when the turn ends (unless session is closing).
 	defer func() {
@@ -526,6 +580,11 @@ func (l *Loop) executeTurnWith(seenSeq int64, stats *TurnStats, doc *Document) i
 	}}
 	sessionID := l.engine.Session().ID
 	toolDefs := l.tools.Tools()
+	if early {
+		// Mid-sentence: gather facts only. Pages and drawings wait for the
+		// finished sentence (the next turn), so nothing is left half-made.
+		toolDefs = slices.DeleteFunc(toolDefs, func(t mcp.Tool) bool { return !earlyTurnTools[t.Name] })
+	}
 
 	stats.Outcome = "max_steps"
 	for step := 0; step < l.cfg.MaxSteps; step++ {
@@ -540,6 +599,10 @@ func (l *Loop) executeTurnWith(seenSeq int64, stats *TurnStats, doc *Document) i
 			}
 			if l.ctx.Err() != nil {
 				stats.Outcome = "closed"
+				return seenSeq
+			}
+			if superseded() {
+				stats.Outcome = "superseded"
 				return seenSeq
 			}
 			l.cfg.Logger.Warn("agent model generate failed", "session_id", sessionID, "step", step, "error", err)

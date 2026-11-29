@@ -19,7 +19,10 @@ visualization has a stable id so the agent can later focus, update, replace or r
     Batching (`agent/batching.go`; Gradium punctuates, rules apply once a line ended in `.?!`):
     the word trigger waits for a sentence end; a line without end punctuation waits 2× quiet,
     a question ½×; filler-only input ("yeah", "okay") starts no turn; a turn started mid-sentence
-    gets a "Still speaking" section (the live partial) telling the agent not to draw on it yet. Single-flight turns, ≤ 8 model steps, 60 s timeout, `agent.status`
+    gets a "Still speaking" section (the live partial) telling the agent not to draw on it yet.
+    An utterance running ≥ 6 s with no pause (`AGENT_LONG_SPEECH_MS`) starts an early turn from the
+    partial if the agent is idle: research/read tools only, cancelled (`superseded`) as soon as that
+    sentence is final so the real turn starts at once. Single-flight turns, ≤ 8 model steps, 60 s timeout, `agent.status`
     events. A step's tool calls run in parallel (≤ `MaxParallelTools`), except `set_topic`s,
     calls on the same `viz_id`, and new viz with the same topic + title, which keep model order.
     Each turn logs `agent turn` (trigger, waited_ms, per-step model/tool ms; `Config.OnTurn` hook).

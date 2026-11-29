@@ -315,3 +315,106 @@ func TestTurnInputShowsUnfinishedSpeech(t *testing.T) {
 		t.Errorf("finished sentence still shown as unfinished:\n%s", p)
 	}
 }
+
+// Long speech with no pause (no finished line) gets one early turn from the
+// live words, so the agent can research and start the page meanwhile.
+func TestLongSpeechStartsEarlyTurn(t *testing.T) {
+	h := newBatchHarness(t)
+	words := "help me have a meaningful conversation about Switzerland what sort of mountains"
+	partial := func(n int) {
+		h.loop.OnSegment(canvas.TranscriptSegment{ID: "seg_long", Text: strings.Join(strings.Fields(words)[:n], " "), Final: false})
+	}
+	for i := 1; i <= 7; i++ { // one partial per second
+		partial(i)
+		h.clock.Advance(time.Second)
+	}
+	if n := h.turns(); n != 1 {
+		t.Fatalf("turns after 7 s of speech = %d, want 1 early turn", n)
+	}
+	prompt := h.scripted.Calls()[0].History[0].Text
+	if !strings.Contains(prompt, "Still speaking") || !strings.Contains(prompt, "meaningful conversation about") {
+		t.Errorf("early turn input lacks the live words:\n%s", prompt)
+	}
+	for i := 8; i <= 12; i++ { // same utterance keeps going: no second early turn
+		partial(i)
+		h.clock.Advance(time.Second)
+	}
+	if n := h.turns(); n != 1 {
+		t.Fatalf("second early turn for the same utterance: %d", n)
+	}
+	h.loop.OnSegment(canvas.TranscriptSegment{ID: "seg_long", Text: words + " do you have there", Final: true})
+	if n := h.advance(2 * time.Second); n != 2 {
+		t.Fatalf("finished line did not get its normal turn: %d", n)
+	}
+}
+
+// An early turn may only research, and is cancelled as soon as its sentence
+// is finished so the real turn starts at once.
+func TestEarlyTurnResearchOnlyAndCancelledByFinal(t *testing.T) {
+	ctx := context.Background()
+	eng, err := canvas.CreateSession(ctx, store.NewMem(), "Early", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, unsub, err := eng.Subscribe(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unsub()
+	reg := (&probe{}).registry("research", "start_page", "generate_infographic", "get_canvas_state")
+	scripted := agent.NewScripted()
+	started := make(chan struct{})
+	scripted.EnqueueFunc(func(ctx context.Context, _ string, _ []agent.Message) (agent.Response, error) {
+		close(started)
+		<-ctx.Done() // a slow model step, until the turn is cancelled
+		return agent.Response{}, ctx.Err()
+	})
+	var (
+		mu    sync.Mutex
+		stats []agent.TurnStats
+	)
+	clock := agent.NewFakeClock(time.Time{})
+	loop := agent.NewLoop(ctx, eng, scripted, reg, agent.Config{
+		Clock: clock, OnTurn: func(s agent.TurnStats) { mu.Lock(); stats = append(stats, s); mu.Unlock() },
+	})
+	defer loop.Close()
+
+	for i := 0; i < 7; i++ {
+		loop.OnSegment(canvas.TranscriptSegment{ID: "seg_u", Text: "talking about the alps and", Final: false})
+		clock.Advance(time.Second)
+	}
+	<-started
+	if tools := scripted.Calls()[0].Tools; len(tools) != 2 { // research + get_canvas_state
+		names := []string{}
+		for _, tl := range tools {
+			names = append(names, tl.Name)
+		}
+		t.Fatalf("early turn offered %v, want research/read tools only", names)
+	}
+
+	seg, _ := eng.AppendTranscript(ctx, canvas.TranscriptSegment{ID: "seg_u", Text: "talking about the alps and their glaciers.", Final: true})
+	loop.OnSegment(seg)
+	clock.Advance(2 * time.Second)
+	if err := loop.WaitIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(stats) != 2 || stats[0].Outcome != "superseded" || stats[1].Trigger != "quiet" {
+		t.Fatalf("turns = %+v", stats)
+	}
+	if got := len(scripted.Calls()[1].Tools); got != 4 {
+		t.Errorf("real turn offered %d tools, want all 4", got)
+	}
+	for {
+		select {
+		case ev := <-events:
+			if ev.Type == canvas.EventError {
+				t.Errorf("cancelled early turn emitted an error event: %+v", ev)
+			}
+			continue
+		default:
+		}
+		break
+	}
+}

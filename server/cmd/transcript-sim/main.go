@@ -142,6 +142,7 @@ func run(ctx context.Context, opts simOptions, out io.Writer, logger *slog.Logge
 		QuietDuration: time.Duration(cfg.AgentQuietMs) * time.Millisecond, // AGENT_* env, 0 = defaults
 		MinWords:      cfg.AgentMinWords,
 		MaxHold:       time.Duration(cfg.AgentMaxHoldMs) * time.Millisecond,
+		LongSpeech:    time.Duration(cfg.AgentLongSpeechMs) * time.Millisecond,
 		Clock:         clock,
 		Logger:        logger,
 	})

@@ -24,14 +24,20 @@ type Config struct {
 	AgentQuietMs   int
 	AgentMinWords  int
 	AgentMaxHoldMs int
-	TavilyAPIKey   string
+	// AgentLongSpeechMs: an utterance this long without a pause gets an early
+	// turn (AGENT_LONG_SPEECH_MS; 0 = 6000, negative = off).
+	AgentLongSpeechMs int
+	TavilyAPIKey      string
 	// GeocoderURL is the Nominatim server for map addresses; "off" disables geocoding.
 	GeocoderURL string
 	F13APIKey   string // one key or a comma-separated list
 	F13BaseURL  string
 	// F13MaxConcurrent bounds F13 requests in flight per key (0 = svggen's default).
 	F13MaxConcurrent int
-	GradiumAPIKey    string
+	// F13HedgeAfterMs: re-send a slow lead drawing on another key after this
+	// many ms (F13_HEDGE_AFTER_MS; 0 = svggen's default 20000, negative = off).
+	F13HedgeAfterMs int
+	GradiumAPIKey   string
 	// STTDriver picks speech-to-text for audio.start: "gradium", "script"
 	// (replays STTScript, no mic or key needed) or "off". Empty = gradium if
 	// GRADIUM_API_KEY is set, else off.
@@ -68,11 +74,13 @@ func Load() (Config, error) {
 		AgentQuietMs:      envInt("AGENT_QUIET_MS", 0),
 		AgentMinWords:     envInt("AGENT_MIN_WORDS", 0),
 		AgentMaxHoldMs:    envInt("AGENT_MAX_HOLD_MS", 0),
+		AgentLongSpeechMs: envIntSigned("AGENT_LONG_SPEECH_MS", 0),
 		TavilyAPIKey:      envOr("TAVILY_API_KEY", ""),
 		GeocoderURL:       envOr("GEOCODER_URL", "https://nominatim.openstreetmap.org"),
 		F13APIKey:         envOr("F13_API_KEY", ""),
 		F13BaseURL:        envOr("F13_BASE_URL", "https://ls-espresso-openai-yezmxbhcwq-ew.a.run.app/v1"),
 		F13MaxConcurrent:  envInt("F13_MAX_CONCURRENT", 0),
+		F13HedgeAfterMs:   envIntSigned("F13_HEDGE_AFTER_MS", 0),
 		GradiumAPIKey:     envOr("GRADIUM_API_KEY", ""),
 		STTDriver:         envOr("STT_DRIVER", ""),
 		STTScript:         envOr("STT_SCRIPT", ""),
@@ -208,6 +216,15 @@ func (c Config) Geocoder() geocode.Geocoder {
 		return nil
 	}
 	return geocode.NewNominatim(c.GeocoderURL)
+}
+
+// envIntSigned reads an integer (negative allowed); anything else gives fallback.
+func envIntSigned(key string, fallback int) int {
+	n, err := strconv.Atoi(strings.TrimSpace(os.Getenv(key)))
+	if err != nil {
+		return fallback
+	}
+	return n
 }
 
 // envInt reads a non-negative integer; anything else gives fallback.

@@ -202,5 +202,6 @@ func LoopTiming(cfg config.Config) agent.Config {
 		QuietDuration: time.Duration(cfg.AgentQuietMs) * time.Millisecond,
 		MinWords:      cfg.AgentMinWords,
 		MaxHold:       time.Duration(cfg.AgentMaxHoldMs) * time.Millisecond,
+		LongSpeech:    time.Duration(cfg.AgentLongSpeechMs) * time.Millisecond,
 	}
 }

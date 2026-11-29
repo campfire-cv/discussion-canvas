@@ -101,6 +101,10 @@ takes the next free slot on its key ahead of queued item drawings. Within a key'
 with the same priority start first in, first out by `Generate` call. A retry goes ahead of every
 fresh request on its key, including heroes, because its slide is already waiting for it. Retries
 go oldest first by the ticket their `Generate` call took.
+**Hedging.** A `PriorityHero` request still unanswered after `F13_HEDGE_AFTER_MS` (default
+20 s) is also sent on another key that has a free slot right then (never queued); the first success
+wins and the other is cancelled. One drawing once took 126 s alone; ordinary illustrations are
+never hedged, since duplicate load slows Espresso for everyone.
 An infographic starts at most
 `infographic.MaxDrawnIllustrations` (20) new drawings, hero included; over that it keeps the hero
 and shows its items without drawings (`Plan.CapIllustrations`). Drawings reused by an edit are free.
