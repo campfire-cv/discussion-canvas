@@ -24,7 +24,7 @@ services:
       # taken. Plain `docker compose up` interpolates .env as before.
       WS_ORIGINS: ${WS_ORIGINS:-localhost:5173,127.0.0.1:5173}
     ports:
-      - "${SERVER_PORT:-8080}:8080"
+      - "127.0.0.1:${SERVER_PORT:-8080}:8080"   # localhost only: the API has no authentication
     volumes:
       - assets:/data/assets                 # local SVG blob storage (R2 later)
     depends_on:
@@ -50,7 +50,7 @@ services:
       STORAGE_DRIVER: local                 # r2 driver not implemented yet
       ASSETS_DIR: /data/assets
     ports:
-      - "${BENCH_PORT:-8090}:8090"
+      - "127.0.0.1:${BENCH_PORT:-8090}:8090"   # localhost only: the bench has no authentication
     volumes:
       - assets:/data/assets
     restart: unless-stopped
