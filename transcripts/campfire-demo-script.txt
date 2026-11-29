@@ -28,6 +28,7 @@ ARC
 0:10 · HOOK: 36 hours, the last 4 for slides
 
 0:10  A: "Here's our 36 hours: 32 hours building, and the last 4 making slides about it."
+0:16  B: "Four, if we're lucky."
 
   ON SCREEN: a bar page splitting the 36 hours, F13 drawing of an exhausted hacker as hero.
   LEARNED: run 2 also drew a second donut chart for this line. The v3 seed asks for one bar page only.
@@ -37,6 +38,7 @@ ARC
 0:20 · PROBLEM: It's not just us
 
 0:20  A: "And it's not just hackathons. Office workers lose six and a half hours a week to presentations."
+0:27  B: "That's almost a whole workday."
 
   ON SCREEN: weekly hours in office apps, exact empower Office Study 2025 numbers
   (presentations 6.5 h, emails 7 h, spreadsheets 7.7 h, word processing 7.7 h).
@@ -53,6 +55,7 @@ ARC
 
 0:40  B: "Speaking of things worth drawing: where do I get a vegan croissant in Paris? I'm on the ICE on Friday."
 0:49  A: "Not now!"
+0:51  B: "Come on, it's important."
 0:56  A: "Okay, that's actually useful. It even found the addresses."
 
   ON SCREEN: real OpenStreetMap map with five vegan bakeries pinned, a line on each,
@@ -75,7 +78,8 @@ ARC
 
 1:16 · UNDER THE HOOD: How that map just happened
 
-1:16  A: "Under the hood: our browser streams audio to a Go server, Gradium transcribes word
+1:16  B: "And to be clear: nothing here is pre-made. The slides are generated as we speak."
+1:20  A: "Under the hood: our browser streams audio to a Go server, Gradium transcribes word
       by word, and after two and a half seconds of quiet a Gemini agent picks its tools.
       Tavily researched those bakeries, OpenStreetMap pinned them, F13 drew the croissant.
       Every page lives in MongoDB with its own id, which is why we can edit it by voice."
@@ -128,15 +132,19 @@ Rehearsal and dead-mic fallback: open /c/<session>?replay=1, paste, press Play.
 [+4.5s] B: Amazing. So who's making the slides?
 [+3.0s] A: Oh no.
 [+2.0s] A: Here's our 36 hours: 32 hours building, and the last 4 making slides about it.
-[+10.0s] A: And it's not just hackathons. Office workers lose six and a half hours a week to presentations.
-[+12.0s] A: So here's the twist: there are no slides in this pitch. Everything on screen was drawn while we talked.
+[+6.0s] B: Four, if we're lucky.
+[+4.0s] A: And it's not just hackathons. Office workers lose six and a half hours a week to presentations.
+[+7.0s] B: That's almost a whole workday.
+[+5.0s] A: So here's the twist: there are no slides in this pitch. Everything on screen was drawn while we talked.
 [+8.0s] B: Speaking of things worth drawing: where do I get a vegan croissant in Paris? I'm on the ICE on Friday.
 [+9.0s] A: Not now!
-[+7.0s] A: Okay, that's actually useful. It even found the addresses.
+[+2.0s] B: Come on, it's important.
+[+5.0s] A: Okay, that's actually useful. It even found the addresses.
 [+8.0s] B: Can you add Gare de l'Est to the croissant map? That's where our train from Berlin arrives.
 [+8.0s] A: Same map, new version. It knows which page we mean.
+[+4.0s] B: And to be clear: nothing here is pre-made. The slides are generated as we speak.
 [+4.0s] A: Under the hood: our browser streams audio to a Go server, Gradium transcribes word by word, and after two and a half seconds of quiet a Gemini agent picks its tools. Tavily researched those bakeries, OpenStreetMap pinned them, F13 drew the croissant. Every page lives in MongoDB with its own id, which is why we can edit it by voice.
-[+22.0s] A: Today it's a hackathon pitch and a croissant. Tomorrow it's every class, sales call and stand-up.
+[+18.0s] A: Today it's a hackathon pitch and a croissant. Tomorrow it's every class, sales call and stand-up.
 [+9.0s] A: We're Campfire. Don't make slides. Just talk.
 
 CHECKLIST
