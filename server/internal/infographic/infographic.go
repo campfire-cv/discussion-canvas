@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/yoavschneider/discussion-canvas/server/internal/htmlgen"
+	"github.com/yoavschneider/discussion-canvas/server/internal/logo"
 	"github.com/yoavschneider/discussion-canvas/server/internal/research"
 )
 
@@ -410,6 +411,7 @@ func (p *Plan) Validate() error {
 			icon.Alt = icon.Prompt
 		}
 		icon.Format = normalizeFormat(icon.Format)
+		icon.Logo = logo.NormalizeSlug(icon.Logo)
 		specs[icon.ID] = icon
 	}
 	icons := make([]htmlgen.ImageSpec, 0, len(p.Items)+1)

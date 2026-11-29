@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/yoavschneider/discussion-canvas/server/internal/geocode"
+	"github.com/yoavschneider/discussion-canvas/server/internal/logo"
 )
 
 // Config holds all server configuration loaded from the environment.
@@ -30,8 +31,10 @@ type Config struct {
 	TavilyAPIKey      string
 	// GeocoderURL is the Nominatim server for map addresses; "off" disables geocoding.
 	GeocoderURL string
-	F13APIKey   string // one key or a comma-separated list
-	F13BaseURL  string
+	// LogoURL is the Simple Icons CDN for real logos on infographic icons; "off" draws them instead.
+	LogoURL    string
+	F13APIKey  string // one key or a comma-separated list
+	F13BaseURL string
 	// F13MaxConcurrent bounds F13 requests in flight per key (0 = svggen's default).
 	F13MaxConcurrent int
 	// F13HedgeAfterMs: re-send a slow lead drawing on another key after this
@@ -77,6 +80,7 @@ func Load() (Config, error) {
 		AgentLongSpeechMs: envIntSigned("AGENT_LONG_SPEECH_MS", 0),
 		TavilyAPIKey:      envOr("TAVILY_API_KEY", ""),
 		GeocoderURL:       envOr("GEOCODER_URL", "https://nominatim.openstreetmap.org"),
+		LogoURL:           envOr("LOGO_URL", logo.DefaultSimpleIconsURL),
 		F13APIKey:         envOr("F13_API_KEY", ""),
 		F13BaseURL:        envOr("F13_BASE_URL", "https://ls-espresso-openai-yezmxbhcwq-ew.a.run.app/v1"),
 		F13MaxConcurrent:  envInt("F13_MAX_CONCURRENT", 0),
@@ -216,6 +220,14 @@ func (c Config) Geocoder() geocode.Geocoder {
 		return nil
 	}
 	return geocode.NewNominatim(c.GeocoderURL)
+}
+
+// Logos returns the configured logo source, or nil when LOGO_URL is "off".
+func (c Config) Logos() logo.Source {
+	if strings.EqualFold(strings.TrimSpace(c.LogoURL), "off") {
+		return nil
+	}
+	return logo.NewSimpleIcons(c.LogoURL)
 }
 
 // envIntSigned reads an integer (negative allowed); anything else gives fallback.

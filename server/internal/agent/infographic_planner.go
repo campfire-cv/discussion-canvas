@@ -115,7 +115,8 @@ var infographicPlannerTools = []mcp.Tool{
 							"id": {"type": "string", "description": "Unique slot id matching an item icon_id (e.g. img_1)."},
 							"prompt": {"type": "string", "description": "Concise, self-contained F13 drawing prompt for one subject with no text baked in."},
 							"alt": {"type": "string", "description": "Accessible description of the icon."},
-							"format": {"type": "string", "enum": ["vector", "color", "pixel_art"]}
+							"format": {"type": "string", "enum": ["vector", "color", "pixel_art"]},
+							"logo": {"type": "string", "description": "When the subject is a real product, company, service or technology with a well-known logo: its Simple Icons slug (lowercase brand name, no spaces, e.g. googlegemini, mongodb, go, react, openstreetmap). The real logo is shown instead of a drawing; prompt is drawn only if no logo is found."}
 						}
 					}
 				}
@@ -137,6 +138,7 @@ func (p *InfographicPlanner) Plan(ctx context.Context, req infographic.Request) 
 		Prompt string `json:"prompt"`
 		Alt    string `json:"alt,omitempty"`
 		Format string `json:"format,omitempty"`
+		Logo   string `json:"logo,omitempty"`
 	}
 	type prevInfographic struct {
 		infographic.Spec
@@ -167,6 +169,7 @@ func (p *InfographicPlanner) Plan(ctx context.Context, req infographic.Request) 
 				Prompt: ic.Prompt,
 				Alt:    ic.Alt,
 				Format: ic.Format,
+				Logo:   ic.Logo,
 			})
 		}
 		input.CurrentInfographic = ci

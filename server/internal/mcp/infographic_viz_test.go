@@ -16,6 +16,7 @@ import (
 	"github.com/yoavschneider/discussion-canvas/server/internal/canvas"
 	"github.com/yoavschneider/discussion-canvas/server/internal/htmlgen"
 	"github.com/yoavschneider/discussion-canvas/server/internal/infographic"
+	"github.com/yoavschneider/discussion-canvas/server/internal/logo"
 	"github.com/yoavschneider/discussion-canvas/server/internal/mcp"
 	"github.com/yoavschneider/discussion-canvas/server/internal/research"
 	"github.com/yoavschneider/discussion-canvas/server/internal/store"
@@ -416,4 +417,97 @@ func slicesIndex(icons []htmlgen.ImageState, id string) int {
 		}
 	}
 	return -1
+}
+
+// logoPlanner names a logo on every icon of the mock plan, in order.
+type logoPlanner struct{ logos []string }
+
+func (p logoPlanner) Plan(ctx context.Context, req infographic.Request) (infographic.Plan, error) {
+	plan, err := infographic.MockPlanner{}.Plan(ctx, req)
+	for i := range plan.Icons {
+		if i < len(p.logos) {
+			plan.Icons[i].Logo = p.logos[i]
+		}
+	}
+	return plan, err
+}
+
+type stubLogos map[string]string
+
+func (s stubLogos) Logo(_ context.Context, slug string) ([]byte, error) {
+	if svg, ok := s[slug]; ok {
+		return logo.Pad([]byte(svg)), nil
+	}
+	return nil, logo.ErrNotFound
+}
+
+func TestInfographicShowsRealLogosAndDrawsTheRest(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	st := store.NewMem()
+	eng, err := canvas.CreateSession(ctx, st, "Logo test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := canvas.NewManager(st)
+	mgr.Register(eng)
+	topic, err := eng.SetTopic(ctx, "Stack", "What runs the app", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.RecordResearch(ctx, topic.ID, []research.Finding{
+		{Title: "Go", URL: "https://example.test/go"},
+		{Title: "Gradium", URL: "https://example.test/gradium"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var drawn []string
+	var mu sync.Mutex
+	gen := stubSVG{fn: func(_ context.Context, req svggen.Request) (svggen.Result, error) {
+		mu.Lock()
+		drawn = append(drawn, req.Title)
+		mu.Unlock()
+		return validTestSVG(req.Title), nil
+	}}
+	reg := mcp.NewRegistry()
+	mcp.RegisterCanvasTools(reg, mcp.Deps{
+		Engines: mgr, InfographicPlanner: logoPlanner{logos: []string{"Go", "gradium"}}, ImageGenerator: gen,
+		Logos: stubLogos{"go": `<svg fill="#00ADD8" role="img" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><title>Go</title><path d="M0 0h24v24H0z"/></svg>`},
+		Blobs: &blob.Local{Dir: t.TempDir()}, Assets: st,
+	})
+	raw, _ := json.Marshal(map[string]string{"topic_id": topic.ID, "title": "Stack", "prompt": "The services"})
+	if _, err := reg.Call(ctx, eng.Session().ID, "generate_infographic", raw); err != nil {
+		t.Fatal(err)
+	}
+	vizs := eng.VizHistory()
+	if len(vizs) != 1 {
+		t.Fatalf("visualizations = %+v", vizs)
+	}
+	viz, err := eng.GetVizVersion(ctx, vizs[0].ID, 0)
+	if err != nil || viz.Status != canvas.VizReady {
+		t.Fatalf("viz = %+v, %v", viz, err)
+	}
+	var data infographic.Data
+	if err := json.Unmarshal(viz.Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	if len(data.Icons) != 2 || data.Icons[0].Logo != "go" || data.Icons[1].Logo != "gradium" {
+		t.Fatalf("icons = %+v", data.Icons)
+	}
+	for _, icon := range data.Icons {
+		if icon.Status != htmlgen.ImageStatusReady {
+			t.Fatalf("icon not ready: %+v", icon)
+		}
+	}
+	logoAsset, err := st.GetAsset(ctx, eng.Session().ID, data.Icons[0].AssetID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if logoAsset.GenerationPrompt != "logo:go" || data.Icons[0].Width != 360 || data.Icons[0].Height != 360 {
+		t.Fatalf("logo asset prompt = %q, icon = %+v", logoAsset.GenerationPrompt, data.Icons[0])
+	}
+	// Only the icon whose brand has no logo went to F13.
+	if len(drawn) != 1 || drawn[0] != data.Icons[1].Alt {
+		t.Fatalf("drawn = %v, want only %q", drawn, data.Icons[1].Alt)
+	}
 }

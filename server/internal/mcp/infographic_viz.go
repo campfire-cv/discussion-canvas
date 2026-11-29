@@ -16,6 +16,7 @@ import (
 	"github.com/yoavschneider/discussion-canvas/server/internal/htmlgen"
 	"github.com/yoavschneider/discussion-canvas/server/internal/ids"
 	"github.com/yoavschneider/discussion-canvas/server/internal/infographic"
+	"github.com/yoavschneider/discussion-canvas/server/internal/logo"
 	"github.com/yoavschneider/discussion-canvas/server/internal/research"
 	"github.com/yoavschneider/discussion-canvas/server/internal/svggen"
 )
@@ -40,10 +41,27 @@ type drawnImage struct {
 }
 
 // drawInfographicImage generates and stores one illustration into its pre-allocated slot.
-// A hero takes the next free F13 slot ahead of queued item drawings.
+// A slot naming a logo shows the brand's real mark when one is found, and is drawn
+// from its prompt otherwise. A hero takes the next free F13 slot ahead of queued item drawings.
 func (d Deps) drawInfographicImage(ctx context.Context, req infographic.Request, spec htmlgen.ImageState, hero bool) drawnImage {
 	if err := ctx.Err(); err != nil {
 		return drawnImage{err: err}
+	}
+	if spec.Logo != "" && d.Logos != nil {
+		svg, err := d.Logos.Logo(ctx, spec.Logo)
+		if err == nil {
+			res := svggen.Result{SVG: svg, Name: spec.Logo + ".svg", Alt: spec.Alt, Prompt: logoPromptPrefix + spec.Logo}
+			asset, w, h, err := d.storeInfographicIcon(ctx, req, spec, res.Prompt, res)
+			if err == nil {
+				return drawnImage{asset: asset, w: w, h: h}
+			}
+			slog.Warn("infographic logo not stored; drawing instead", "session_id", req.SessionID, "logo", spec.Logo, "error", err)
+		} else if !errors.Is(err, logo.ErrNotFound) {
+			slog.Warn("infographic logo fetch failed; drawing instead", "session_id", req.SessionID, "logo", spec.Logo, "error", err)
+		}
+		if err := ctx.Err(); err != nil {
+			return drawnImage{err: err}
+		}
 	}
 	f13Req := svggen.Request{
 		SessionID: req.SessionID,
@@ -77,6 +95,7 @@ func (d Deps) newImageSlot(ctx context.Context, sessionID string, spec htmlgen.I
 		Alt:        spec.Alt,
 		Prompt:     spec.Prompt,
 		Format:     spec.Format,
+		Logo:       spec.Logo,
 		Status:     htmlgen.ImageStatusGenerating,
 	}, nil
 }
@@ -172,7 +191,7 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 	if job.req.Previous != nil {
 		for _, prev := range job.req.Previous.Icons {
 			if prev.Status == htmlgen.ImageStatusReady && prev.AssetID != "" && prev.ContentURL != "" {
-				reuse[htmlReuseKey(prev.Format, prev.Prompt)] = prev
+				reuse[iconReuseKey(prev.Format, prev.Prompt, prev.Logo)] = prev
 			}
 		}
 	}
@@ -187,7 +206,7 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 				return pic, true
 			}
 		}
-		prev, ok := reuse[htmlReuseKey(spec.Format, spec.Prompt)]
+		prev, ok := reuse[iconReuseKey(spec.Format, spec.Prompt, spec.Logo)]
 		return prev, ok
 	}
 
@@ -293,6 +312,7 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 				Alt:        spec.Alt,
 				Prompt:     spec.Prompt,
 				Format:     spec.Format,
+				Logo:       spec.Logo,
 				Status:     htmlgen.ImageStatusReady,
 				Width:      prev.Width,
 				Height:     prev.Height,
@@ -462,6 +482,14 @@ func (d Deps) runInfographicJob(ctx context.Context, job infographicJob, pending
 	stateMu.Unlock()
 	log.Info("infographic drawings finished", "total_ms", time.Since(jobStart).Milliseconds(), "drawn", drawing)
 	return finalViz, nil
+}
+
+// logoPromptPrefix records, as an asset's generation prompt, which logo it holds.
+const logoPromptPrefix = "logo:"
+
+// iconReuseKey identifies an earlier drawing an edit can keep: same prompt, format and logo.
+func iconReuseKey(format, prompt, logoSlug string) string {
+	return htmlReuseKey(format, prompt) + "\x00" + logoSlug
 }
 
 func (d Deps) storeInfographicIcon(ctx context.Context, req infographic.Request, spec htmlgen.ImageState, prompt string, result svggen.Result) (*canvas.Asset, int, int, error) {

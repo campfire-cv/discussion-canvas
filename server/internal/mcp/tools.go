@@ -12,6 +12,7 @@ import (
 	"github.com/yoavschneider/discussion-canvas/server/internal/geocode"
 	"github.com/yoavschneider/discussion-canvas/server/internal/htmlgen"
 	"github.com/yoavschneider/discussion-canvas/server/internal/infographic"
+	"github.com/yoavschneider/discussion-canvas/server/internal/logo"
 	"github.com/yoavschneider/discussion-canvas/server/internal/research"
 	"github.com/yoavschneider/discussion-canvas/server/internal/svggen"
 )
@@ -33,7 +34,9 @@ type Deps struct {
 	HTMLPlanner        htmlgen.Planner
 	InfographicPlanner infographic.Planner
 	// Geocoder pins map infographic items to their street addresses; nil keeps the planner's coordinates.
-	Geocoder       geocode.Geocoder
+	Geocoder geocode.Geocoder
+	// Logos supplies real brand marks for infographic icons that name one; nil draws them all.
+	Logos          logo.Source
 	ImageGenerator svggen.Generator // raw F13 (or mock) generator for individual images; falls back to SVGGenerator
 	Blobs          blob.BlobStore
 	Assets         AssetStore

@@ -1207,6 +1207,7 @@ components:
         format:
           type: string
           enum: [vector, color, pixel_art, photo]
+        logo: { type: string, description: "Simple Icons slug when the slot shows a brand's real logo instead of a drawing (the prompt is drawn if no logo is found)" }
         status: { $ref: "#/components/schemas/HtmlImageStatus" }
         error: { type: string, description: Failure reason when `status` is `failed` }
         width: { type: integer, minimum: 1 }

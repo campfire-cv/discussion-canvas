@@ -92,6 +92,13 @@ Illustrations are the page's character, not decoration on every card. Plan few, 
 - Steps, hierarchy and illustrated lists: one drawing per item, same viewpoint and subject.
 - Charts: add small item drawings only when they make categories instantly recognizable
   (food bowl, vet stethoscope); otherwise just the hero.
+- Real logos: when an item *is* a real product, company, service or technology with a known
+  logo (Gemini, MongoDB, Go, React, Spotify, Tesla), give its icon `logo` = its Simple Icons slug
+  — the brand name in lowercase with spaces and punctuation removed (`googlegemini`, `mongodb`,
+  `go`, `react`, `nodedotjs`, `openstreetmap`). The real logo is shown instead of a drawing.
+  Still write a full drawing `prompt` for it, showing what that item does: it is drawn when the brand has no logo there (small or
+  new companies often don't). Never use `logo` for the hero, for a generic category ("a
+  database", "cloud storage"), or to depict something a brand merely makes.
 
 The canvas shows every drawing whole at its own shape and large, so compose for that: the hero
 as a wide landscape scene, portraits with the subject filling the frame (same framing for every

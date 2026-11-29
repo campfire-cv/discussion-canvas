@@ -62,6 +62,9 @@ type ImageSpec struct {
 	Prompt string `json:"prompt"`
 	Alt    string `json:"alt,omitempty"`
 	Format string `json:"format,omitempty"` // "vector" | "color" | "pixel_art" | "photo"
+	// Logo is a Simple Icons slug (e.g. "googlegemini"): show that brand's real logo
+	// instead of drawing Prompt, which stays as the fallback when no logo is found.
+	Logo string `json:"logo,omitempty"`
 }
 
 // Plan is the planner's output before asset URLs are bound and F13 drawings run.
@@ -117,6 +120,7 @@ type ImageState struct {
 	Alt        string `json:"alt,omitempty"`
 	Prompt     string `json:"prompt,omitempty"`
 	Format     string `json:"format,omitempty"`
+	Logo       string `json:"logo,omitempty"` // Simple Icons slug the slot shows (see ImageSpec.Logo)
 	Status     string `json:"status"`
 	Error      string `json:"error,omitempty"`
 	Width      int    `json:"width,omitempty"`
