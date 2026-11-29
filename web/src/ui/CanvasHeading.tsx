@@ -3,7 +3,7 @@ import { LEAD_MS, WORD_MS } from './titleMoment'
 import './canvasheading.css'
 
 /** What stands in the corner before the conversation has a subject. */
-const APP_NAME = 'precis'
+const APP_NAME = 'campfire'
 
 /**
  * The page's title, and the two places it lives.
