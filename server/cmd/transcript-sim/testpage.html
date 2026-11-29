@@ -417,24 +417,101 @@ function appendTimeline(d) { const t = $('transcript'); t.append(d); t.scrollTop
 function logEvent(ev) {
   if (ev.type === 'transcript' && $('hideTranscript').checked) return;
   const det = document.createElement('details');
-  det.innerHTML = `<summary><span class="ty ${ev.type}">${ev.type}</span> #${ev.seq} <span style="color:var(--muted)">${summary(ev)}</span></summary><pre></pre>`;
-  det.querySelector('pre').textContent = JSON.stringify(ev.payload, null, 2);
+  const sum = document.createElement('summary');
+  const ty = document.createElement('span');
+  ty.className = 'ty ' + String(ev.type || '');
+  ty.textContent = ev.type;
+  const desc = document.createElement('span');
+  desc.style.color = 'var(--muted)';
+  desc.textContent = summary(ev);
+  sum.append(ty, ` #${ev.seq} `, desc);
+  const pre = document.createElement('pre');
+  pre.textContent = JSON.stringify(ev.payload, null, 2);
+  det.append(sum, pre);
   const log = $('log'); log.append(det); log.scrollTop = log.scrollHeight;
 }
 function logLocal(type, msg) { logEvent({ type, seq: '—', payload: { message: msg } }); }
 function summary(ev) {
   const p = ev.payload || {};
-  return esc(p.text || (p.topic && p.topic.title) || (p.viz && p.viz.title) || p.status || p.viz_id || p.message || '');
+  return String(p.text || (p.topic && p.topic.title) || (p.viz && p.viz.title) || p.status || p.viz_id || p.message || '');
+}
+
+const HTML_ALLOWED_TAGS = new Set([
+  'div', 'header', 'footer', 'section', 'article', 'aside', 'main', 'nav', 'figure', 'figcaption',
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'span', 'strong', 'em', 'b', 'i', 'u', 's', 'small',
+  'mark', 'code', 'pre', 'br', 'hr', 'ul', 'ol', 'li', 'dl', 'dt', 'dd',
+  'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'caption', 'blockquote', 'time', 'progress', 'meter', 'img',
+]);
+const HTML_DROP_SUBTREE = new Set([
+  'script', 'style', 'iframe', 'object', 'embed', 'applet', 'svg', 'math', 'template',
+  'noscript', 'canvas', 'form', 'textarea', 'select', 'option', 'head', 'title', 'link', 'meta', 'base',
+]);
+const HTML_GLOBAL_ATTRS = new Set(['class', 'id', 'role', 'title', 'lang', 'dir']);
+const HTML_TAG_ATTRS = {
+  th: new Set(['colspan', 'rowspan', 'scope']),
+  td: new Set(['colspan', 'rowspan']),
+  time: new Set(['datetime']),
+  progress: new Set(['value', 'max']),
+  meter: new Set(['value', 'min', 'max', 'low', 'high', 'optimum']),
+  ol: new Set(['start', 'reversed']),
+  img: new Set(['src', 'alt', 'width', 'height']),
+};
+
+function isSafeImgUrl(url) {
+  if (!url) return false;
+  const s = String(url).trim();
+  if (s.startsWith('/') && !s.startsWith('//')) return true;
+  try {
+    const u = new URL(s, window.location.origin);
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeDomNode(node) {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return [document.createTextNode(node.nodeValue || '')];
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) return [];
+  const tag = node.tagName.toLowerCase();
+  if (HTML_DROP_SUBTREE.has(tag)) return [];
+  if (!HTML_ALLOWED_TAGS.has(tag)) {
+    const promoted = [];
+    for (const child of node.childNodes) promoted.push(...sanitizeDomNode(child));
+    return promoted;
+  }
+  const el = document.createElement(tag);
+  const tagAllowed = HTML_TAG_ATTRS[tag];
+  for (const attr of node.attributes) {
+    const k = attr.name.toLowerCase();
+    if (k.startsWith('on') || k === 'style') continue;
+    if (k === 'src' && tag === 'img') {
+      if (isSafeImgUrl(attr.value)) el.setAttribute('src', attr.value.trim());
+      continue;
+    }
+    if (HTML_GLOBAL_ATTRS.has(k) || (tagAllowed && tagAllowed.has(k)) || k.startsWith('data-') || k.startsWith('aria-')) {
+      el.setAttribute(k, attr.value);
+    }
+  }
+  if (tag !== 'img' && tag !== 'br' && tag !== 'hr') {
+    for (const child of node.childNodes) el.append(...sanitizeDomNode(child));
+  }
+  return [el];
 }
 
 function hydrateHtmlPage(container, data) {
-  container.innerHTML = data.html || '';
+  const doc = new DOMParser().parseFromString(String(data.html || ''), 'text/html');
+  const safeNodes = [];
+  for (const child of doc.body.childNodes) safeNodes.push(...sanitizeDomNode(child));
+  container.replaceChildren(...safeNodes);
   const byId = new Map((data.images || []).map(im => [im.id, im]));
   for (const img of container.querySelectorAll('img[data-image-id]')) {
     const meta = byId.get(img.dataset.imageId);
     const status = (meta && meta.status) || img.dataset.status || 'generating';
-    if (status === 'ready' && (meta && meta.content_url || img.getAttribute('src'))) {
-      img.src = (meta && meta.content_url) || img.getAttribute('src');
+    const rawUrl = (meta && meta.content_url) || img.getAttribute('src');
+    if (status === 'ready' && isSafeImgUrl(rawUrl)) {
+      img.src = rawUrl.trim();
       img.alt = (meta && meta.alt) || img.alt || '';
     } else {
       const ph = document.createElement('div');
@@ -442,7 +519,7 @@ function hydrateHtmlPage(container, data) {
       ph.textContent = status === 'failed'
         ? `Image failed: ${(meta && meta.error) || img.alt || img.dataset.imageId}`
         : `Drawing: ${img.alt || (meta && meta.alt) || img.dataset.imageId}…`;
-      img.replaceWith(ph);
+      img.parentNode.replaceChild(ph, img);
     }
   }
 }
@@ -481,7 +558,12 @@ function render() {
   $('lineCount').textContent = state.lines;
   const c = $('canvas');
   const vs = [...state.viz.values()];
-  if (!vs.length) { c.innerHTML = '<div class="empty">' + (sid ? 'No visualizations yet — keep talking.' : 'Start a session and talk — visualizations land here.') + '</div>'; }
+  if (!vs.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.textContent = sid ? 'No visualizations yet — keep talking.' : 'Start a session and talk — visualizations land here.';
+    c.replaceChildren(empty);
+  }
   else {
     const seen = new Set();
     for (const v of vs) {
@@ -495,7 +577,7 @@ function render() {
         el.ondblclick = () => openViewer(state.viz.get(v.id));
         el.querySelector('img.svg-img').onerror = (ev) => { ev.target.alt = 'SVG failed to load: ' + ev.target.dataset.src; };
         el.onclick = () => setUserFocus(v.id);
-        c.append(el);
+        c.appendChild(el);
       }
       const isHtml = v.kind === 'html';
       const hasHtml = isHtml && v.data && v.data.html;
@@ -560,14 +642,24 @@ function render() {
   }
   const tp = $('topics');
   const ts = [...state.topics.values()];
-  tp.innerHTML = ts.length ? '' : '<p class="hint">none yet</p>';
+  if (!ts.length) {
+    const hint = document.createElement('p');
+    hint.className = 'hint';
+    hint.textContent = 'none yet';
+    tp.replaceChildren(hint);
+  } else {
+    tp.replaceChildren();
+  }
   for (const t of ts) {
     const d = document.createElement('div');
     d.className = 'topic' + (t.id === state.active ? ' active' : '');
-    d.innerHTML = `<b></b><small></small>`;
-    d.querySelector('b').textContent = t.title;
-    d.querySelector('small').textContent = `${t.id} · ${t.status} · ${(t.viz_ids || []).length} viz · ${t.source_count || 0} sources` + (t.summary ? ' — ' + t.summary : '');
-    tp.append(d);
+    const b = document.createElement('b');
+    b.textContent = t.title;
+    const sm = document.createElement('small');
+    sm.textContent = `${t.id} · ${t.status} · ${(t.viz_ids || []).length} viz · ${t.source_count || 0} sources` + (t.summary ? ' — ' + t.summary : '');
+    d.appendChild(b);
+    d.appendChild(sm);
+    tp.appendChild(d);
   }
 }
 
@@ -643,8 +735,15 @@ function fmtDur(ms) {
 }
 function stats(xs) { if (!xs.length) return null; const sum = xs.reduce((a, b) => a + b, 0); return { n: xs.length, avg: sum / xs.length, max: Math.max(...xs), sum }; }
 function renderTimings() {
+  const box = $('timings');
   const turns = [...tm.turns.values()].sort((a, b) => a.start - b.start);
-  if (!turns.length && !tm.svg.size) { $('timings').innerHTML = '<p class="hint">Turn, model, tool and SVG drawing times appear here.</p>'; return; }
+  if (!turns.length && !tm.svg.size) {
+    const empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.textContent = 'Turn, model, tool and SVG drawing times appear here.';
+    box.replaceChildren(empty);
+    return;
+  }
   const done = turns.filter(t => t.done && t.end);
   // Wait = from the last line a turn picked up to the turn starting (debounce + queueing).
   const waits = [], lines = [...tm.lineAts].sort((a, b) => a - b);
@@ -653,18 +752,47 @@ function renderTimings() {
   const svgDone = [...tm.svg.values()].filter(j => j.end && !j.failed).map(j => j.end - j.start);
   const svgFailed = [...tm.svg.values()].filter(j => j.failed).length;
   const svgRunning = [...tm.svg.values()].filter(j => !j.end);
-  const rows = [];
-  const row = (label, st, cls = '', extra = '') => rows.push(`<tr class="${cls}"><td>${label}</td><td>${st ? st.n : 0}</td><td>${st ? fmtDur(st.avg) : '—'}</td><td>${st ? fmtDur(st.max) : '—'}</td><td>${st ? fmtDur(st.sum) : '—'}</td><td style="text-align:left;color:var(--muted)">${extra}</td></tr>`);
+  const table = document.createElement('table');
+  const hr = table.createTHead().insertRow();
+  for (const h of ['', 'n', 'avg', 'max', 'total', '']) {
+    const th = document.createElement('th');
+    th.textContent = h;
+    hr.appendChild(th);
+  }
+  const tbody = table.createTBody();
+  const row = (label, st, cls = '', extra = '') => {
+    const tr = tbody.insertRow();
+    if (cls) tr.className = cls;
+    const cells = [
+      label,
+      st ? String(st.n) : '0',
+      st ? fmtDur(st.avg) : '—',
+      st ? fmtDur(st.max) : '—',
+      st ? fmtDur(st.sum) : '—',
+      extra,
+    ];
+    cells.forEach((val, idx) => {
+      const td = tr.insertCell();
+      td.textContent = val;
+      if (idx === 5) {
+        td.style.textAlign = 'left';
+        td.style.color = 'var(--muted)';
+      }
+    });
+  };
   const running = turns.filter(t => !t.done);
   row('Agent turns', stats(done.map(t => t.end - t.start)), '', running.length ? `${running.length} running` : '');
   row('wait before turn', stats(waits), 'sub', 'last line → turn start');
   row('model steps', stats(tm.steps), 'sub', `${(tm.steps.length / Math.max(turns.length, 1)).toFixed(1)} / turn`);
-  for (const [name, xs] of [...tm.tools.entries()].sort((a, b) => stats(b[1]).sum - stats(a[1]).sum)) row(esc(name), stats(xs), 'sub');
+  for (const [name, xs] of [...tm.tools.entries()].sort((a, b) => stats(b[1]).sum - stats(a[1]).sum)) row(name, stats(xs), 'sub');
   if (tm.svg.size) row('SVG drawing', stats(svgDone), svgRunning.length ? 'run' : '',
     [svgRunning.length ? `${svgRunning.length} drawing (${svgRunning.map(j => fmtDur(Date.now() - j.start)).join(', ')})` : '', svgFailed ? `${svgFailed} failed` : ''].filter(Boolean).join(' · '));
   const busy = done.reduce((a, t) => a + (t.end - t.start), 0), wall = Date.now() - startedAt;
-  $('timings').innerHTML = `<table><thead><tr><th></th><th>n</th><th>avg</th><th>max</th><th>total</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table>
-    <p class="hint" style="margin-top:6px">Agent busy ${fmtDur(busy)} of ${fmtDur(wall)} (${wall ? Math.round(100 * busy / wall) : 0}%) · model ${fmtDur(turns.reduce((a, t) => a + t.model, 0))} · tools ${fmtDur(turns.reduce((a, t) => a + t.tools, 0))} · SVG drawing runs in the background</p>`;
+  const note = document.createElement('p');
+  note.className = 'hint';
+  note.style.marginTop = '6px';
+  note.textContent = `Agent busy ${fmtDur(busy)} of ${fmtDur(wall)} (${wall ? Math.round(100 * busy / wall) : 0}%) · model ${fmtDur(turns.reduce((a, t) => a + t.model, 0))} · tools ${fmtDur(turns.reduce((a, t) => a + t.tools, 0))} · SVG drawing runs in the background`;
+  box.replaceChildren(table, note);
 }
 setInterval(() => { if ([...tm.svg.values()].some(j => !j.end)) scheduleTimings(); }, 1000);
 
@@ -855,7 +983,7 @@ function loadPreset(name) {
   if (p.seed && !sid) $('seed').value = p.seed;
   stopPlay(); cursor = 0; stopPlay();
 }
-for (const name of Object.keys(SCRIPTS)) $('preset').append(new Option(name, name));
+for (const name of Object.keys(SCRIPTS)) $('preset').appendChild(new Option(name, name));
 $('preset').onchange = (e) => loadPreset(e.target.value);
 loadPreset(Object.keys(SCRIPTS)[0]);
 
