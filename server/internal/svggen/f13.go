@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/yoavschneider/discussion-canvas/server/internal/config"
@@ -665,6 +666,44 @@ func extractSingleSVG(content string) ([]byte, error) {
 	return []byte(s), nil
 }
 
+const (
+	maxFindingTitleRunes   = 200
+	maxFindingSnippetRunes = 600
+)
+
+// sanitizeUntrusted prepares third-party text (research titles and snippets) for
+// inclusion in the prompt as data. It flattens the text to a single line, drops
+// control characters, replaces angle brackets so the text cannot forge or close
+// the delimiter that marks the research block, and bounds its length.
+func sanitizeUntrusted(s string, maxRunes int) string {
+	var b strings.Builder
+	space := false
+	for _, r := range s {
+		switch {
+		case r == '<':
+			r = '‹'
+		case r == '>':
+			r = '›'
+		}
+		if unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			if unicode.IsSpace(r) {
+				space = true
+			}
+			continue
+		}
+		if space && b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		space = false
+		b.WriteRune(r)
+	}
+	out := b.String()
+	if rs := []rune(out); len(rs) > maxRunes {
+		out = strings.TrimSpace(string(rs[:maxRunes-1])) + "…"
+	}
+	return out
+}
+
 func buildF13Prompt(req Request) (string, error) {
 	style := resolveStyle(req)
 
@@ -693,7 +732,7 @@ func buildF13Prompt(req Request) (string, error) {
 			data.Steps = append([]string(nil), req.Steps...)
 		} else {
 			for _, f := range req.Findings {
-				if t := strings.TrimSpace(f.Title); t != "" {
+				if t := sanitizeUntrusted(f.Title, maxFindingTitleRunes); t != "" {
 					data.Steps = append(data.Steps, t)
 				}
 			}
@@ -716,8 +755,8 @@ func buildF13Prompt(req Request) (string, error) {
 	// Progressively add optional finding context while keeping total <= 8,000 chars.
 	best := baseText
 	for _, fd := range req.Findings {
-		title := strings.TrimSpace(fd.Title)
-		snippet := strings.TrimSpace(fd.Snippet)
+		title := sanitizeUntrusted(fd.Title, maxFindingTitleRunes)
+		snippet := sanitizeUntrusted(fd.Snippet, maxFindingSnippetRunes)
 		if title == "" && snippet == "" {
 			continue
 		}
