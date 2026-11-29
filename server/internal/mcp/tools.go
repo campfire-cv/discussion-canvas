@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -262,6 +263,11 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 			if err != nil {
 				return nil, err
 			}
+			if in.Kind == canvas.KindSVG {
+				if in.Data, err = d.bindSVGAsset(ctx, sessionID, in.Data); err != nil {
+					return nil, err
+				}
+			}
 			v, err := eng.CreateViz(ctx, in.TopicID, in.Kind, in.Title, in.Subtitle, in.Data, in.Options, in.Sources)
 			if err != nil {
 				return nil, err
@@ -351,6 +357,17 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 			if err != nil {
 				return nil, err
 			}
+			if len(bytes.TrimSpace(in.Patch.Data)) > 0 {
+				cur, gerr := eng.GetVizVersion(ctx, in.VizID, 0)
+				if gerr != nil {
+					return nil, gerr
+				}
+				if cur.Kind == canvas.KindSVG {
+					if in.Patch.Data, err = d.bindSVGAsset(ctx, sessionID, in.Patch.Data); err != nil {
+						return nil, err
+					}
+				}
+			}
 			v, err := eng.UpdateViz(ctx, in.VizID, in.Patch.Title, in.Patch.Subtitle, in.Patch.Data, in.Patch.Options, in.Patch.Sources)
 			if err != nil {
 				return nil, err
@@ -397,6 +414,11 @@ func RegisterCanvasTools(r *Registry, d Deps) {
 			eng, err := getEngine(ctx, sessionID)
 			if err != nil {
 				return nil, err
+			}
+			if in.Kind == canvas.KindSVG {
+				if in.Data, err = d.bindSVGAsset(ctx, sessionID, in.Data); err != nil {
+					return nil, err
+				}
 			}
 			v, err := eng.ReplaceViz(ctx, in.VizID, in.Kind, in.Title, in.Subtitle, in.Data, in.Options, in.Sources)
 			if err != nil {
@@ -912,6 +934,40 @@ func truncateRunes(s string, max int) string {
 		return s
 	}
 	return string(r[:max])
+}
+
+// bindSVGAsset constrains agent-supplied svg data to a stored asset of this session. The
+// model may name the asset (asset_id) but never the URL: every viewer's browser loads
+// content_url in an <img>, so a model-chosen URL would make all viewers request an
+// arbitrary remote address. content_url is therefore replaced by the URL recorded on the
+// session's own asset record, and unknown asset ids are rejected.
+func (d Deps) bindSVGAsset(ctx context.Context, sessionID string, data json.RawMessage) (json.RawMessage, error) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(bytes.TrimSpace(data), &obj); err != nil {
+		return nil, fmt.Errorf("data for svg must be a JSON object: %w", err)
+	}
+	var assetID string
+	_ = json.Unmarshal(obj["asset_id"], &assetID)
+	assetID = strings.TrimSpace(assetID)
+	const hint = "svg data must name a stored session asset by \"asset_id\" (a_…); content_url is set by the server. Use generate_svg to draw a new SVG or show_image for a stored picture"
+	if assetID == "" {
+		return nil, errors.New(hint)
+	}
+	g, ok := d.Assets.(assetGetter)
+	if !ok {
+		return nil, fmt.Errorf("mcp: asset store cannot read assets")
+	}
+	a, err := g.GetAsset(ctx, sessionID, assetID)
+	if err != nil || a == nil || a.ContentURL == "" {
+		return nil, fmt.Errorf("unknown asset %q in this session: %s", assetID, hint)
+	}
+	url, err := json.Marshal(a.ContentURL)
+	if err != nil {
+		return nil, err
+	}
+	obj["asset_id"], _ = json.Marshal(a.ID)
+	obj["content_url"] = url
+	return json.Marshal(obj)
 }
 
 // checkDrawableKind rejects visualization kinds the canvas cannot draw. The store still
