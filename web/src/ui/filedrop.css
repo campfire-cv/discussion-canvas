@@ -1,0 +1,88 @@
+/* The whole window, veiled, while something is being dragged onto it.
+
+   A scrim rather than a panel: there is no target to aim at, because the
+   target is the page — so the page itself dims and says so. White and
+   translucent in both colour schemes, which is why the ink below is set
+   explicitly instead of inherited: the canvas may be dark underneath, but
+   this sheet is not.
+
+   `pointer-events: none` throughout. The drag is tracked on `window`
+   (`useFileDrag`), so the overlay never needs to receive an event, and if it
+   did it would be a cursor trap over the canvas. */
+.file-drop {
+  position: fixed;
+  z-index: 40;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.1rem;
+  pointer-events: none;
+
+  --drop-ink: #1a1a1f;
+  /* The duotone layer. Warm, and the one saturated thing on screen — the
+     drop is the only thing happening while this is up. */
+  --drop-ember: #f97316;
+
+  background: rgba(255, 255, 255, 0.76);
+  backdrop-filter: blur(6px);
+  animation: file-drop-in 140ms ease-out both;
+}
+
+@keyframes file-drop-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+/* The icon above the words, at the size of a small illustration rather than
+   an icon in a row of them. */
+.file-drop__icon {
+  display: block;
+  color: var(--drop-ink);
+  animation: file-drop-rise 320ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+/* Phosphor's duotone weight draws the fill as a second path at `opacity:
+   0.2`, inheriting the icon's colour — so recolouring that one path is the
+   whole of "orange as a secondary colour". Opacity goes back up, since the
+   orange is carrying the contrast now and 20% of it is a smudge. */
+.file-drop__icon path[opacity="0.2"] {
+  fill: var(--drop-ember);
+  opacity: 0.85;
+}
+
+.file-drop__label {
+  margin: 0;
+  font-family: "Geist Variable", var(--font-sans);
+  font-size: 1.6rem;
+  font-weight: 300;
+  letter-spacing: 0.01em;
+  color: var(--drop-ink);
+  animation: file-drop-rise 320ms cubic-bezier(0.4, 0, 0.2, 1) 40ms both;
+}
+
+@keyframes file-drop-rise {
+  from {
+    opacity: 0;
+    transform: translateY(0.4rem);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .file-drop,
+  .file-drop__icon,
+  .file-drop__label {
+    animation: none;
+  }
+}

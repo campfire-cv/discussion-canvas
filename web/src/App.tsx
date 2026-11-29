@@ -12,10 +12,12 @@ import {
 import { InfiniteCanvas } from './canvas/InfiniteCanvas'
 import { useSession } from './session/useSession'
 import { CanvasHeading } from './ui/CanvasHeading'
+import { FileDropOverlay } from './ui/FileDropOverlay'
 import { ListeningIndicator } from './ui/ListeningIndicator'
 import { SessionRail } from './ui/SessionRail'
 import { useTitleMoment } from './ui/titleMoment'
 import { TranscriptReplay } from './ui/TranscriptReplay'
+import { UploadStatus } from './ui/UploadStatus'
 import { VizOverview } from './ui/VizOverview'
 import { Waveform } from './ui/Waveform'
 import { useCanvasEvents } from './ws/useCanvasEvents'
@@ -85,6 +87,11 @@ function App() {
       {/* Bottom-right hot corner: every viz at once, in a grid. */}
       <VizOverview />
       <SessionRail currentId={session?.id} />
+      {/* Over everything, for as long as a file is held over the window; on
+          release it posts the files to this session and the corner below
+          reports them. */}
+      <FileDropOverlay sessionId={session?.id ?? null} />
+      <UploadStatus />
       {replayMode ? <TranscriptReplay socket={socket} /> : (
         <>
           {/* One hover area in the corner: the mic switch, and the debug door

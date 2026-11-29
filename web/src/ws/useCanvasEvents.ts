@@ -9,10 +9,12 @@ import {
   setAgentStatusAtom,
   upsertVizAtom,
 } from '../canvas/atoms'
+import { applyDocumentAtom } from '../session/uploads'
 import { CLIENT_ID } from './clientId'
 import type {
   AgentStatusPayload,
   CanvasSnapshot,
+  DocumentUpdatedPayload,
   ErrorPayload,
   LayoutUpdatedPayload,
   ServerEvent,
@@ -44,6 +46,7 @@ export function useCanvasEvents(socket: WebSocket | null): void {
   const removeViz = useSetAtom(removeVizAtom)
   const focusViz = useSetAtom(focusVizAtom)
   const applyLayout = useSetAtom(applyLayoutAtom)
+  const applyDocument = useSetAtom(applyDocumentAtom)
 
   useEffect(() => {
     if (!socket) return
@@ -105,6 +108,11 @@ export function useCanvasEvents(socket: WebSocket | null): void {
         case 'agent.status':
           setAgentStatus((event.payload as AgentStatusPayload).status)
           break
+        // A file dropped here: the second half of its corner status, now that
+        // the bytes are the server's problem (`session/uploads.ts`).
+        case 'document.updated':
+          applyDocument((event.payload as DocumentUpdatedPayload).document)
+          break
         case 'error': {
           const err = event.payload as ErrorPayload
           console.warn(`[ws] server error: ${err.code} — ${err.message}`)
@@ -119,5 +127,15 @@ export function useCanvasEvents(socket: WebSocket | null): void {
 
     socket.addEventListener('message', onMessage)
     return () => socket.removeEventListener('message', onMessage)
-  }, [socket, applySnapshot, setActiveTopic, setAgentStatus, upsertViz, removeViz, focusViz, applyLayout])
+  }, [
+    socket,
+    applySnapshot,
+    setActiveTopic,
+    setAgentStatus,
+    upsertViz,
+    removeViz,
+    focusViz,
+    applyLayout,
+    applyDocument,
+  ])
 }
