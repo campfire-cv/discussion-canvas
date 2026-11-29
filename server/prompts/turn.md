@@ -48,7 +48,10 @@ or removed a visualization, in the order it happened.
 {{end}}{{if .StillSpeaking}}
 ## Still speaking (unfinished)
 Someone is mid-sentence right now: "{{.StillSpeaking}}…"
-The thought isn't finished: research what it's about (pass `topic` with a title to start the
+{{if .ActOnUnfinished}}Don't wait for the rest of the sentence: act on what is already clear — research it and create
+or change visualizations now, the same as for a finished line. When the finished sentence arrives
+next turn, build on what you made (update it) rather than starting it again.
+{{else}}The thought isn't finished: research what it's about (pass `topic` with a title to start the
 topic), but don't create, draw or change anything on the canvas yet — the finished sentence comes in
 your next turn, and that's where you build on this research.
-{{end}}
+{{end}}{{end}}

@@ -39,6 +39,9 @@ type Turn struct {
 	// StillSpeaking is what someone is saying right now, unfinished (the live
 	// partial transcript) when the turn started mid-sentence.
 	StillSpeaking string
+	// ActOnUnfinished: don't wait for the sentence to finish — act on what is
+	// already clear (agent.Config.WaitForSpeaker off).
+	ActOnUnfinished bool
 }
 
 // Document is a document the user dropped on the canvas, as the model reads

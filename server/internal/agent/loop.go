@@ -52,9 +52,15 @@ type Config struct {
 	// LongSpeech starts an early turn from the live partial once one utterance
 	// has run this long and the agent is idle (AGENT_LONG_SPEECH_MS;
 	// 0 = DefaultLongSpeech, negative = off).
-	LongSpeech  time.Duration
-	MaxSteps    int
-	TurnTimeout time.Duration
+	LongSpeech time.Duration
+	// WaitForSpeaker makes the agent hold back while someone is mid-sentence
+	// (AGENT_WAIT_FOR_SPEAKER): live words delay a pending turn (up to MaxHold),
+	// a turn started mid-sentence may only research and is cancelled once the
+	// sentence is final, and the prompt says not to draw yet. Off (the default),
+	// none of that waits: the agent acts on the unfinished words at once.
+	WaitForSpeaker bool
+	MaxSteps       int
+	TurnTimeout    time.Duration
 	// DocumentTurnTimeout bounds a dropped document's turn (0 = DefaultDocumentTurnTimeout).
 	DocumentTurnTimeout time.Duration
 	// TranscriptLines optionally limits the timeline to the last N segments (0 = whole conversation).
@@ -237,7 +243,7 @@ func (l *Loop) OnSegment(seg canvas.TranscriptSegment) {
 			l.cond.Broadcast()
 			return
 		}
-		if l.ctx.Err() == nil && l.pendingEvents > 0 && l.timer != nil && !l.turnReady &&
+		if l.cfg.WaitForSpeaker && l.ctx.Err() == nil && l.pendingEvents > 0 && l.timer != nil && !l.turnReady &&
 			l.cfg.Clock.Now().Sub(l.firstPendingAt) < l.cfg.MaxHold {
 			l.resetTimerLocked()
 		}
@@ -256,7 +262,7 @@ func (l *Loop) OnSegment(seg canvas.TranscriptSegment) {
 		end = endStatement // no punctuation from this source: can't tell, treat as complete
 	}
 	if l.live.id == seg.ID {
-		if l.live.early && l.turnEarly && l.turnCancel != nil {
+		if l.cfg.WaitForSpeaker && l.live.early && l.turnEarly && l.turnCancel != nil {
 			// The early turn for this utterance is still running: stop it so
 			// the real turn starts now with the whole sentence. Its research
 			// is already stored on the topic.
@@ -513,7 +519,9 @@ func (l *Loop) executeTurnWith(seenSeq int64, stats *TurnStats, doc *Document) i
 	}
 	turnCtx, cancel := context.WithTimeout(l.ctx, timeout)
 	defer cancel()
-	early := stats.Trigger == "long_speech"
+	// An early (long speech) turn is research-only and cancellable only when
+	// the agent waits for speakers; otherwise it is an ordinary turn.
+	early := stats.Trigger == "long_speech" && l.cfg.WaitForSpeaker
 	l.mu.Lock()
 	l.turnCancel, l.turnEarly = cancel, early
 	l.mu.Unlock()
@@ -559,6 +567,7 @@ func (l *Loop) executeTurnWith(seenSeq int64, stats *TurnStats, doc *Document) i
 
 	turnData, maxSegSeq := l.buildTurnPromptData(seenSeq)
 	turnData.StillSpeaking = stats.liveText
+	turnData.ActOnUnfinished = !l.cfg.WaitForSpeaker
 	var attachments []Attachment
 	if doc != nil {
 		turnData.Document = doc.promptData()

@@ -203,9 +203,10 @@ func newMux(st store.Store, blobs blob.BlobStore, engines *canvas.Manager, live 
 // values keep the agent defaults).
 func LoopTiming(cfg config.Config) agent.Config {
 	return agent.Config{
-		QuietDuration: time.Duration(cfg.AgentQuietMs) * time.Millisecond,
-		MinWords:      cfg.AgentMinWords,
-		MaxHold:       time.Duration(cfg.AgentMaxHoldMs) * time.Millisecond,
-		LongSpeech:    time.Duration(cfg.AgentLongSpeechMs) * time.Millisecond,
+		QuietDuration:  time.Duration(cfg.AgentQuietMs) * time.Millisecond,
+		MinWords:       cfg.AgentMinWords,
+		MaxHold:        time.Duration(cfg.AgentMaxHoldMs) * time.Millisecond,
+		LongSpeech:     time.Duration(cfg.AgentLongSpeechMs) * time.Millisecond,
+		WaitForSpeaker: cfg.AgentWaitForSpeaker,
 	}
 }

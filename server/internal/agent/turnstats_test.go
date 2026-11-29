@@ -151,7 +151,7 @@ func TestPartialsHoldPendingTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	loop := agent.NewLoop(ctx, eng, scripted, mcp.NewRegistry(), agent.Config{
-		QuietDuration: 1200 * time.Millisecond, MaxHold: 5 * time.Second, Clock: clock,
+		QuietDuration: 1200 * time.Millisecond, MaxHold: 5 * time.Second, Clock: clock, WaitForSpeaker: true,
 	})
 	defer loop.Close()
 	partial := canvas.TranscriptSegment{ID: "p", Text: "and another", Final: false}
@@ -376,6 +376,7 @@ func TestEarlyTurnResearchOnlyAndCancelledByFinal(t *testing.T) {
 	clock := agent.NewFakeClock(time.Time{})
 	loop := agent.NewLoop(ctx, eng, scripted, reg, agent.Config{
 		Clock: clock, OnTurn: func(s agent.TurnStats) { mu.Lock(); stats = append(stats, s); mu.Unlock() },
+		WaitForSpeaker: true,
 	})
 	defer loop.Close()
 
@@ -416,5 +417,87 @@ func TestEarlyTurnResearchOnlyAndCancelledByFinal(t *testing.T) {
 		default:
 		}
 		break
+	}
+}
+
+// Without WaitForSpeaker (the default), live words don't hold a pending turn
+// back: it fires on the quiet timer even while someone keeps talking.
+func TestPartialsDoNotHoldWithoutWaitForSpeaker(t *testing.T) {
+	ctx := context.Background()
+	scripted := agent.NewScripted()
+	clock := agent.NewFakeClock(time.Time{})
+	eng, err := canvas.CreateSession(ctx, store.NewMem(), "NoHold", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loop := agent.NewLoop(ctx, eng, scripted, mcp.NewRegistry(), agent.Config{
+		QuietDuration: 1200 * time.Millisecond, MaxHold: 5 * time.Second, Clock: clock,
+	})
+	defer loop.Close()
+	seg, _ := eng.AppendTranscript(ctx, canvas.TranscriptSegment{Text: "we should get a dog", Final: true})
+	loop.OnSegment(seg)
+	clock.Advance(700 * time.Millisecond)
+	loop.OnSegment(canvas.TranscriptSegment{ID: "p", Text: "and another", Final: false})
+	clock.Advance(600 * time.Millisecond) // 1.3 s after the final, despite the partial
+	if err := loop.WaitIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(scripted.Calls()); n != 1 {
+		t.Fatalf("turns = %d, want 1 (partials must not hold it back)", n)
+	}
+	if p := scripted.Calls()[0].History[0].Text; !strings.Contains(p, "Don't wait for the rest") {
+		t.Errorf("still-speaking section should say to act now:\n%s", p)
+	}
+}
+
+// Without WaitForSpeaker, an early (long speech) turn gets every tool and is
+// not cancelled when its sentence is finished.
+func TestEarlyTurnFullAndKeptWithoutWaitForSpeaker(t *testing.T) {
+	ctx := context.Background()
+	eng, err := canvas.CreateSession(ctx, store.NewMem(), "EarlyFull", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := (&probe{}).registry("research", "start_page", "generate_infographic", "get_canvas_state")
+	scripted := agent.NewScripted()
+	started, release := make(chan struct{}), make(chan struct{})
+	scripted.EnqueueFunc(func(ctx context.Context, _ string, _ []agent.Message) (agent.Response, error) {
+		close(started)
+		select {
+		case <-release:
+			return agent.Response{}, nil
+		case <-ctx.Done():
+			return agent.Response{}, ctx.Err()
+		}
+	})
+	var (
+		mu    sync.Mutex
+		stats []agent.TurnStats
+	)
+	clock := agent.NewFakeClock(time.Time{})
+	loop := agent.NewLoop(ctx, eng, scripted, reg, agent.Config{
+		Clock: clock, OnTurn: func(s agent.TurnStats) { mu.Lock(); stats = append(stats, s); mu.Unlock() },
+	})
+	defer loop.Close()
+
+	for i := 0; i < 7; i++ {
+		loop.OnSegment(canvas.TranscriptSegment{ID: "seg_u", Text: "talking about the alps and", Final: false})
+		clock.Advance(time.Second)
+	}
+	<-started
+	if got := len(scripted.Calls()[0].Tools); got != 4 {
+		t.Fatalf("early turn offered %d tools, want all 4", got)
+	}
+	seg, _ := eng.AppendTranscript(ctx, canvas.TranscriptSegment{ID: "seg_u", Text: "talking about the alps and their glaciers.", Final: true})
+	loop.OnSegment(seg)
+	close(release)
+	clock.Advance(2 * time.Second)
+	if err := loop.WaitIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(stats) == 0 || stats[0].Trigger != "long_speech" || stats[0].Outcome != "done" {
+		t.Fatalf("early turn should run to completion: %+v", stats)
 	}
 }

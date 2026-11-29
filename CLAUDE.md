@@ -15,15 +15,17 @@ updates so the agent can focus, replace, or remove it later.
 - `server/prompts/` — LLM prompts as `.md` files (embedded; see Prompts below)
 - `server/` — Go module. Entrypoint `server/cmd/server`. Packages under `server/internal/`:
   - `agent` — `Loop` per session: `Listen(ctx, speech.Stream)` / `OnSegment(seg)` → debounced
-    (1.2 s quiet or ≥ 25 words; live partial words restart the quiet timer of a pending turn for
-    ≤ 10 s, so it doesn't fire mid-sentence; `AGENT_QUIET_MS` / `AGENT_MIN_WORDS` / `AGENT_MAX_HOLD_MS`).
+    (1.2 s quiet or ≥ 25 words; `AGENT_QUIET_MS` / `AGENT_MIN_WORDS`). The agent does **not** wait
+    for a speaker to finish: a turn started mid-sentence shows the live partial under "Still speaking"
+    and tells the agent to act on it now. `AGENT_WAIT_FOR_SPEAKER=1` (`Config.WaitForSpeaker`) brings
+    back the old holding: partial words restart a pending turn's quiet timer for ≤ 10 s
+    (`AGENT_MAX_HOLD_MS`), the "Still speaking" section says research only, don't draw yet.
     Batching (`agent/batching.go`; Gradium punctuates, rules apply once a line ended in `.?!`):
     the word trigger waits for a sentence end; a line without end punctuation waits 2× quiet,
-    a question ½×; filler-only input ("yeah", "okay") starts no turn; a turn started mid-sentence
-    gets a "Still speaking" section (the live partial) telling the agent not to draw on it yet.
+    a question ½×; filler-only input ("yeah", "okay") starts no turn.
     An utterance running ≥ 6 s with no pause (`AGENT_LONG_SPEECH_MS`) starts an early turn from the
-    partial if the agent is idle: research/read tools only, cancelled (`superseded`) as soon as that
-    sentence is final so the real turn starts at once. Single-flight turns, ≤ 8 model steps, 60 s timeout, `agent.status`
+    partial if the agent is idle — an ordinary turn with every tool; with `AGENT_WAIT_FOR_SPEAKER=1`
+    it gets research/read tools only and is cancelled (`superseded`) as soon as that sentence is final. Single-flight turns, ≤ 8 model steps, 60 s timeout, `agent.status`
     events. A step's tool calls run in parallel (≤ `MaxParallelTools`), except `set_topic`s,
     calls on the same `viz_id`, and new viz with the same topic + title, which keep model order.
     Each turn logs `agent turn` (trigger, waited_ms, per-step model/tool ms; `Config.OnTurn` hook).

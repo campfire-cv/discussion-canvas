@@ -139,12 +139,13 @@ func run(ctx context.Context, opts simOptions, out io.Writer, logger *slog.Logge
 	}
 
 	loop := agent.NewLoop(ctx, eng, model, reg, agent.Config{
-		QuietDuration: time.Duration(cfg.AgentQuietMs) * time.Millisecond, // AGENT_* env, 0 = defaults
-		MinWords:      cfg.AgentMinWords,
-		MaxHold:       time.Duration(cfg.AgentMaxHoldMs) * time.Millisecond,
-		LongSpeech:    time.Duration(cfg.AgentLongSpeechMs) * time.Millisecond,
-		Clock:         clock,
-		Logger:        logger,
+		QuietDuration:  time.Duration(cfg.AgentQuietMs) * time.Millisecond, // AGENT_* env, 0 = defaults
+		MinWords:       cfg.AgentMinWords,
+		MaxHold:        time.Duration(cfg.AgentMaxHoldMs) * time.Millisecond,
+		LongSpeech:     time.Duration(cfg.AgentLongSpeechMs) * time.Millisecond,
+		WaitForSpeaker: cfg.AgentWaitForSpeaker,
+		Clock:          clock,
+		Logger:         logger,
 	})
 
 	if opts.Audio != "" {

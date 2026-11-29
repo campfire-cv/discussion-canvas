@@ -28,7 +28,10 @@ type Config struct {
 	// AgentLongSpeechMs: an utterance this long without a pause gets an early
 	// turn (AGENT_LONG_SPEECH_MS; 0 = 6000, negative = off).
 	AgentLongSpeechMs int
-	TavilyAPIKey      string
+	// AgentWaitForSpeaker (AGENT_WAIT_FOR_SPEAKER=1): hold the agent back while
+	// someone is mid-sentence (see agent.Config.WaitForSpeaker). Default off.
+	AgentWaitForSpeaker bool
+	TavilyAPIKey        string
 	// GeocoderURL is the Nominatim server for map addresses; "off" disables geocoding.
 	GeocoderURL string
 	// LogoURL is the Simple Icons CDN for real logos on infographic icons; "off" draws them instead.
@@ -71,36 +74,37 @@ type Config struct {
 // Load reads configuration from environment variables with defaults matching .env.example.
 func Load() (Config, error) {
 	cfg := Config{
-		GeminiAPIKey:      envOr("GEMINI_API_KEY", ""),
-		AgentModel:        envOr("AGENT_MODEL", "gemini-3.8-flash"),
-		AgentThinking:     envOr("AGENT_THINKING", "low"),
-		AgentQuietMs:      envInt("AGENT_QUIET_MS", 0),
-		AgentMinWords:     envInt("AGENT_MIN_WORDS", 0),
-		AgentMaxHoldMs:    envInt("AGENT_MAX_HOLD_MS", 0),
-		AgentLongSpeechMs: envIntSigned("AGENT_LONG_SPEECH_MS", 0),
-		TavilyAPIKey:      envOr("TAVILY_API_KEY", ""),
-		GeocoderURL:       envOr("GEOCODER_URL", "https://nominatim.openstreetmap.org"),
-		LogoURL:           envOr("LOGO_URL", logo.DefaultSimpleIconsURL),
-		F13APIKey:         envOr("F13_API_KEY", ""),
-		F13BaseURL:        envOr("F13_BASE_URL", "https://ls-espresso-openai-yezmxbhcwq-ew.a.run.app/v1"),
-		F13MaxConcurrent:  envInt("F13_MAX_CONCURRENT", 0),
-		F13HedgeAfterMs:   envIntSigned("F13_HEDGE_AFTER_MS", 0),
-		GradiumAPIKey:     envOr("GRADIUM_API_KEY", ""),
-		STTDriver:         envOr("STT_DRIVER", ""),
-		STTScript:         envOr("STT_SCRIPT", ""),
-		WSOrigins:         splitList(envOr("WS_ORIGINS", "localhost:5173,127.0.0.1:5173")),
-		DevPages:          envOr("DEV_PAGES", "true") != "false",
-		Port:              envOr("PORT", "8080"),
-		MongoURI:          envOr("MONGO_URI", "mongodb://localhost:27017"),
-		MongoDB:           envOr("MONGO_DB", "discussion_canvas"),
-		StorageDriver:     envOr("STORAGE_DRIVER", "local"),
-		AssetsDir:         envOr("ASSETS_DIR", "./data/assets"),
-		AssetMaxBytes:     2097152,
-		R2AccountID:       envOr("R2_ACCOUNT_ID", ""),
-		R2AccessKeyID:     envOr("R2_ACCESS_KEY_ID", ""),
-		R2SecretAccessKey: envOr("R2_SECRET_ACCESS_KEY", ""),
-		R2Bucket:          envOr("R2_BUCKET", ""),
-		R2PublicBaseURL:   envOr("R2_PUBLIC_BASE_URL", ""),
+		GeminiAPIKey:        envOr("GEMINI_API_KEY", ""),
+		AgentModel:          envOr("AGENT_MODEL", "gemini-3.8-flash"),
+		AgentThinking:       envOr("AGENT_THINKING", "low"),
+		AgentQuietMs:        envInt("AGENT_QUIET_MS", 0),
+		AgentMinWords:       envInt("AGENT_MIN_WORDS", 0),
+		AgentMaxHoldMs:      envInt("AGENT_MAX_HOLD_MS", 0),
+		AgentLongSpeechMs:   envIntSigned("AGENT_LONG_SPEECH_MS", 0),
+		AgentWaitForSpeaker: envBool("AGENT_WAIT_FOR_SPEAKER"),
+		TavilyAPIKey:        envOr("TAVILY_API_KEY", ""),
+		GeocoderURL:         envOr("GEOCODER_URL", "https://nominatim.openstreetmap.org"),
+		LogoURL:             envOr("LOGO_URL", logo.DefaultSimpleIconsURL),
+		F13APIKey:           envOr("F13_API_KEY", ""),
+		F13BaseURL:          envOr("F13_BASE_URL", "https://ls-espresso-openai-yezmxbhcwq-ew.a.run.app/v1"),
+		F13MaxConcurrent:    envInt("F13_MAX_CONCURRENT", 0),
+		F13HedgeAfterMs:     envIntSigned("F13_HEDGE_AFTER_MS", 0),
+		GradiumAPIKey:       envOr("GRADIUM_API_KEY", ""),
+		STTDriver:           envOr("STT_DRIVER", ""),
+		STTScript:           envOr("STT_SCRIPT", ""),
+		WSOrigins:           splitList(envOr("WS_ORIGINS", "localhost:5173,127.0.0.1:5173")),
+		DevPages:            envOr("DEV_PAGES", "true") != "false",
+		Port:                envOr("PORT", "8080"),
+		MongoURI:            envOr("MONGO_URI", "mongodb://localhost:27017"),
+		MongoDB:             envOr("MONGO_DB", "discussion_canvas"),
+		StorageDriver:       envOr("STORAGE_DRIVER", "local"),
+		AssetsDir:           envOr("ASSETS_DIR", "./data/assets"),
+		AssetMaxBytes:       2097152,
+		R2AccountID:         envOr("R2_ACCOUNT_ID", ""),
+		R2AccessKeyID:       envOr("R2_ACCESS_KEY_ID", ""),
+		R2SecretAccessKey:   envOr("R2_SECRET_ACCESS_KEY", ""),
+		R2Bucket:            envOr("R2_BUCKET", ""),
+		R2PublicBaseURL:     envOr("R2_PUBLIC_BASE_URL", ""),
 	}
 
 	if raw := strings.TrimSpace(os.Getenv("ASSET_MAX_BYTES")); raw != "" {
@@ -228,6 +232,15 @@ func (c Config) Logos() logo.Source {
 		return nil
 	}
 	return logo.NewSimpleIcons(c.LogoURL)
+}
+
+// envBool reads 1/true/yes/on (any case) as true; anything else is false.
+func envBool(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 // envIntSigned reads an integer (negative allowed); anything else gives fallback.
