@@ -5,6 +5,16 @@
   --canvas-logo-left: 1.5rem;
   --canvas-logo-width: 1.47rem;
   --canvas-corner-indent: 3.6rem;
+  /* Translucent backdrop behind the docked corner heading when slides pan
+     underneath. White with transparency in light mode; canvas near-black in
+     dark mode so light ink stays legible. */
+  --canvas-heading-bg: rgb(255 255 255 / 90%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas-heading-bg: rgb(21 22 26 / 72%);
+  }
 }
 
 /* The campfire mark, in the corner from the first frame to the last. It is
@@ -12,11 +22,14 @@
    arrives nor leaves — it only rises the half-line between the app name's
    baseline and the smaller topic's, so whichever one is in the corner sits
    level with it. Same curve as the title's flight, so the three move as one
-   thing. */
+   thing.
+
+   `z-index: 11` puts it above `.canvas-heading` (`z-index: 10`) so the docked
+   heading's `::before` backdrop sits behind the mark instead of blurring it. */
 .canvas-logo {
   position: absolute;
-  z-index: 10;
-  top: 1.8rem;
+  z-index: 11;
+  top: 1.7rem;
   left: var(--canvas-logo-left);
   width: var(--canvas-logo-width);
   height: 1.5rem;
@@ -104,6 +117,38 @@
   transform: none;
 }
 
+/* Translucent blurred backdrop behind the docked heading and campfire mark.
+
+   Slides pan freely under the top-left corner, so the docked heading carries a
+   soft frosted background drawn as a pseudo-element (`z-index: -1` inside the
+   heading's stacking context, below the title text and `.canvas-logo` at
+   `z-index: 11`, and above the canvas). Using a pseudo-element with negative
+   insets keeps the heading's layout box untouched so the hero-to-corner flight
+   geometry stays exact.
+
+   Anchored flush to the top-left edges of the viewport (`top: -1rem`,
+   `left: -3.6rem`) with no border or shadow, so it stays invisible over blank
+   canvas and cleanly shields both the logo and title when slides pass beneath. */
+.canvas-heading::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -1rem -1rem -0.75rem calc(-1 * var(--canvas-corner-indent));
+
+  background: var(--canvas-heading-bg);
+  
+  
+
+  /* Nothing is drawn while the title holds the middle of the page: the
+     backdrop belongs to the docked state only and fades in over the flight. */
+  opacity: 0;
+  transition: opacity 440ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.canvas-heading--corner::before {
+  opacity: 1;
+}
+
 /* Each word as it lands. `inline-block` is what allows the lift — an inline
    box ignores `transform` — and the blur is the whole point of doing this a
    word at a time rather than fading the finished sentence in: it reads as
@@ -132,7 +177,8 @@
 @media (prefers-reduced-motion: reduce) {
   .canvas-logo,
   .canvas-mark,
-  .canvas-heading {
+  .canvas-heading,
+  .canvas-heading::before {
     transition: none;
   }
 

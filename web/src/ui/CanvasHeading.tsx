@@ -21,7 +21,10 @@ import "./canvasheading.css";
  *    app, not the subject, so it neither writes itself out nor flies anywhere.
  * 3. **Something drawn.** `docked`: the visualizations are the content now, so
  *    the title shrinks and flies to the corner, taking it over from the app
- *    name as it fades. Not the instant the first one arrives — the agent
+ *    name as it fades. Those visualizations pan freely under the corner, so the
+ *    docked heading carries a translucent blurred backdrop (`canvasheading.css`)
+ *    behind the mark and title so slides drifting past don't wash them out.
+ *    Not the instant the first one arrives — the agent
  *    starts the page in the same breath as the topic, so `App.tsx` holds the
  *    canvas back until the title's moment is up (`titleMoment.ts`).
  */
