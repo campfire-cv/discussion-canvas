@@ -41,6 +41,12 @@ func RegisterVisualizationRoutes(mux *http.ServeMux, st store.Store, assets blob
 		writeJSON(w, http.StatusOK, map[string][]int{"versions": versions})
 	})
 	mux.HandleFunc("GET /api/sessions/{sessionId}/assets/{assetId}/content", func(w http.ResponseWriter, r *http.Request) {
+		// An asset is only served while its session exists: a write that raced
+		// a session deletion must not keep the content reachable.
+		if _, err := st.GetSession(r.Context(), r.PathValue("sessionId")); err != nil {
+			writeReadError(w, r, err)
+			return
+		}
 		asset, err := st.GetAsset(r.Context(), r.PathValue("sessionId"), r.PathValue("assetId"))
 		if err != nil {
 			writeReadError(w, r, err)
